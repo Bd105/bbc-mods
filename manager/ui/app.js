@@ -66,17 +66,65 @@ function banner(title, sub, fail) {
   banner.t2 = setTimeout(() => { b.hidden = true; }, 3100);
 }
 
-function confirmBox(title, text, yes) {
+function confirmBox(title, text, yes, no) {
   return new Promise((resolve) => {
     $("modal-title").textContent = title;
     $("modal-text").textContent = text;
     $("modal-yes").textContent = yes || "OK";
+    $("modal-no").textContent = no || "Cancel";
     $("modal").hidden = false;
     const done = (v) => { $("modal").hidden = true; $("modal-yes").onclick = $("modal-no").onclick = null; confirmBox.open = null; resolve(v); };
     $("modal-yes").onclick = () => done(true);
     $("modal-no").onclick = () => done(false);
     confirmBox.open = done;
   });
+}
+
+function needsPesterPatch() {
+  return !!(
+    S &&
+    S.root &&
+    S.installed &&
+    switchOn("intimacy.enabled", false) &&
+    S.pester_patch &&
+    S.pester_patch.state !== "patched"
+  );
+}
+
+function goToVisfTab() {
+  const mods = modsWithSwitches();
+  const idx = mods.findIndex((m) => m.id === "intimacy");
+  if (idx >= 0) {
+    nav.mods.idx[0] = idx;
+    nav.mods.zone = 1;
+  }
+  tab = "mods";
+  render();
+  const sec = document.getElementById("pester-patch-section");
+  if (sec) sec.scrollIntoView({ behavior: "smooth", block: "center" });
+}
+
+function renderPesterWarning(noticeEl, onVisfCard) {
+  const txt = el(
+    "span",
+    "notice-text clickable",
+    "Pester & Fappages UI Art Patch isn't applied yet — Pester will show placeholder cards & icons until patched."
+  );
+  txt.title = "Click to jump to VISF → Pester & Fappages UI Art Patch";
+  txt.onclick = goToVisfTab;
+  const actions = el("div", "notice-actions");
+  if (!onVisfCard) {
+    const goBtn = el("button", null, "Open VISF");
+    goBtn.disabled = busy;
+    goBtn.onclick = goToVisfTab;
+    actions.append(goBtn);
+  }
+  const applyBtn = el("button", "primary", busy ? "Patching…" : "Apply Now");
+  applyBtn.disabled = busy || S.running || (S.pester_patch && S.pester_patch.state === "unknown");
+  applyBtn.onclick = () => applyPesterPatch(true);
+  actions.append(applyBtn);
+  noticeEl.append(txt, actions);
+  noticeEl.hidden = false;
 }
 
 function modsWithSwitches() { return S ? S.catalog.mods : []; }
@@ -161,6 +209,9 @@ function renderMods() {
   } else if (S.running) {
     notice.append(el("span", null, "The game is running. Change mods in the pause menu › Mod Settings, or close the game to change them here."));
     notice.hidden = false;
+  } else if (needsPesterPatch()) {
+    const curMod = modsWithSwitches()[Math.min(nav.mods.idx[0], Math.max(0, modsWithSwitches().length - 1))];
+    renderPesterWarning(notice, !!(curMod && curMod.id === "intimacy"));
   }
 
   const mods = modsWithSwitches();
@@ -220,6 +271,15 @@ function renderMods() {
       if (to === on) return;
       S = await call("set_switch", { key: s.key, on: to });
       render();
+      if (s.key === "intimacy.enabled" && to === true && needsPesterPatch()) {
+        const applyNow = await confirmBox(
+          "Apply Pester & Fappages UI Art Patch?",
+          "VISF is now ON, but the Pester & Fappages UI Art Patch isn't applied yet. Without it, Pester shows stock placeholder cards & icons instead of the 20 AI portraits and custom Pester/Fappages phone icons.\n\nApply it now (~0.4 seconds, backs up ttdb_ui.ttpf.bbc-orig automatically)?",
+          "Apply Now",
+          "Later"
+        );
+        if (applyNow) await applyPesterPatch(true);
+      }
     };
     r.onclick = () => { n.zone = 1; n.idx[1] = j; toggle(); };
     box.append(r);
@@ -277,7 +337,9 @@ function renderMods() {
     d.append(warn);
 
     const pp = S.pester_patch || { state: "not_set", game_dir: null, ttpf_path: null, backup: false, detail: "" };
-    d.append(el("div", "section-title", "Pester & Fappages UI Art Patch"));
+    const pTitle = el("div", "section-title", "Pester & Fappages UI Art Patch");
+    pTitle.id = "pester-patch-section";
+    d.append(pTitle);
     const pCard = el("div", "patch-card " + (pp.state === "patched" ? "ok" : pp.state === "stock" ? "warn" : pp.state === "unknown" ? "bad" : ""));
     const pStatusText = pp.state === "patched"
       ? "Patched — 20 Pester AI profile portraits + custom Pester (flame) & Fappages (\"FP\") phone icons installed."
@@ -294,12 +356,12 @@ function renderMods() {
     if (pp.state !== "patched") {
       const pApplyBtn = el("button", "btn primary", busy ? "Patching…" : "Apply Pester & Fappages UI Patch");
       pApplyBtn.disabled = busy || S.running || pp.state === "unknown";
-      pApplyBtn.onclick = applyPesterPatch;
+      pApplyBtn.onclick = () => applyPesterPatch(false);
       pActions.append(pApplyBtn);
       zones[1].push({
         el: pApplyBtn,
         help: "Backs up data\\ttdb\\ui\\ttdb_ui.ttpf (.bbc-orig) and patches ONLY 22 unused slots with 20 Pester AI portraits + custom Pester & Fappages phone icons.",
-        act: applyPesterPatch,
+        act: () => applyPesterPatch(false),
         disabled: pApplyBtn.disabled,
       });
     } else if (pp.backup) {
@@ -372,6 +434,14 @@ function renderMods() {
 function renderInstall() {
   const n = nav.install;
   zones = [[], []];
+  const iNotice = $("install-notice");
+  if (iNotice) {
+    iNotice.replaceChildren();
+    iNotice.hidden = true;
+    if (needsPesterPatch() && !S.running) {
+      renderPesterWarning(iNotice, false);
+    }
+  }
   // Step 1
   const detected = Array.isArray(S.detected_launchers) ? S.detected_launchers : [];
   const larpDet = detected.find((d) => d.family === "LARP");
@@ -803,26 +873,31 @@ async function restoreMandyPatch() {
   }
 }
 
-async function applyPesterPatch() {
-  if (busy || !S) return;
-  if (S.running) { toast("Close GTA 6 first before patching the UI archive."); return; }
-  const ok = await confirmBox(
-    "Apply Pester & Fappages UI Art Patch?",
-    "Backs up data\\ttdb\\ui\\ttdb_ui.ttpf to ttdb_ui.ttpf.bbc-orig and patches ONLY 22 unused slots with 20 AI Pester portraits plus custom Pester (flame) and Fappages (\"FP\") phone app icons (takes ~0.4 seconds). All stock UI and HUD textures stay untouched.",
-    "Apply Patch"
-  );
-  if (!ok) return;
+async function applyPesterPatch(skipConfirm) {
+  if (busy || !S) return false;
+  if (S.running) { toast("Close GTA 6 first before patching the UI archive."); return false; }
+  if (skipConfirm !== true) {
+    const ok = await confirmBox(
+      "Apply Pester & Fappages UI Art Patch?",
+      "Backs up data\\ttdb\\ui\\ttdb_ui.ttpf to ttdb_ui.ttpf.bbc-orig and patches ONLY 22 unused slots with 20 AI Pester portraits plus custom Pester (flame) and Fappages (\"FP\") phone app icons (takes ~0.4 seconds). All stock UI and HUD textures stay untouched.",
+      "Apply Patch"
+    );
+    if (!ok) return false;
+  }
   setBusy(true);
   progress(true, "Applying Pester & Fappages UI art patch", 0, 0);
   try {
     S = await call("apply_pester_patch");
     if (S.pester_patch && S.pester_patch.state === "patched") {
       banner("Pester & Fappages UI Patch Applied", "Original backed up as ttdb_ui.ttpf.bbc-orig.");
+      return true;
     } else {
       toast("Patch cancelled — no GTA 6 folder selected.", true);
+      return false;
     }
   } catch {
     banner("Pester UI Patch Failed", "See the message on the right.", true);
+    return false;
   } finally {
     progress(false);
     setBusy(false);
@@ -937,6 +1012,18 @@ async function restore() {
 
 async function play() {
   if (!S || $("btn-play").disabled) return;
+  if (needsPesterPatch()) {
+    const applyNow = await confirmBox(
+      "Pester & Fappages UI Art Patch Not Applied",
+      "VISF is enabled, but the Pester & Fappages UI Art Patch isn't applied yet (Pester will show stock placeholder cards and icons).\n\nClick Apply Now to patch in ~0.4 seconds before playing, or Launch Anyway.",
+      "Apply Now",
+      "Launch Anyway"
+    );
+    if (applyNow) {
+      const ok = await applyPesterPatch(true);
+      if (!ok) return;
+    }
+  }
   try {
     const isVodkaGui = S.launcher && S.launcher.family === "VODKA" && S.start && S.start.toLowerCase() === "vodka-launcher.exe";
     S = await call("play");

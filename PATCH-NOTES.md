@@ -1,4 +1,4 @@
-## BBC Mods v0.7.13 + BBC Mod Manager v0.3.16 — Patch Notes
+## BBC Mods v0.7.14 + BBC Mod Manager v0.3.17 — Patch Notes
 
 ### VISF — VI Sex Framework (WIP) v0.1.6 (`bbc_mods.dll`)
 - **NEW — Pester (Native GTA 6 Dating App / Tinder Parody, `app_dating` / `UiDatingApp`):**
@@ -8,7 +8,8 @@
   - **Free (`$0`) WhatUp! Meetup Handoff:** Dispatches her real 3D in-game ped (`model_key` + gym/beach `outfit_id`) to meet at her Vice City gym/beach or walk up to Jason's crib, complete with exact skin-tone-matched nipples, areolas, and whitelisted `FEM_GENITALS`.
 - **NEW — Custom Circular Phone App Icons (Pester & Fappages):**
   - Replaced stock placeholder icons with custom 128×128 glossy circular iFruit-style icons: a coral-orange to hot-pink **Tinder flame** for **Pester** and a Vice City neon-magenta/violet **`"FP"` + heart** badge for **Fappages** (used on both the home screen tile and inside Fappages listings/articles).
-- **NEW — 1-Click Pester & Fappages UI Art Patcher (BBC Mod Manager v0.3.16 + Standalone `Pester-UI-Patcher.exe`):**
+- **NEW — 1-Click Pester & Fappages UI Art Patcher & Missing-Patch Warnings (BBC Mod Manager v0.3.17 + Standalone `Pester-UI-Patcher.exe`):**
+  - BBC Mod Manager automatically detects whether your GTA 6 `data\ttdb\ui\ttdb_ui.ttpf` has been patched yet — **never auto-applying without permission**, instead showing a clear clickable warning bar on both the **Mods** and **Install** tabs (plus a prompt when enabling VISF or clicking **Play** while unpatched). Clicking the warning jumps directly to **Mods → VISF → Pester & Fappages UI Art Patch**, or clicking **Apply Now** applies the patch directly from the warning message in ~0.4 seconds.
   - Added 1-click **Apply Pester & Fappages UI Patch** and **Restore Original UI Archive** right inside **BBC Mod Manager → Mods → VISF** (auto-detects your GTA 6 folder from `launcher-config.json` on VODKA or `game-dir.txt` on LARP), plus standalone **`Pester-UI-Patcher.exe`**.
   - Patches ONLY 22 unused dedicated-chunk slots in `data\ttdb\ui\ttdb_ui.ttpf` in ~0.4 seconds, automatically saves a `ttdb_ui.ttpf.bbc-orig` backup, verifies the patched output, and redistributes zero copyrighted Rockstar game files.
 - **Live-verified in-game** on **VODKA** (`36/36 hooks placed`, both custom phone home screen icons, all 20 Pester AI portraits, swipe deck + infinite Dislike loop, Match screen, free WhatUp! handoff, 3D ped arrival, and safehouse intimacy scene).
@@ -29,9 +30,9 @@
 - **VISF — VI Sex Framework (WIP)** v0.1.6 (`bbc_mods.dll` + Pester + Fappages + Mandy + 19 bundled `.panim` animations, opt-in)
 
 ### Downloads
-- **`BBC-Mod-Manager.exe`** (v0.3.16) — 1-click installer, mod switcher, **Pester & Fappages UI Art Patcher**, **Mandy Skin & Areola Texture Patcher**, VODKA & LARP support & 1-click switcher, LARP updater & auto-updater (recommended).
+- **`BBC-Mod-Manager.exe`** (v0.3.17) — 1-click installer, mod switcher, **Pester & Fappages UI Art Patcher** (with clickable unpatched warnings & direct Apply Now), **Mandy Skin & Areola Texture Patcher**, VODKA & LARP support & 1-click switcher, LARP updater & auto-updater (recommended).
 - **`Pester-UI-Patcher.exe`** — Standalone 1-click Pester & Fappages UI Art Patcher (20 AI portraits + custom Pester & Fappages phone icons).
 - **`Mandy-Areola-Patcher.exe`** — Standalone 1-click Mandy Skin & Areola Texture Patcher.
-- **`bbc-mods-universal-0.7.13.zip`** — Universal DLL package (`bin/xinput1_4.dll`, `bin/bbc_mods.dll`, `bin/mods/custom_radio.dll`, `mods/intimacy/packs/*`, Custom Radio tools, and `PATCH-NOTES.txt`) for VODKA v0.6.3+ and LARP v1.2.2+.
+- **`bbc-mods-universal-0.7.14.zip`** — Universal DLL package (`bin/xinput1_4.dll`, `bin/bbc_mods.dll`, `bin/mods/custom_radio.dll`, `mods/intimacy/packs/*`, Custom Radio tools, and `PATCH-NOTES.txt`) for VODKA v0.6.3+ and LARP v1.2.2+.
 - **`PATCH-NOTES.txt`** — Full patch notes for this release.
 - **`catalog.json`** — Update manifest used automatically by BBC Mod Manager.

@@ -189,8 +189,8 @@ python tools/make-release.py `
   --intimacy-packs ../visf/packs `
   --patch-notes PATCH-NOTES.md `
   --manager manager/target/release/bbc-mod-manager.exe `
-  --manager-version 0.3.16 `
-  --version 0.7.13 `
+  --manager-version 0.3.17 `
+  --version 0.7.14 `
   --out dist
 ```
 
