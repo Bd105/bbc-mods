@@ -379,6 +379,98 @@ pub fn install(base: usize) -> bool {
     }
 }
 
+// World radio sets (house / gym radios) tuned to a station, measured live on build 1.0.2.1:
+//   `audRadioStation + 0x350`: u32 capacity, `+0x354`: u32 count, `+0x358`: emitter* array — the emitters
+//   currently tuned to that station (vehicle radios and world radio sets alike).
+//   emitter `+0x1C0`: audRadioStation* it plays; `+0x228`: f32 volume set with the set's Y button (0.25 low,
+//   0.75 medium, 1.0 high; mirrored at `+0x39C`); `+0x3D7`: u8 on (0 = switched off but still listed, the flag
+//   `GetPlayerRadioStation` 0x144FD4560 tests too); `+0x418`: pointer to its world position (`f32 x, y, z` at `+0x0`).
+//   PLAYER_PED `+0x38` -> transform, world position at `+0x90`.
+const STATION_LISTENERS_COUNT: usize = 0x354;
+const STATION_LISTENERS_ARRAY: usize = 0x358;
+const EMITTER_STATION: usize = 0x1C0;
+const EMITTER_VOLUME: usize = 0x228;
+const EMITTER_ACTIVE: usize = 0x3D7;
+const EMITTER_RADIO_ON: usize = 0x38C;
+const EMITTER_POSITION_PTR: usize = 0x418;
+const PED_TRANSFORM_PTR: usize = 0x38;
+const TRANSFORM_POSITION: usize = 0x90;
+
+fn read_vec3(at: usize) -> Option<[f32; 3]> {
+    let v = [read::<f32>(at)?, read::<f32>(at + 4)?, read::<f32>(at + 8)?];
+    v.iter().all(|c| c.is_finite() && c.abs() < 100_000.0).then_some(v)
+}
+
+/// Player's world position, read from the game's player ped.
+pub fn player_position() -> Option<[f32; 3]> {
+    let base = BASE.load(Ordering::Relaxed);
+    if base == 0 {
+        return None;
+    }
+    let ped = read::<usize>(base + RVA_PLAYER_PED).filter(|&p| p > 0x10000)?;
+    let xf = read::<usize>(ped + PED_TRANSFORM_PTR).filter(|&p| p > 0x10000)?;
+    read_vec3(xf + TRANSFORM_POSITION)
+}
+
+/// Distance in metres from `from` to the nearest world radio set tuned to `station_ptr`, with that set's own
+/// volume (its Y button: 0.25 low, 0.75 medium, 1.0 high), or `None` when no set with a world position plays
+/// that station (radio switched off or retuned, or only vehicle radios).
+pub fn nearest_emitter(station_ptr: usize, from: [f32; 3]) -> Option<(f32, f32)> {
+    if station_ptr < 0x10000 {
+        return None;
+    }
+    let count = read::<u32>(station_ptr + STATION_LISTENERS_COUNT)? as usize;
+    let arr = read::<usize>(station_ptr + STATION_LISTENERS_ARRAY).filter(|&p| p > 0x10000)?;
+    let mut best: Option<(f32, f32)> = None;
+    for i in 0..count.min(64) {
+        let Some(e) = read::<usize>(arr + i * 8).filter(|&p| p > 0x10000) else { continue };
+        if read::<usize>(e + EMITTER_STATION) != Some(station_ptr) || read::<u8>(e + EMITTER_ACTIVE).unwrap_or(0) == 0 {
+            continue;
+        }
+        let Some(pos) = read::<usize>(e + EMITTER_POSITION_PTR).filter(|&p| p > 0x10000).and_then(read_vec3) else {
+            continue;
+        };
+        let vol = read::<f32>(e + EMITTER_VOLUME).filter(|v| v.is_finite()).map_or(1.0, |v| v.clamp(0.0, 1.0));
+        let d = ((pos[0] - from[0]).powi(2) + (pos[1] - from[1]).powi(2) + (pos[2] - from[2]).powi(2)).sqrt();
+        if best.is_none_or(|(bd, _)| d < bd) {
+            best = Some((d, vol));
+        }
+    }
+    best
+}
+
+/// Whether a vehicle radio (an emitter tuned to `station_ptr` with no world position of its own) is switched
+/// on. Switching the car radio off keeps it tuned and listed, only `+0x3D7` drops to 0; a radio still off since
+/// the player got in has no emitter listed at all. `None` = unreadable.
+pub fn vehicle_radio_on(station_ptr: usize) -> Option<bool> {
+    if station_ptr < 0x10000 {
+        return None;
+    }
+    let count = read::<u32>(station_ptr + STATION_LISTENERS_COUNT)? as usize;
+    // No listener at all (the array pointer is then null): nothing plays it, the vehicle radio is off.
+    if count == 0 {
+        return Some(false);
+    }
+    let arr = read::<usize>(station_ptr + STATION_LISTENERS_ARRAY).filter(|&p| p > 0x10000)?;
+    for i in 0..count.min(64) {
+        let Some(e) = read::<usize>(arr + i * 8).filter(|&p| p > 0x10000) else { continue };
+        if read::<usize>(e + EMITTER_STATION) != Some(station_ptr)
+            || read::<usize>(e + EMITTER_POSITION_PTR).is_some_and(|p| p > 0x10000)
+        {
+            continue;
+        }
+        // `+0x3D7` alone is not enough: a vehicle entered with its radio off (the player's own car) keeps it at 1.
+        // Measured (3D7, 3D8, 38C): entered off (1, 0, 0); on (1, 1, 1); on with the engine running (1, 0, 1);
+        // switched off with A (0, 0, 0). So on = 3D7 and the u32 at `+0x38C`.
+        if read::<u8>(e + EMITTER_ACTIVE).unwrap_or(0) != 0 && read::<u32>(e + EMITTER_RADIO_ON).unwrap_or(0) != 0 {
+            return Some(true);
+        }
+    }
+    // No vehicle emitter tuned to it: a vehicle whose radio is off and was never switched on since the player got
+    // in (a world set playing the station keeps it running; that one has a position and is skipped above).
+    Some(false)
+}
+
 /// Polls game state safely from the script thread (throttled every ~100 ms by caller).
 pub fn poll_from_script_tick() {
     let base = BASE.load(Ordering::Relaxed);

@@ -25,12 +25,18 @@ const RVA_NATIVES_LOCK_OBJ: usize = 0x0AAD_44E0;
 const R_SONG_TITLE: usize = 0x0B8;
 const R_ARTIST_NAME: usize = 0x0BC;
 const R_AUDIO_ENABLED: usize = 0x0C0;
+/// Keeps the station name row while the playback bar is shown (1 on the game's on-demand stations).
+const R_NAME_WITH_BAR: usize = 0x0E1;
 const R_PLAYBACK_BAR_VIS: usize = 0x0E2;
 const R_SKIP_AVAIL: usize = 0x0E3;
 const R_TIME_PLAYED: usize = 0x0E4; // u32 FullMilliseconds (rage::fwuiTimeStringValueConversion)
 const R_TIME_REMAINING: usize = 0x0E8; // u32 FullMilliseconds (rage::fwuiTimeStringValueConversion)
 const R_PLAYBACK_NORM: usize = 0x0EC; // f32 0.0..=1.0
 const R_FOCUSED_TRAY: usize = 0x100;
+/// World radio set menu (house / gym radios, on foot): u32 index of the focused station in the set's carousel
+/// (stock stations first, custom ones after), and `+0x114` the station count. `R_FOCUSED_TRAY` stays 0 there.
+const R_SET_FOCUSED: usize = 0x110;
+const R_SET_COUNT: usize = 0x114;
 const R_ITEM_COUNTER: usize = 0x118;
 const R_QUICK_LEFT: usize = 0x190;
 const R_QUICK_RIGHT: usize = 0x1A0;
@@ -61,6 +67,9 @@ static WHEEL_CTX: AtomicUsize = AtomicUsize::new(0);
 static WHEEL_TID: AtomicU32 = AtomicU32::new(0);
 static NEED_REDRAW: AtomicBool = AtomicBool::new(false);
 static LAST_TRAY_IDX: AtomicI32 = AtomicI32::new(-1);
+static SEEN_STOCK_COUNT: AtomicI32 = AtomicI32::new(0);
+/// Our now-playing fields are in the wheel root (to hide again when focus leaves our tile).
+static OVERRIDDEN: AtomicBool = AtomicBool::new(false);
 static SONG_HASH: AtomicU32 = AtomicU32::new(TXT_RADIO_SONG_A);
 static ARTIST_HASH: AtomicU32 = AtomicU32::new(TXT_RADIO_ARTIST_A);
 static LOGGED_ROOT: AtomicBool = AtomicBool::new(false);
@@ -218,17 +227,17 @@ pub fn update_dynamic_labels(np: &NowPlaying) {
     let vol = crate::radio::current_volume_pct();
     let using_kb = crate::radio::last_input_was_keyboard();
     let play_lbl = if np.playing { "Pause" } else { "Play" };
-    let controls_hint = if using_kb {
-        if np.skippable {
-            format!("PgUp/Dn Skip  •  Home/End Vol {vol}%  •  F6 {play_lbl}")
-        } else {
-            format!("Home/End Vol {vol}%  •  F6 {play_lbl}")
-        }
-    } else if np.skippable {
-        format!("LT/RT Skip  •  R3 Vol {vol}%  •  X {play_lbl}")
-    } else {
-        format!("R3 Vol {vol}%  •  X {play_lbl}")
-    };
+    // On a world radio set (without Headphones mode) the volume is the set's own Y button: no mod volume hint there.
+    let show_mod_vol = crate::game_bridge::snapshot().in_vehicle || crate::radio::play_on_foot_enabled();
+    let mut hints: Vec<String> = Vec::with_capacity(3);
+    if np.skippable {
+        hints.push(if using_kb { "PgUp/Dn Skip" } else { "LT/RT Skip" }.to_string());
+    }
+    if show_mod_vol {
+        hints.push(if using_kb { format!("Home/End Vol {vol}%") } else { format!("R3 Vol {vol}%") });
+    }
+    hints.push(if using_kb { format!("F6 {play_lbl}") } else { format!("X {play_lbl}") });
+    let controls_hint = hints.join("  •  ");
     let artist_line = format!("{short_artist}  •  {controls_hint}");
 
     // Flip generation hashes whenever the displayed song or artist text changes so Scaleform
@@ -477,13 +486,21 @@ pub fn on_wheel_refresh(is_object: bool, addr: usize) {
         LAST_TRAY_IDX.store(idx, Ordering::Relaxed);
         NEED_REDRAW.store(true, Ordering::Release);
     }
+    if off == R_SET_FOCUSED {
+        NEED_REDRAW.store(true, Ordering::Release);
+    }
 
     if !should_override_wheel() {
+        // Our fields may have just been written over a stock tile: have the redraw hide them.
+        if OVERRIDDEN.load(Ordering::Acquire) {
+            NEED_REDRAW.store(true, Ordering::Release);
+        }
         return;
     }
     let Some(np) = crate::radio::active_now_playing() else {
         return;
     };
+    begin_override(r);
     apply_field(r, off, &np);
     // When focusing our station on the wheel, ensure Song Title / Artist / Skip / Progress bar are all pushed!
     if matches!(off, R_FOCUSED_TRAY | R_AUDIO_ENABLED) {
@@ -491,18 +508,82 @@ pub fn on_wheel_refresh(is_object: bool, addr: usize) {
     }
 }
 
+/// Stock stations on the carousel now: more than at start once secret stations are unlocked (The Vault is
+/// inserted among them, ours stay last). Learnt from the carousel's station count (`+0x114`).
+fn live_stock_count(r: usize) -> i32 {
+    let stock_n = crate::native_stations::stock_wheel_count() as i32;
+    let ours = crate::native_stations::registered_count() as i32;
+    if r != 0
+        && let Some(n) = read::<i32>(r + R_SET_COUNT)
+        && n - ours > stock_n
+        && n - ours <= stock_n + 16
+    {
+        SEEN_STOCK_COUNT.fetch_max(n - ours, Ordering::Relaxed);
+    }
+    stock_n.max(SEEN_STOCK_COUNT.load(Ordering::Relaxed))
+}
+
+/// The game's title / artist text ids, saved when our now-playing first replaces them.
+static SAVED_TEXT: AtomicU64 = AtomicU64::new(0);
+static SAVED_NAME_WITH_BAR: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+fn begin_override(r: usize) {
+    if !OVERRIDDEN.swap(true, Ordering::AcqRel) {
+        let song = read::<u32>(r + R_SONG_TITLE).unwrap_or(0) as u64;
+        let artist = read::<u32>(r + R_ARTIST_NAME).unwrap_or(0) as u64;
+        SAVED_TEXT.store(song | (artist << 32), Ordering::Release);
+        SAVED_NAME_WITH_BAR.store(read::<u8>(r + R_NAME_WITH_BAR).unwrap_or(0), Ordering::Release);
+    }
+}
+
+/// The open radio menu shows our station's now-playing (its controls act on it).
+pub fn shows_ours() -> bool {
+    should_override_wheel()
+}
+
+/// The game's "off" text (title row, artist row empty), as read from its own menu on a switched-off radio.
+const TXT_OFF: u32 = 0x2BA4_28DE;
+
+fn radio_off_now() -> bool {
+    if crate::game_bridge::snapshot().in_vehicle {
+        crate::radio::car_radio_off()
+    } else if crate::radio::play_on_foot_enabled() {
+        false
+    } else {
+        !crate::radio::world_set_plays_ours()
+    }
+}
+
 fn should_override_wheel() -> bool {
     if crate::native_stations::registered_count() > 0 {
         let snap = crate::game_bridge::snapshot();
-        if crate::native_stations::lookup_by_ptr(snap.game_station_ptr).is_some() {
-            return true;
-        }
+        let r = LAST_ROOT.load(Ordering::Acquire);
+        let stock_n = live_stock_count(r);
         if !snap.in_vehicle {
-            return true;
+            if crate::radio::play_on_foot_enabled() && !crate::radio::world_set_plays_ours() {
+                return true;
+            }
+            // On foot the menu is a world radio set's: only override while one of our stations is focused,
+            // never on the stock stations around it (whatever the player's last vehicle station was).
+            // A switched-off set shows the game's own text ("off"), as for its stations.
+            return r != 0
+                && stock_n > 0
+                && crate::radio::world_set_plays_ours()
+                // The focused tile is the station playing (another custom tile shows its own name only).
+                && read::<i32>(r + R_SET_FOCUSED)
+                    .is_some_and(|i| i >= stock_n && (i - stock_n + 1) as usize == crate::radio::active_station());
         }
+        // Vehicle radio off: the game's own text (station name, then "off"), as for its stations.
+        if crate::radio::car_radio_off() {
+            return false;
+        }
+        // In a vehicle, follow the focused tile: browsing the stock stations while ours plays shows theirs.
+        // A stale write over a stock tile on a focus change is hidden again by the next redraw (`OVERRIDDEN`).
         let tray = LAST_TRAY_IDX.load(Ordering::Relaxed);
-        let stock_n = crate::native_stations::stock_wheel_count() as i32;
-        return tray >= stock_n && stock_n > 0;
+        if tray < 0 || stock_n <= 0 {
+            return crate::native_stations::lookup_by_ptr(snap.game_station_ptr).is_some();
+        }
+        return tray >= stock_n;
     }
     true
 }
@@ -518,7 +599,15 @@ fn apply_field(r: usize, off: usize, np: &NowPlaying) {
         }
         R_ARTIST_NAME => write(r + R_ARTIST_NAME, ARTIST_HASH.load(Ordering::Acquire)),
         R_AUDIO_ENABLED => write(r + R_AUDIO_ENABLED, 1u8),
-        R_PLAYBACK_BAR_VIS => write(r + R_PLAYBACK_BAR_VIS, u8::from(np.skippable || np.dur_ms > 0)),
+        R_PLAYBACK_BAR_VIS => {
+            let bar = u8::from(np.skippable || np.dur_ms > 0);
+            write(r + R_PLAYBACK_BAR_VIS, bar);
+            // Without it the bar takes the station name's row ("SPOTIFY" shows, then vanishes).
+            if read::<u8>(r + R_NAME_WITH_BAR) != Some(bar) {
+                write(r + R_NAME_WITH_BAR, bar);
+                refresh_field(r + R_NAME_WITH_BAR);
+            }
+        }
         R_SKIP_AVAIL => write(r + R_SKIP_AVAIL, u8::from(np.skippable)),
         R_TIME_PLAYED => {
             let played_ms = if np.dur_ms > 0 { np.pos_ms.min(np.dur_ms) } else { np.pos_ms };
@@ -564,6 +653,37 @@ pub fn redraw_if_needed() {
     }
     if !should_override_wheel() {
         NEED_REDRAW.store(false, Ordering::Release);
+        // Focus left our tile (or the vehicle radio went off): the game does not rewrite fields it believes
+        // unchanged, so our playback bar / skip / times would stay on the stock station. Hide them again.
+        if OVERRIDDEN.swap(false, Ordering::AcqRel) {
+            IN_OUR_REFRESH.with(|f| f.set(true));
+            // Our title / artist lines: give the game's own text back (e.g. "off") if it did not rewrite them.
+            let mut saved = SAVED_TEXT.load(Ordering::Acquire);
+            // Switched off while ours showed: the game writes its "off" text only on its next focus change.
+            if radio_off_now() {
+                saved = TXT_OFF as u64;
+            }
+            for (off, ours, old) in [
+                (R_SONG_TITLE, [TXT_RADIO_SONG_A, TXT_RADIO_SONG_B], saved as u32),
+                (R_ARTIST_NAME, [TXT_RADIO_ARTIST_A, TXT_RADIO_ARTIST_B], (saved >> 32) as u32),
+            ] {
+                if read::<u32>(r + off).is_some_and(|v| ours.contains(&v)) && !ours.contains(&old) {
+                    write(r + off, old);
+                    refresh_field(r + off);
+                }
+            }
+            write(r + R_PLAYBACK_BAR_VIS, 0u8);
+            write(r + R_NAME_WITH_BAR, SAVED_NAME_WITH_BAR.load(Ordering::Acquire));
+            refresh_field(r + R_NAME_WITH_BAR);
+            write(r + R_SKIP_AVAIL, 0u8);
+            write(r + R_TIME_PLAYED, 0u32);
+            write(r + R_TIME_REMAINING, 0u32);
+            write(r + R_PLAYBACK_NORM, 0f32);
+            for off in [R_PLAYBACK_BAR_VIS, R_SKIP_AVAIL, R_TIME_PLAYED, R_TIME_REMAINING, R_PLAYBACK_NORM] {
+                refresh_field(r + off);
+            }
+            IN_OUR_REFRESH.with(|f| f.set(false));
+        }
         return;
     }
     let Some(np) = crate::radio::active_now_playing() else {
@@ -571,6 +691,7 @@ pub fn redraw_if_needed() {
         return;
     };
     NEED_REDRAW.store(false, Ordering::Release);
+    begin_override(r);
 
     IN_OUR_REFRESH.with(|f| f.set(true));
     for &off in &[

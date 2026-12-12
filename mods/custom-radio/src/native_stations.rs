@@ -117,6 +117,14 @@ pub fn lookup_by_ptr(ptr: usize) -> Option<usize> {
     None
 }
 
+/// The game's `audRadioStation*` of native custom station `idx_1based` (1 = first configured station).
+pub fn station_ptr(idx_1based: usize) -> Option<usize> {
+    let n = REGISTERED_COUNT.load(Ordering::Acquire).min(MAX_NATIVE_STATIONS);
+    (idx_1based >= 1 && idx_1based <= n)
+        .then(|| SLOTS[idx_1based - 1].station_ptr.load(Ordering::Relaxed))
+        .filter(|&p| p != 0)
+}
+
 #[inline]
 pub fn lookup_by_hash(hash: u32) -> Option<usize> {
     let n = REGISTERED_COUNT.load(Ordering::Acquire).min(MAX_NATIVE_STATIONS);
@@ -138,6 +146,7 @@ pub fn refresh_station_labels_and_icons(stations: &[(String, StationKind)]) {
         let label_hash = CUSTOM_LABEL_HASH_BASE + i as u32;
         if let Some((name, kind)) = stations.get(i) {
             sdk::set_dynamic_label(label_hash, Some(name));
+            crate::text_names::set_name(i, name);
             if custom_icons {
                 SLOTS[i].icon_hash.store(icons::icon_id_for_kind(kind), Ordering::Relaxed);
             }
@@ -237,9 +246,14 @@ unsafe extern "win64" fn hook_init_stations(mgr: usize) {
     }
 
     let stock_icons = harvest_stock_ui_icons(mgr, &visible_stock_hashes);
-    // Seed `icons.rs` with a real stock visible radio icon ID for `FindTiledTexture` validation.
-    if let Some(&(tpl_icon, _)) = stock_icons.first() {
-        icons::set_template_icon_id(tpl_icon);
+    // A stock station icon tile, as the record template of the custom stations' own tile store
+    // (`tile_store.rs`): same format and size. Its record itself is never handed out.
+    match stock_icons.first() {
+        Some(&(icon, _)) => {
+            icons::set_template_icon_id(icon);
+            tracing::info!("custom-radio icons: stock tile {icon:#x} is the custom stations' tile record template");
+        }
+        None => tracing::warn!("custom-radio icons: no stock station icon tile; custom stations show none"),
     }
     let use_custom_icons = icons::icons_ready();
 
@@ -296,17 +310,11 @@ unsafe extern "win64" fn hook_init_stations(mgr: usize) {
         }
 
         sdk::set_dynamic_label(label_hash, Some(name));
+        crate::text_names::set_name(i, name);
 
-        let (stock_icon, extra_flags) = if !stock_icons.is_empty() {
-            stock_icons[i % stock_icons.len()]
-        } else {
-            (0, 0)
-        };
-        let icon_hash = if use_custom_icons {
-            icons::icon_id_for_kind(kind)
-        } else {
-            stock_icon
-        };
+        let extra_flags = stock_icons.get(i % stock_icons.len().max(1)).map_or(0, |&(_, f)| f);
+        // Never a visible stock station's own tile (shared tile = vanishing icon + streaming crash).
+        let icon_hash = if use_custom_icons { icons::icon_id_for_kind(kind) } else { 0 };
 
         SLOTS[added].station_hash.store(station_hash, Ordering::Relaxed);
         SLOTS[added].label_hash.store(label_hash, Ordering::Relaxed);

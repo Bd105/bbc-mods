@@ -96,17 +96,26 @@ pub fn icons_ready() -> bool {
     HAVE_RAW_IMAGE_CREATE.load(Ordering::Acquire) && TEMPLATE_ICON_ID.load(Ordering::Acquire) != 0
 }
 
+const CUSTOM_ICON_IDS: [u64; 3] = [YOUTUBE_ICON_ID, SPOTIFY_ICON_ID, CUSTOM_ICON_ID];
+
 unsafe extern "win64" fn hook_find_tiled_tex(tiled_id: u64) -> usize {
-    let query = if is_custom_icon_id(tiled_id) {
-        let tpl = TEMPLATE_ICON_ID.load(Ordering::Acquire);
-        if tpl != 0 { tpl } else { tiled_id }
-    } else {
-        tiled_id
-    };
     type Orig = unsafe extern "win64" fn(u64) -> usize;
     let orig: Orig = unsafe { std::mem::transmute(ORIG_FIND_TILED_TEX.load(Ordering::Acquire)) };
-    unsafe { orig(query) }
+    let Some(k) = CUSTOM_ICON_IDS.iter().position(|&id| id == tiled_id) else {
+        return unsafe { orig(tiled_id) };
+    };
+    // Our ids have records of their own in our own store (`tile_store.rs`); the template only gives the
+    // record layout (format, page). Never hand out the template's record itself.
+    let tpl = TEMPLATE_ICON_ID.load(Ordering::Acquire);
+    if tpl == 0 {
+        return 0;
+    }
+    let template = unsafe { orig(tpl) };
+    let rec = crate::tile_store::record_for(&CUSTOM_ICON_IDS, k, template);
+    rec
 }
+
+
 
 unsafe fn create_scaleform_raw_image(tex_mgr: usize, rgba: &[u8]) -> usize {
     let base = BASE.load(Ordering::Acquire);
@@ -189,19 +198,13 @@ unsafe extern "win64" fn hook_load_tiled_image(
             };
             let img = unsafe { create_scaleform_raw_image(tex_mgr, pixels) };
             if img != 0 {
-                if LOGGED_ICONS.fetch_add(1, Ordering::Relaxed) < 12 {
+                if LOGGED_ICONS.fetch_add(1, Ordering::Relaxed) < 3 {
                     tracing::info!("custom-radio icons: served native 128x128 {tag} Scaleform RawImage ({img:#x})");
                 }
                 return img;
             }
         }
-        // Fallback to real stock icon template if RawImage creation ever fails.
-        let tpl = TEMPLATE_ICON_ID.load(Ordering::Acquire);
-        if tpl != 0 {
-            type Orig = unsafe extern "win64" fn(usize, usize, u64, *const [f32; 4]) -> usize;
-            let orig: Orig = unsafe { std::mem::transmute(ORIG_LOAD_TILED_IMAGE.load(Ordering::Acquire)) };
-            return unsafe { orig(image_creator, info, tpl, rect) };
-        }
+        // RawImage creation failed: fall through to the game's own lookup (no icon), never a stock tile.
     }
 
     type Orig = unsafe extern "win64" fn(usize, usize, u64, *const [f32; 4]) -> usize;
@@ -255,6 +258,11 @@ pub fn install(base: usize) -> bool {
         return false;
     }
 
+    if !crate::tile_store::install(base) {
+        HAVE_RAW_IMAGE_CREATE.store(false, Ordering::Release);
+        tracing::warn!("custom-radio icons: tile store hook missing; custom icons disabled");
+        return false;
+    }
     tracing::info!("custom-radio icons: 2/2 native Scaleform icon hooks placed (YouTube + Spotify + Custom)");
     true
 }

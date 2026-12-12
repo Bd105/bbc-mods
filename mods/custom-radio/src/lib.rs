@@ -13,6 +13,8 @@ pub mod sdk;
 pub mod spotify_api;
 pub mod spotify_smtc;
 pub mod streams;
+pub mod text_names;
+pub mod tile_store;
 pub mod util;
 pub mod wheel;
 pub mod ytdlp;

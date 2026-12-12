@@ -29,6 +29,12 @@ use crate::{game_bridge, icons, native_stations, spotify_smtc, streams, wheel};
 /// and `0.72` for WASAPI YouTube/MP3 match stock GTA 6 car radio loudness right out of the box.
 const WASAPI_STOCK_RADIO_REF: f32 = 0.72;
 const SPOTIFY_STOCK_RADIO_REF: f32 = 1.00;
+const WORLD_SET_NEAR_M: f32 = 3.0;
+const WORLD_SET_FAR_M: f32 = 25.0;
+/// A world radio set's menu opens within this distance of it.
+const WORLD_SET_MENU_M: f32 = 4.0;
+/// Volume (as the R3 percentage) a world radio set at its "high" setting plays at: the stock car radio level.
+const WORLD_SET_BASE_VOLUME_PCT: u8 = 70;
 const YT_URL_CACHE_TTL: Duration = Duration::from_secs(2 * 60 * 60);
 
 #[derive(Default)]
@@ -83,6 +89,29 @@ struct Runtime {
 }
 
 static RT: OnceLock<Arc<Runtime>> = OnceLock::new();
+
+/// The vehicle radio is switched off (A in the radio menu): the menu shows the game's own text then.
+static CAR_RADIO_OFF: AtomicBool = AtomicBool::new(false);
+
+/// On foot: a switched-on world radio set within earshot plays one of our stations.
+static SET_PLAYS_OURS: AtomicBool = AtomicBool::new(false);
+
+pub fn world_set_plays_ours() -> bool {
+    SET_PLAYS_OURS.load(Ordering::Acquire)
+}
+
+/// 1-based custom station playing now (0 = none / stock).
+pub fn active_station() -> usize {
+    SELECTED_STATION.load(Ordering::Acquire)
+}
+
+pub fn car_radio_off() -> bool {
+    CAR_RADIO_OFF.load(Ordering::Acquire)
+}
+
+pub fn play_on_foot_enabled() -> bool {
+    PLAY_ON_FOOT.load(Ordering::Relaxed)
+}
 
 pub fn is_enabled() -> bool {
     ENABLED.load(Ordering::Relaxed)
@@ -332,11 +361,26 @@ fn coordinator_thread(rt: Arc<Runtime>) {
     let mut active_idx: usize = 0;
     let mut active_is_spotify = false;
     let mut spotify_was_playing_by_us = false;
+    let mut last_spotify_repause = Instant::now();
     let mut last_spotify_poll = Instant::now() - Duration::from_secs(10);
     let mut last_wheel_progress = Instant::now();
     let mut last_gain_sent: f32 = -1.0;
     let mut last_spotify_vol_sent: i32 = -1;
     let mut last_game_station_ptr: usize = 0;
+    let mut last_emitter_check = Instant::now() - Duration::from_secs(10);
+    // Nearest switched-on world radio set playing any custom station: (station #, metres).
+    let mut nearest_set: Option<(usize, f32)> = None;
+    // Distance to the nearest switched-on world radio set playing the active station.
+    let mut active_set_dist: Option<f32> = None;
+    // That set's own volume (its Y button: 0.25 low, 0.75 medium, 1.0 high).
+    let mut active_set_vol: f32 = 1.0;
+    // In a vehicle: is its radio switched on (`None` = not known, then it plays as before)?
+    let mut vehicle_radio_on: Option<bool> = None;
+    // The controls hint differs in and out of a vehicle (R3 volume is the vehicle radio's only).
+    let mut last_in_vehicle = false;
+    // The active station was picked by a world radio set, not by a vehicle radio: getting into a vehicle
+    // must not carry it in (the vehicle plays its own radio, or nothing when that one is off).
+    let mut active_from_set = false;
     let mut folder_cache: HashMap<String, Arc<Mutex<FolderPlaylist>>> = HashMap::new();
     let mut yt_cache: HashMap<String, Arc<Mutex<YtStationCache>>> = HashMap::new();
     let mut worker_handle: Option<std::thread::JoinHandle<()>> = None;
@@ -482,6 +526,76 @@ fn coordinator_thread(rt: Arc<Runtime>) {
 
         // 3) Check live game state & native audRadioStation tuning.
         let snap = game_bridge::snapshot();
+        if snap.in_vehicle != last_in_vehicle {
+            last_in_vehicle = snap.in_vehicle;
+            if snap.in_vehicle && active_from_set && active_idx != 0 {
+                let own = native_stations::lookup_by_ptr(snap.game_station_ptr).unwrap_or(0);
+                tracing::info!("custom-radio: got into a vehicle, leaving the world radio set's station for the vehicle's (#{own})");
+                last_game_station_ptr = snap.game_station_ptr;
+                if own != active_idx {
+                    switch_to = Some(own);
+                }
+                active_from_set = false;
+            }
+            let np = rt.now_playing.lock().unwrap_or_else(|e| e.into_inner()).clone();
+            if !np.station.is_empty() {
+                wheel::update_dynamic_labels(&np);
+            }
+        }
+
+        // 3b) World radio sets (house / gym radios) tuned to a custom station, on foot. Throttled to 5 Hz.
+        if last_emitter_check.elapsed() >= Duration::from_millis(200) {
+            last_emitter_check = Instant::now();
+            nearest_set = None;
+            active_set_dist = None;
+            vehicle_radio_on = if snap.in_vehicle {
+                native_stations::station_ptr(active_idx).and_then(game_bridge::vehicle_radio_on)
+            } else {
+                None
+            };
+            let off = snap.in_vehicle && vehicle_radio_on == Some(false);
+            if CAR_RADIO_OFF.swap(off, Ordering::AcqRel) != off {
+                wheel::request_redraw();
+            }
+            if snap.player_ready && !snap.in_vehicle
+                && let Some(me) = game_bridge::player_position()
+            {
+                let n = native_stations::registered_count();
+                for idx in 1..=n {
+                    let Some(st) = native_stations::station_ptr(idx) else { continue };
+                    let Some((d, vol)) = game_bridge::nearest_emitter(st, me) else { continue };
+                    // Out of earshot: as if no set played it (Spotify pauses instead of playing muted).
+                    if d >= WORLD_SET_FAR_M {
+                        continue;
+                    }
+                    if idx == active_idx {
+                        active_set_dist = Some(d);
+                        active_set_vol = vol;
+                    }
+                    if nearest_set.is_none_or(|(_, best)| d < best) {
+                        nearest_set = Some((idx, d));
+                    }
+                }
+            }
+        }
+        // The menu open on foot is the set the player stands at: ours only if a set playing ours is right there
+        // (another switched-off set nearby must show its own "off").
+        let plays = !snap.in_vehicle && nearest_set.is_some_and(|(_, d)| d <= WORLD_SET_MENU_M);
+        if SET_PLAYS_OURS.swap(plays, Ordering::AcqRel) != plays {
+            wheel::request_redraw();
+        }
+        if switch_to.is_none()
+            && !snap.in_vehicle
+            && let Some((idx, d)) = nearest_set
+            && idx != active_idx
+            && active_set_dist.is_none_or(|ad| d + 1.0 < ad)
+        {
+            tracing::info!("custom-radio: world radio set tuned to station #{idx} ({d:.1} m away)");
+            switch_to = Some(idx);
+            active_set_dist = Some(d);
+            active_from_set = true;
+        }
+
         if snap.game_station_ptr != last_game_station_ptr {
             last_game_station_ptr = snap.game_station_ptr;
             if switch_to.is_none() {
@@ -489,10 +603,12 @@ fn coordinator_thread(rt: Arc<Runtime>) {
                     if native_1based != active_idx {
                         tracing::info!("custom-radio: native wheel/emitter selected station #{native_1based}");
                         switch_to = Some(native_1based);
+                        active_from_set = !snap.in_vehicle;
                     }
                 } else if active_idx != 0 && snap.in_vehicle {
                     tracing::info!("custom-radio: native wheel/emitter switched to stock radio / off");
                     switch_to = Some(0);
+                    active_from_set = false;
                 }
             }
         }
@@ -543,8 +659,20 @@ fn coordinator_thread(rt: Arc<Runtime>) {
                     match &station.kind {
                         StationKind::SpotifyLocal => {
                             active_is_spotify = true;
-                            let _ = spotify_tx.send(SpotifyJob::Play(None));
-                            spotify_was_playing_by_us = true;
+                            // Play only if it can be heard now (a vehicle radio tuned to it may be off): step 6
+                            // starts it as soon as nothing holds it paused.
+                            let off_car = snap.in_vehicle
+                                && native_stations::station_ptr(target_idx).and_then(game_bridge::vehicle_radio_on)
+                                    == Some(false);
+                            if !off_car {
+                                let _ = spotify_tx.send(SpotifyJob::Play(None));
+                                spotify_was_playing_by_us = true;
+                            } else {
+                                // Tuned in a vehicle whose radio is off: Spotify may still be playing from before
+                                // (a world set, the previous vehicle): pause it; switching the radio on resumes.
+                                let _ = spotify_tx.send(SpotifyJob::Pause);
+                                spotify_was_playing_by_us = false;
+                            }
                             last_spotify_poll = Instant::now() - Duration::from_secs(10);
                             {
                                 let mut np = rt.now_playing.lock().unwrap_or_else(|e| e.into_inner());
@@ -681,24 +809,45 @@ fn coordinator_thread(rt: Arc<Runtime>) {
         if active_idx != 0 {
             let user_paused = USER_PAUSED.load(Ordering::Acquire);
             let on_foot_ok = PLAY_ON_FOOT.load(Ordering::Relaxed);
+            // On foot without Headphones mode, a switched-on world radio set playing this station is heard
+            // from where it stands: full loudness close by, fading out with distance.
+            let set_gain = if snap.in_vehicle || on_foot_ok {
+                None
+            } else {
+                active_set_dist.map(|d| world_set_falloff(d) * active_set_vol)
+            };
             // Never play radio/Spotify/local audio on loading screens or menus before the player is in-world.
-            let vehicle_ok = snap.player_ready && (snap.in_vehicle || on_foot_ok);
+            let vehicle_ok = snap.player_ready && (snap.in_vehicle || on_foot_ok || set_gain.is_some());
             let menu_pause = PAUSE_IN_MENU.load(Ordering::Relaxed) && snap.paused;
-            let should_pause = user_paused || !vehicle_ok || menu_pause;
+            // The car radio switched off (A in the radio menu) keeps its station: pause until it's back on.
+            // Read now, not from the 200 ms cache: right after getting in (or a switch) it still held the
+            // previous station's / on-foot state, so an off radio started playing.
+            if snap.in_vehicle {
+                vehicle_radio_on = native_stations::station_ptr(active_idx).and_then(game_bridge::vehicle_radio_on);
+                let off = vehicle_radio_on == Some(false);
+                if CAR_RADIO_OFF.swap(off, Ordering::AcqRel) != off {
+                    wheel::request_redraw();
+                }
+            }
+            let car_radio_off = snap.in_vehicle && vehicle_radio_on == Some(false);
+            let should_pause = user_paused || !vehicle_ok || menu_pause || car_radio_off;
 
             let target_gain = if should_pause {
                 0.0
             } else {
                 compute_calibrated_gain(
-                    VOLUME_PCT.load(Ordering::Relaxed),
+                    // A world radio set has its own volume (Y); R3's volume is the vehicle radio's only.
+                    if set_gain.is_some() { WORLD_SET_BASE_VOLUME_PCT } else { VOLUME_PCT.load(Ordering::Relaxed) },
                     active_is_spotify,
                     &snap,
                     DUCK_CUTSCENES.load(Ordering::Relaxed),
-                    on_foot_ok,
-                )
+                    on_foot_ok || set_gain.is_some(),
+                ) * set_gain.unwrap_or(1.0)
             };
 
-            game_bridge::set_mute_game_radio(!should_pause);
+            // Muting is for all the game's radio submixes at once: on foot, it also silenced another world set
+            // playing a stock station. A set tuned to ours plays no game audio of its own, so leave them be.
+            game_bridge::set_mute_game_radio(!should_pause && set_gain.is_none());
 
             if active_is_spotify {
                 let target_pct = (target_gain * 100.0).round() as i32;
@@ -712,6 +861,18 @@ fn coordinator_thread(rt: Arc<Runtime>) {
                         let _ = spotify_tx.send(SpotifyJob::Play(None));
                         spotify_was_playing_by_us = true;
                     }
+                }
+                // A pause sent before the SMTC session was connected (tuned right as the player got in a vehicle with
+                // its radio off) did nothing, and the volume-change gate above never resends it: while Spotify must
+                // be paused but reports playing, pause it again (at most every 2 s).
+                if should_pause
+                    && last_spotify_repause.elapsed() >= Duration::from_secs(2)
+                    && rt.now_playing.lock().unwrap_or_else(|e| e.into_inner()).playing
+                {
+                    last_spotify_repause = Instant::now();
+                    let _ = spotify_tx.send(SpotifyJob::Pause);
+                    spotify_was_playing_by_us = false;
+                    tracing::info!("custom-radio spotify: playing while it must be paused (radio off / on foot): pausing");
                 }
                 if last_spotify_poll.elapsed() >= Duration::from_millis(1200) {
                     last_spotify_poll = Instant::now();
@@ -766,6 +927,13 @@ fn coordinator_thread(rt: Arc<Runtime>) {
             }
         }
     }
+}
+
+/// Loudness of a world radio set heard from `d` metres: full up to `WORLD_SET_NEAR_M`, silent from
+/// `WORLD_SET_FAR_M`, a squared fade between (no occlusion: walls don't dampen it).
+fn world_set_falloff(d: f32) -> f32 {
+    let t = ((d - WORLD_SET_NEAR_M) / (WORLD_SET_FAR_M - WORLD_SET_NEAR_M)).clamp(0.0, 1.0);
+    (1.0 - t) * (1.0 - t)
 }
 
 fn is_spotify_station(k: &StationKind) -> bool {
@@ -1291,7 +1459,10 @@ fn input_thread() {
                     if dr_now && !prev_rb_right { push_cmd(Cmd::NextTrack); }
                     if dpad_left_held && !prev_rb_left { push_cmd(Cmd::PrevTrack); }
                     if dd_now && !prev_rb_down { push_cmd(Cmd::TogglePlayPause); }
-                    if r3_now && !prev_rb_vol { push_cmd(Cmd::VolumeStep); }
+                    // On a world radio set its own Y button sets the volume; R3 steps volume in vehicles or Headphones mode.
+                    if r3_now && !prev_rb_vol && (snap.in_vehicle || PLAY_ON_FOOT.load(Ordering::Relaxed)) {
+                        push_cmd(Cmd::VolumeStep);
+                    }
                 }
                 prev_rb_right = dr_now;
                 prev_rb_left = dpad_left_held;
@@ -1303,11 +1474,19 @@ fn input_thread() {
                     let rt_now = if rt_held { rt_val >= 35 } else { rt_val > 75 };
                     let lt_now = if lt_held { lt_val >= 35 } else { lt_val > 75 };
 
-                    if SELECTED_STATION.load(Ordering::Acquire) != 0 {
+                    // In a menu, only while it shows our station (not a switched-off set next to one playing ours).
+                    if SELECTED_STATION.load(Ordering::Acquire) != 0
+                        && (!wheel::is_audio_menu_open() || wheel::shows_ours())
+                    {
                         if rt_now && !rt_held { push_cmd(Cmd::NextTrack); }
                         if lt_now && !lt_held { push_cmd(Cmd::PrevTrack); }
                         if (x_now && !prev_x) || (dd_now && !prev_dpad_down) { push_cmd(Cmd::TogglePlayPause); }
-                        if (r3_now && !prev_r3) || (du_now && !prev_dpad_up) { push_cmd(Cmd::VolumeStep); }
+                        // On a world radio set its volume is Y; allow R3/D-Pad Up in vehicles or Headphones mode.
+                        if (snap.in_vehicle || PLAY_ON_FOOT.load(Ordering::Relaxed))
+                            && ((r3_now && !prev_r3) || (du_now && !prev_dpad_up))
+                        {
+                            push_cmd(Cmd::VolumeStep);
+                        }
                     }
                     rt_held = rt_now;
                     lt_held = lt_now;
@@ -1504,6 +1683,7 @@ pub fn install(base: usize) {
     let _ = RT.set(Arc::clone(&rt));
 
     icons::install(base);
+    crate::text_names::install(base);
     game_bridge::install(base);
     native_stations::install(base);
     wheel::install(base);

@@ -438,6 +438,18 @@ pub fn parse_track_filename(path: &Path) -> (String, String) {
         .trim_start_matches(|c: char| c.is_ascii_digit())
         .trim_start_matches(['.', ' ', '-', '_']);
     let base = if cleaned.is_empty() { stem } else { cleaned };
+    // Download-site names: "Artist_-_Title_(site.tld)" -> "Artist - Title".
+    let mut base = base.replace('_', " ");
+    while let Some(open) = base.rfind('(')
+        && base.trim_end().ends_with(')')
+        && base[open..].contains('.')
+        && !base[open..].contains(' ')
+    {
+        base.truncate(open);
+        base = base.trim_end().to_string();
+    }
+    let base = base.split_whitespace().collect::<Vec<_>>().join(" ");
+    let base = base.as_str();
     if let Some((artist, title)) = base.split_once(" - ") {
         (artist.trim().to_string(), title.trim().to_string())
     } else {
@@ -469,5 +481,11 @@ mod tests {
         let (a2, t2) = parse_track_filename(Path::new("Sunset Drive.flac"));
         assert_eq!(a2, "Custom Radio");
         assert_eq!(t2, "Sunset Drive");
+        let (a3, t3) = parse_track_filename(Path::new("Electric_Callboy_-_Tanzneid_(mp3.pm).aac"));
+        assert_eq!(a3, "Electric Callboy");
+        assert_eq!(t3, "Tanzneid");
+        let (a4, t4) = parse_track_filename(Path::new("Rihanna_ft_Daid_Guetta_-_Who_s_That_Chick_Afrojack_Dub_Remix_(mp3.pm).aac"));
+        assert_eq!(a4, "Rihanna ft Daid Guetta");
+        assert_eq!(t4, "Who s That Chick Afrojack Dub Remix");
     }
 }
