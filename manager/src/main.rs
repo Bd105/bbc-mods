@@ -237,6 +237,8 @@ struct App {
     compiled_mods: Mutex<HashMap<PathBuf, (u64, SystemTime, bool)>>,
     /// Cached Mandy areola texture inspection keyed by `(ttpf_path, size, modified, backup_exists)`.
     mandy_patch: Mutex<Option<(PathBuf, u64, SystemTime, bool, MandyPatchInfo)>>,
+    /// Cached Pester & Fappages UI art inspection keyed by `(ttpf_path, size, modified, backup_exists)`.
+    pester_patch: Mutex<Option<(PathBuf, u64, SystemTime, bool, MandyPatchInfo)>>,
     busy: Mutex<bool>,
 }
 
@@ -824,6 +826,7 @@ struct Status {
     /// universal DLL loader `xinput1_4.dll` to back off so hooks don't collide).
     legacy_compiled_exe: bool,
     mandy_patch: MandyPatchInfo,
+    pester_patch: MandyPatchInfo,
     detected_launchers: Vec<DetectedLauncher>,
 }
 
@@ -1068,6 +1071,56 @@ fn inspect_mandy_patch(app: &App, config: &Config, layout: Option<&Layout>) -> M
     }
 }
 
+fn inspect_pester_patch(app: &App, config: &Config, layout: Option<&Layout>) -> MandyPatchInfo {
+    let Some(game_dir) = resolve_game_dir(config, layout) else {
+        return MandyPatchInfo {
+            state: "not_set",
+            game_dir: None,
+            ttpf_path: None,
+            backup: false,
+            detail: "Pick your GTA 6 game folder (containing data\\ttdb\\ui\\ttdb_ui.ttpf) to install Pester's 20 AI profile portraits and custom Pester & Fappages phone icons.".into(),
+        };
+    };
+    let ttpf = pester_ui_patcher::resolve_ttpf(&game_dir);
+    let backup = pester_ui_patcher::backup_path_for(&ttpf).is_file();
+    if let Ok(meta) = fs::metadata(&ttpf)
+        && let Ok(modified) = meta.modified()
+    {
+        let len = meta.len();
+        if let Some((cp, clen, cmod, cbak, info)) = app.pester_patch.lock().unwrap().as_ref()
+            && *cp == ttpf
+            && *clen == len
+            && *cmod == modified
+            && *cbak == backup
+        {
+            return info.clone();
+        }
+        let ins = pester_ui_patcher::inspect(&game_dir);
+        let state = match ins.state {
+            pester_ui_patcher::PatchState::NotFound => "not_found",
+            pester_ui_patcher::PatchState::Stock => "stock",
+            pester_ui_patcher::PatchState::Patched => "patched",
+            pester_ui_patcher::PatchState::Unknown => "unknown",
+        };
+        let info = MandyPatchInfo {
+            state,
+            game_dir: Some(game_dir.display().to_string()),
+            ttpf_path: Some(ins.ttpf_path.display().to_string()),
+            backup: ins.backup_exists,
+            detail: ins.detail,
+        };
+        *app.pester_patch.lock().unwrap() = Some((ttpf, len, modified, backup, info.clone()));
+        return info;
+    }
+    MandyPatchInfo {
+        state: "not_found",
+        game_dir: Some(game_dir.display().to_string()),
+        ttpf_path: Some(ttpf.display().to_string()),
+        backup,
+        detail: "data\\ttdb\\ui\\ttdb_ui.ttpf was not found in that folder.".into(),
+    }
+}
+
 fn is_ignored_scan_dir(name: &str) -> bool {
     let low = name.to_ascii_lowercase();
     matches!(
@@ -1253,6 +1306,7 @@ fn status(app: &App) -> Status {
     let larp_rel = app.larp_release.lock().unwrap().clone();
     let layout = config.root.as_deref().and_then(find_layout);
     let mandy_patch = inspect_mandy_patch(app, &config, layout.as_ref());
+    let pester_patch = inspect_pester_patch(app, &config, layout.as_ref());
     let root = layout.as_ref().map(|l| l.home.clone());
     let exe = layout.as_ref().map(|l| l.exe.clone());
     let legacy_compiled_exe = layout.as_ref().is_some_and(|l| {
@@ -1312,6 +1366,7 @@ fn status(app: &App) -> Status {
         manager_update_available,
         legacy_compiled_exe,
         mandy_patch,
+        pester_patch,
         detected_launchers: discover_launchers(&config),
         catalog,
         catalog_source: source,
@@ -2457,6 +2512,7 @@ async fn pick_folder(window: tauri::WebviewWindow, app: State<'_, App>) -> Resul
     app.hashes.lock().unwrap().clear();
     app.compiled_mods.lock().unwrap().clear();
     *app.mandy_patch.lock().unwrap() = None;
+    *app.pester_patch.lock().unwrap() = None;
     Ok(status(&app))
 }
 
@@ -2478,6 +2534,7 @@ async fn select_launcher(app: State<'_, App>, path: String) -> Result<Status, St
     app.hashes.lock().unwrap().clear();
     app.compiled_mods.lock().unwrap().clear();
     *app.mandy_patch.lock().unwrap() = None;
+    *app.pester_patch.lock().unwrap() = None;
     Ok(status(&app))
 }
 
@@ -2738,6 +2795,7 @@ async fn pick_game_dir(window: tauri::WebviewWindow, app: State<'_, App>) -> Res
         save_config(&c)?;
     }
     *app.mandy_patch.lock().unwrap() = None;
+    *app.pester_patch.lock().unwrap() = None;
     Ok(status(&app))
 }
 
@@ -2784,6 +2842,7 @@ async fn apply_mandy_patch(
     .await
     .map_err(|e| e.to_string())??;
     *app.mandy_patch.lock().unwrap() = None;
+    *app.pester_patch.lock().unwrap() = None;
     Ok(status(&app))
 }
 
@@ -2804,6 +2863,73 @@ async fn restore_mandy_patch(handle: AppHandle, app: State<'_, App>) -> Result<S
     .await
     .map_err(|e| e.to_string())??;
     *app.mandy_patch.lock().unwrap() = None;
+    Ok(status(&app))
+}
+
+#[tauri::command]
+async fn apply_pester_patch(
+    window: tauri::WebviewWindow,
+    handle: AppHandle,
+    app: State<'_, App>,
+) -> Result<Status, String> {
+    let _busy = begin(&app)?;
+    if status(&app).running {
+        return Err("Close GTA 6 before patching the UI archive.".into());
+    }
+    let config = app.config.lock().unwrap().clone();
+    let layout = config.root.as_deref().and_then(find_layout);
+    let game_dir = match resolve_game_dir(&config, layout.as_ref()) {
+        Some(p) if pester_ui_patcher::resolve_ttpf(&p).is_file() => p,
+        _ => {
+            let picked = tauri::async_runtime::spawn_blocking(move || {
+                rfd::FileDialog::new()
+                    .set_parent(&window)
+                    .set_title("Pick your GTA 6 game folder (containing data\\ttdb\\ui\\ttdb_ui.ttpf)")
+                    .pick_folder()
+            })
+            .await
+            .map_err(|e| e.to_string())?;
+            let Some(p) = picked else { return Ok(status(&app)) };
+            if pester_ui_patcher::inspect(&p).state == pester_ui_patcher::PatchState::NotFound {
+                return Err("That folder does not contain data\\ttdb\\ui\\ttdb_ui.ttpf. Pick your main GTA 6 game folder.".into());
+            }
+            {
+                let mut c = app.config.lock().unwrap();
+                c.game_dir = Some(p.clone());
+                save_config(&c)?;
+            }
+            p
+        }
+    };
+    let h2 = handle.clone();
+    let gd = game_dir.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        pester_ui_patcher::apply_patch_in_place(&gd, |msg| emit(&h2, msg, 0, 0))
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+    *app.pester_patch.lock().unwrap() = None;
+    *app.mandy_patch.lock().unwrap() = None;
+    Ok(status(&app))
+}
+
+#[tauri::command]
+async fn restore_pester_patch(handle: AppHandle, app: State<'_, App>) -> Result<Status, String> {
+    let _busy = begin(&app)?;
+    if status(&app).running {
+        return Err("Close GTA 6 before restoring the UI archive.".into());
+    }
+    let config = app.config.lock().unwrap().clone();
+    let layout = config.root.as_deref().and_then(find_layout);
+    let game_dir = resolve_game_dir(&config, layout.as_ref())
+        .ok_or("No GTA 6 game folder is configured yet.")?;
+    let h2 = handle.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        pester_ui_patcher::restore_original(&game_dir, |msg| emit(&h2, msg, 0, 0))
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+    *app.pester_patch.lock().unwrap() = None;
     Ok(status(&app))
 }
 
@@ -2900,6 +3026,7 @@ fn main() {
         hashes: Mutex::new(HashMap::new()),
         compiled_mods: Mutex::new(HashMap::new()),
         mandy_patch: Mutex::new(None),
+        pester_patch: Mutex::new(None),
         busy: Mutex::new(false),
     };
     tauri::Builder::default()
@@ -2930,6 +3057,8 @@ fn main() {
             pick_game_dir,
             apply_mandy_patch,
             restore_mandy_patch,
+            apply_pester_patch,
+            restore_pester_patch,
             open_releases,
             open_larp_releases,
             open_vodka_releases
@@ -3411,6 +3540,7 @@ mod tests {
             hashes: Mutex::new(HashMap::new()),
             compiled_mods: Mutex::new(HashMap::new()),
             mandy_patch: Mutex::new(None),
+            pester_patch: Mutex::new(None),
             busy: Mutex::new(false),
         };
 

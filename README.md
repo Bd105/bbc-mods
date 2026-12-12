@@ -11,7 +11,7 @@ In-game pause-menu **Mod Settings**, gameplay mods, a universal DLL mod loader, 
 | **Undress, Character Swap & Wardrobe** (`mods/undress-wardrobe`) | Adds a dedicated **CLOTHES** tab to the loadout wheel (`WEAPONS \| ITEMS \| CLOTHES`, cycled with `RB` / `Q`, toggle live with `A`/`Cross`/`Enter` or `D-pad Down`; works in both Hold and Hold & Release loadout modes); lets Lucia play as **Lucia**, **Mandy**, or **Vicki** via **Mod Settings → Undress** while keeping each character's own body shape, skin, nipples/areolas, and exact skin-tone-matched genitals intact; and adds a **Mandy and Vicki** mix-and-match tab (33 outfits & individual pieces) to Lucia/Mandy/Vicki's safehouse wardrobe. |
 | **Classic Mode** (`mods/classic-mode`) | Play it the old-school way. Independent switches in **Mod Settings** & **BBC Mod Manager**: **Free combat** (guns work everywhere — no-weapon areas, calm zones, and protected targets no longer stop you), **Steal any car** (steal any vehicle including neighborhood and locked cars using vanilla GTA 6 break-in/minigame mechanics with full police alerts), **Kill essential characters**, **Kill mission allies**, **Free karma** (no negative reputation or relationship changes), and **Reset karma & relationship to positive max** (maxes Jason & Lucia's relationship to 100/100 and resets reputation/temperament stats to positive max immediately and on save load). |
 | **First Person** (`mods/first-person`) | First-person camera on foot and in vehicles as camera view 4 of the game's own camera selector (hold D-pad down + X, or keyboard Z / Down arrow + Space), or press **F4** directly. Stays on while aiming, shooting, and entering/exiting vehicles. |
-| **VISF — VI Sex Framework (WIP)** (`mods/intimacy`, standalone repo: **[fxceless/VISF](https://github.com/fxceless/VISF)**) | **Work In Progress (WIP)** native paired-animation & intimacy framework. Features **Mandy** (*Pipework* sink mission hook + native Contacts & WhatUp! Bootycall with stock `CONTACT_MANDY` portrait, car pickup or crib walk-up, native `CPedGroup` companion AI), **Fappages** (native Backpages-parody smartphone app with 10 bookable Vice City escorts, native portraits, WhatUp! booking chat, real cash wallet deduction, and skin-tone-matched genitals), and 19 paired positions across 2 bundled `.panim` packs with breast/booty physics, stabilized hair & floor/furniture collision handling, facial expressions, native voice audio, and orbit/POV camera. **⚠️ Compatibility Warning:** Having other mods enabled alongside VISF may potentially cause bugs or conflicts — disable other mods while using VISF if you hit any issues. **Mandy Body Setup:** VISF automatically equips Mandy's skin-tone-matched vagina & nipples at runtime; use the 1-click **Apply Mandy Areola Patch** button inside BBC Mod Manager (or `Mandy-Areola-Patcher.exe`) for matching chest areolas. |
+| **VISF — VI Sex Framework (WIP)** (`mods/intimacy`, standalone repo: **[fxceless/VISF](https://github.com/fxceless/VISF)**) | **Work In Progress (WIP)** native paired-animation & intimacy framework. Features **Pester** (GTA 6's native Tinder-parody dating app with 20 Vice City Gym & Ocean Beach women, custom AI profile portraits, infinite-loop Dislike swipe deck, Match screen, and free `$0` WhatUp! meetups), **Fappages** (native Backpages-parody smartphone app with 10 bookable Vice City escorts, native portraits, WhatUp! booking chat, real cash wallet deduction, and skin-tone-matched genitals), **Mandy** (*Pipework* sink mission hook + native Contacts & WhatUp! Bootycall with stock `CONTACT_MANDY` portrait, car pickup or crib walk-up, native `CPedGroup` companion AI), custom glossy circular **Pester** (flame) & **Fappages** (`"FP"`) phone home screen icons, and 19 paired positions across 2 bundled `.panim` packs with breast/booty physics, stabilized hair & floor/furniture collision handling, facial expressions, native voice audio, and orbit/POV camera. **⚠️ Compatibility Warning:** Having other mods enabled alongside VISF may potentially cause bugs or conflicts — disable other mods while using VISF if you hit any issues. **1-Click Texture Patchers:** Click **Apply Pester & Fappages UI Patch** inside BBC Mod Manager (or run `Pester-UI-Patcher.exe`) for Pester's 20 AI portraits + custom phone icons, and **Apply Mandy Areola Patch** (or `Mandy-Areola-Patcher.exe`) for Mandy's matching chest areolas. |
 
 This repository contains no game files, assets, or executable code from the game. Every module verifies the target function bytes before patching anything and cleanly skips if bytes do not match.
 
@@ -33,7 +33,7 @@ All BBC Mods and VISF are loaded via a **universal, version-independent DLL load
 2. Run it. *(If Windows SmartScreen warns because the exe is unsigned, click **More info → Run anyway**.)*
 3. **Install** tab, Step 1: Choose **LARP** or **VODKA** — BBC Mod Manager auto-detects nearby **LARP** (`bin\larp.exe`) and **VODKA** (`vodka.exe`) folders, remembers both separately, and lets you switch between them in 1 click (or click **Browse** to pick any folder). No launcher yet? Click **Get LARP** or **Get VODKA**.
    - On **LARP**, when a newer upstream release is out on **[larpcity/larp](https://github.com/larpcity/larp/releases)**, Step 1 shows an **Update to vX.Y.Z** button that updates LARP in place while keeping your mods, `mods.ini`, `options.ini`, `launch.ps1`, saves (`data\`), and shader cache (`cache\`) intact.
-   - On **VODKA**, BBC Mod Manager auto-selects `vodka-launcher.exe` (changing the Play button to **Open VODKA**), auto-detects your GTA 6 `gameDir` from `launcher-config.json` for the 1-click Mandy Areola Patcher, and lets VODKA Launcher's own updater handle VODKA updates while keeping all BBC mods intact.
+   - On **VODKA**, BBC Mod Manager auto-selects `vodka-launcher.exe` (changing the Play button to **Open VODKA**), auto-detects your GTA 6 `gameDir` from `launcher-config.json` for both the 1-click **Pester & Fappages UI Art Patcher** and **Mandy Areola Patcher**, and lets VODKA Launcher's own updater handle VODKA updates while keeping all BBC mods intact.
 4. Step 2: Click **Install**. The manager downloads the universal mod package (`bbc-mods-universal-*.zip`), verifies its SHA-256 checksum, and installs `xinput1_4.dll`, `bbc_mods.dll`, `custom_radio.dll`, and VISF `.panim` animation packs into the right layout for LARP or VODKA automatically.
 5. **Mods** tab: Toggle the mods you want and click **Play** (or **Open VODKA**). You can also toggle them live in-game under **Pause Menu → Mod Settings**.
 
@@ -140,8 +140,16 @@ url = https://streams.ilovemusic.de/iloveradio17.mp3
 
 ### Mandy Skin & Areola Texture Patch
 - Stock GTA 6 ships Mandy's chest diffuse texture (`#988` in `data\ttdb\peds\ttdb_peds_1_3.ttpf`) without painted areolas.
-- **1-click in BBC Mod Manager**: Open **Mods → Undress, Character Swap & Wardrobe → Mandy Skin & Areola Texture Patch** and click **Apply Mandy Areola Patch** (automatically backs up `ttdb_peds_1_3.ttpf.bbc-orig`, patches only Mandy's chest diffuse procedurally in ~1s with zero game assets redistributed, and offers 1-click **Restore Original Texture**).
+- **1-click in BBC Mod Manager**: Open **Mods → Undress, Character Swap & Wardrobe** (or **VISF**) → **Mandy Skin & Areola Texture Patch** and click **Apply Mandy Areola Patch** (automatically backs up `ttdb_peds_1_3.ttpf.bbc-orig`, patches only Mandy's chest diffuse procedurally in ~1s with zero game assets redistributed, and offers 1-click **Restore Original Texture**).
 - **Standalone**: Download **`Mandy-Areola-Patcher.exe`** from **[Releases](../../releases)** and double-click it (or run `--status` / `--patch` / `--restore <GTA 6 folder>`).
+
+### VISF — Pester & Fappages UI Art Patch & Honest Limitations
+- **Pester & Fappages UI Art Patch (1-click, required once for custom photos/icons):** Stock GTA 6 `data\ttdb\ui\ttdb_ui.ttpf` does not ship Pester's 20 custom AI profile portraits or the custom circular Pester (flame) and Fappages (`"FP"`) phone icons. Open **BBC Mod Manager → Mods → VISF → Apply Pester & Fappages UI Patch** — or run standalone **`Pester-UI-Patcher.exe`** from **[Releases](../../releases)** (takes ~0.4s, backs up `ttdb_ui.ttpf.bbc-orig`, patches only 22 unused slots with zero copyrighted Rockstar files redistributed, 1-click Restore anytime). Without it, both apps still run without crashing but display stock placeholder icons/card-backs.
+- **Honest VISF Limitations (WIP):**
+  - Pester, Fappages, and Mandy Bootycall appear on Jason's smartphone during free-roam only (hidden during active missions and while playing as Lucia).
+  - Pester match history and swipe deck position reset on game restart / save reload by design (zero savegame mutation).
+  - Pester women spawn their real in-game 3D gym/beach ped models & outfits with skin-tone-matched nipples, areolas, and genitals, while in-scene audio uses VISF's shared native VOFX voice pool and WhatUp! meetups use text-only replies.
+  - Only one companion (Pester, Fappages, or Mandy) is active at a time; running VISF alongside other mods may still cause occasional conflicts.
 
 ---
 
@@ -162,7 +170,10 @@ cargo build --release --manifest-path mods/custom-radio/Cargo.toml
 # 4. Standalone Mandy Skin/Areola Texture Patcher -> tools/mandy-areola-patcher/target/release/Mandy-Areola-Patcher.exe
 cargo build --release --manifest-path tools/mandy-areola-patcher/Cargo.toml
 
-# 5. BBC Mod Manager -> manager/target/release/bbc-mod-manager.exe
+# 5. Standalone Pester & Fappages UI Art Patcher -> tools/pester-ui-patcher/target/release/Pester-UI-Patcher.exe
+cargo build --release --manifest-path tools/pester-ui-patcher/Cargo.toml
+
+# 6. BBC Mod Manager -> manager/target/release/bbc-mod-manager.exe
 cargo build --release --manifest-path manager/Cargo.toml
 ```
 
@@ -178,8 +189,8 @@ python tools/make-release.py `
   --intimacy-packs ../visf/packs `
   --patch-notes PATCH-NOTES.md `
   --manager manager/target/release/bbc-mod-manager.exe `
-  --manager-version 0.3.15 `
-  --version 0.7.10 `
+  --manager-version 0.3.16 `
+  --version 0.7.13 `
   --out dist
 ```
 

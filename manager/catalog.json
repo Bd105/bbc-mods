@@ -1,5 +1,5 @@
 {
-  "version": "0.7.12",
+  "version": "0.7.13",
   "base": "LARP & VODKA (Universal)",
   "package": null,
   "previous": [],
@@ -119,10 +119,10 @@
     {
       "id": "intimacy",
       "name": "VISF — VI Sex Framework (WIP)",
-      "version": "0.1.5",
+      "version": "0.1.6",
       "tag": "WIP",
       "always_on": false,
-      "description": "WORK IN PROGRESS (WIP) — Native paired-animation & intimacy framework for GTA 6 (standalone repo: github.com/fxceless/VISF). Features Mandy (Pipework sink mission branch + native Contacts & WhatUp! Bootycall with stock CONTACT_MANDY avatar, car pickup or crib walk-up), Fappages (native Backpages-parody smartphone app with 10 bookable Vice City escorts, native portraits, WhatUp! booking chat, real cash wallet deduction, and skin-tone-matched nipples/areolas/genitals), and 19 paired positions across 2 included .panim packs with breast/booty physics, stabilized hair & floor/furniture collision handling, facial expressions, native voice audio, and orbit/POV camera. WARNING: Having other mods enabled alongside VISF may potentially cause bugs or conflicts — if you hit issues, try disabling other mods while using VISF. MANDY BODY SETUP: VISF automatically equips Mandy's skin-tone-matched vagina and nipples at runtime; click Apply Mandy Areola Patch below to add her matching rosy-tan chest areolas.",
+      "description": "WORK IN PROGRESS (WIP) — Native paired-animation & intimacy framework for GTA 6 (standalone repo: github.com/fxceless/VISF). Features Pester (GTA 6's native Tinder-parody dating app with 20 curated Vice City Gym & Ocean Beach women, custom AI profile portraits, infinite-loop Dislike swipe deck, Match screen, and free WhatUp! meetups), Fappages (native Backpages-parody smartphone app with 10 bookable Vice City escorts, native portraits, WhatUp! booking chat, and real cash wallet deduction), Mandy (Pipework sink mission branch + native Contacts & WhatUp! Bootycall with stock CONTACT_MANDY avatar), custom circular Pester (flame) & Fappages (\"FP\") phone app icons, and 19 paired positions across 2 included .panim packs with breast/booty physics, stabilized hair & floor/furniture collision handling, facial expressions, native voice audio, and orbit/POV camera. WARNING: Having other mods enabled alongside VISF may potentially cause bugs or conflicts — if you hit issues, try disabling other mods while using VISF. 1-CLICK PATCHERS BELOW: Click Apply Pester & Fappages UI Patch for all 20 AI Pester portraits + custom phone icons, and Apply Mandy Areola Patch for Mandy's matching rosy-tan chest areolas.",
       "switches": [
         {
           "key": "intimacy.enabled",

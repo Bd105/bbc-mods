@@ -1,20 +1,24 @@
-## BBC Mods v0.7.12 + BBC Mod Manager v0.3.15 — Patch Notes
+## BBC Mods v0.7.13 + BBC Mod Manager v0.3.16 — Patch Notes
 
-### Custom Radio & Free Spotify v0.2.4 (`custom_radio.dll`) — PR #11 by @Elenedeath + Polish
-- **World Radio Sets (House & Gym Radios):**
-  - Tune any physical house or gym radio to a custom station and hear it in-world within 25 m with smooth squared distance falloff (full loudness within 3 m), respecting the radio set's own `Y` volume control (`0.25 / 0.75 / 1.0`).
-  - Getting into a vehicle cleanly hands off from the world radio set to the vehicle's own radio, while leaving other nearby world radios playing stock stations unmuted.
-- **Dedicated Tiled Texture Store (`tile_store.rs`):**
-  - Registers Custom Radio's own tiled texture store in GTA 6's store table (one dedicated record per custom icon ID) instead of borrowing a stock station's tile — fixes the vanishing stock station icon bug, eliminates streaming-queue crashes, and works safely with secret stations (*The Vault*) unlocked.
-- **Native Radio Menu Station Name Row (`text_names.rs`):**
-  - Serves custom station names directly to GTA 6's cached text handles so the station name row displays cleanly alongside the playback bar.
-- **Car Radio On/Off Switch Detection & Spotify Re-Pause:**
-  - Reads the live vehicle radio switch state from the emitter (`+0x3D7` and `+0x38C`) so entering your own car with the radio off no longer auto-blasts custom audio, switching the car radio off with `A` pauses cleanly and restores GTA 6's `"Off"` text, and any initial pause lost before Spotify's SMTC session connects is automatically resent.
-- **Radio Wheel Polish & Filename Cleanup:**
-  - Shows custom now-playing info strictly on the focused custom tile (counting unlocked secret stations like *The Vault*) and cleanly hides the playback bar/skip/times when browsing back to stock stations.
-  - Cleans `_` and `(site.tld)` suffixes from local folder track filenames before splitting `"Artist - Title"`.
-  - Preserved **Headphones (`play_on_foot`)** volume controls & on-foot wheel behavior and hardened tile store & cached-text vtable initialization for thread safety.
-- **Live-verified in-game** on both **LARP** and **VODKA**.
+### VISF — VI Sex Framework (WIP) v0.1.6 (`bbc_mods.dll`)
+- **NEW — Pester (Native GTA 6 Dating App / Tinder Parody, `app_dating` / `UiDatingApp`):**
+  - Injects a native **`Pester`** app tile & home screen banner onto Jason's smartphone alongside **Fappages** (`app_news`) and **Mandy Bootycall** (`WhatUp!`), with full keyboard, mouse, and controller support and zero savegame mutation.
+  - Curated roster of **20 Vice City women** (17 diverse Vice City Gym & Workout women + 3 Ocean Beach bikini women — *Valeria, Imani, Kira, Chloe, Brianna, Camila, Bailey, Kat, Andy, Priya, Mei, Elena, Nia, Sofia, Gabriela, Skylar, Tasha, Zoe, Monique, Aanya*) with custom photorealistic `512×1024` Vice City profile photos, bios, gym/beach occupations, and verified real Vice City pickup spots (*Ajax Gym, Venus Fitness, Zenith Gym, Dynamix Fitness, Ocean Beach*).
+  - **Native Swipe Deck & Match Flow:** Pressing **Dislike** keeps everyone in the deck and wraps smoothly back around (`(cur + 1) % 20`) so a misclick never loses anyone; pressing **Like** transitions natively into GTA 6's **"IT'S A MATCH!"** screen (`SCRN_App_Dating_Match`) displaying Jason's avatar (`CONTACT_JASON`) alongside her photo, with a native **`Message <Name> on WhatUp!`** `CUiPrompt`.
+  - **Free (`$0`) WhatUp! Meetup Handoff:** Dispatches her real 3D in-game ped (`model_key` + gym/beach `outfit_id`) to meet at her Vice City gym/beach or walk up to Jason's crib, complete with exact skin-tone-matched nipples, areolas, and whitelisted `FEM_GENITALS`.
+- **NEW — Custom Circular Phone App Icons (Pester & Fappages):**
+  - Replaced stock placeholder icons with custom 128×128 glossy circular iFruit-style icons: a coral-orange to hot-pink **Tinder flame** for **Pester** and a Vice City neon-magenta/violet **`"FP"` + heart** badge for **Fappages** (used on both the home screen tile and inside Fappages listings/articles).
+- **NEW — 1-Click Pester & Fappages UI Art Patcher (BBC Mod Manager v0.3.16 + Standalone `Pester-UI-Patcher.exe`):**
+  - Added 1-click **Apply Pester & Fappages UI Patch** and **Restore Original UI Archive** right inside **BBC Mod Manager → Mods → VISF** (auto-detects your GTA 6 folder from `launcher-config.json` on VODKA or `game-dir.txt` on LARP), plus standalone **`Pester-UI-Patcher.exe`**.
+  - Patches ONLY 22 unused dedicated-chunk slots in `data\ttdb\ui\ttdb_ui.ttpf` in ~0.4 seconds, automatically saves a `ttdb_ui.ttpf.bbc-orig` backup, verifies the patched output, and redistributes zero copyrighted Rockstar game files.
+- **Live-verified in-game** on **VODKA** (`36/36 hooks placed`, both custom phone home screen icons, all 20 Pester AI portraits, swipe deck + infinite Dislike loop, Match screen, free WhatUp! handoff, 3D ped arrival, and safehouse intimacy scene).
+
+### Honest Limitations (VISF WIP)
+- **One-time UI Art Patch required for custom Pester portraits & icons:** Without running **Apply Pester & Fappages UI Patch** (in BBC Mod Manager or `Pester-UI-Patcher.exe`), Pester and Fappages still function without crashing, but show stock unused icons and stock card-back placeholders.
+- **Free-roam Jason only:** Pester, Fappages, and Mandy Bootycall stay hidden during active missions and while playing as Lucia.
+- **Non-persistent match history:** Pester matches and swipe position reset on game restart / save reload by design (zero savegame mutation).
+- **Shared intimate audio & text-only WhatUp! replies:** Pester dates spawn their real 3D GTA 6 ped models/outfits with skin-tone-matched anatomy; in-scene audio uses VISF's shared native VOFX voice pool and WhatUp! meetups are text-only.
+- **One active companion at a time & WIP multi-mod notice:** Send your current partner home (or start a new chat) to switch companions; if you hit glitches alongside other mods, disable other mods while using VISF.
 
 ### Included Mods
 - **Mod Settings** v0.2.0 (`Pause Menu → Mod Settings`)
@@ -22,11 +26,12 @@
 - **Undress, Character Swap & Wardrobe** v1.0.2 (`bbc_mods.dll`) + **Mandy Skin & Areola Texture Patcher**
 - **Classic Mode** v0.2.2 (`bbc_mods.dll`)
 - **First Person** v0.1.0 (`bbc_mods.dll`)
-- **VISF — VI Sex Framework (WIP)** v0.1.5 (`bbc_mods.dll` + Fappages + 19 bundled `.panim` animations, opt-in)
+- **VISF — VI Sex Framework (WIP)** v0.1.6 (`bbc_mods.dll` + Pester + Fappages + Mandy + 19 bundled `.panim` animations, opt-in)
 
 ### Downloads
-- **`BBC-Mod-Manager.exe`** — 1-click installer, mod switcher, Mandy Skin & Areola Texture Patcher, LARP & VODKA support & 1-click switcher, LARP updater & auto-updater (recommended).
+- **`BBC-Mod-Manager.exe`** (v0.3.16) — 1-click installer, mod switcher, **Pester & Fappages UI Art Patcher**, **Mandy Skin & Areola Texture Patcher**, VODKA & LARP support & 1-click switcher, LARP updater & auto-updater (recommended).
+- **`Pester-UI-Patcher.exe`** — Standalone 1-click Pester & Fappages UI Art Patcher (20 AI portraits + custom Pester & Fappages phone icons).
 - **`Mandy-Areola-Patcher.exe`** — Standalone 1-click Mandy Skin & Areola Texture Patcher.
-- **`bbc-mods-universal-0.7.12.zip`** — Universal DLL package (`bin/xinput1_4.dll`, `bin/bbc_mods.dll`, `bin/mods/custom_radio.dll`, `mods/intimacy/packs/*`, Custom Radio tools, and `PATCH-NOTES.txt`) for LARP v1.2.2+ and VODKA v0.6.3+.
+- **`bbc-mods-universal-0.7.13.zip`** — Universal DLL package (`bin/xinput1_4.dll`, `bin/bbc_mods.dll`, `bin/mods/custom_radio.dll`, `mods/intimacy/packs/*`, Custom Radio tools, and `PATCH-NOTES.txt`) for VODKA v0.6.3+ and LARP v1.2.2+.
 - **`PATCH-NOTES.txt`** — Full patch notes for this release.
 - **`catalog.json`** — Update manifest used automatically by BBC Mod Manager.

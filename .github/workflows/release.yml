@@ -62,6 +62,12 @@ jobs:
           cargo test --manifest-path tools/mandy-areola-patcher/Cargo.toml
           cargo build --release --manifest-path tools/mandy-areola-patcher/Cargo.toml
 
+      - name: Test & build Pester & Fappages UI Art Patcher (Pester-UI-Patcher.exe)
+        shell: pwsh
+        run: |
+          cargo test --manifest-path tools/pester-ui-patcher/Cargo.toml
+          cargo build --release --manifest-path tools/pester-ui-patcher/Cargo.toml
+
       - name: Test & build BBC Mod Manager
         shell: pwsh
         run: |
@@ -74,6 +80,7 @@ jobs:
           New-Item -ItemType Directory -Force -Path dist | Out-Null
           Copy-Item "manager/target/release/bbc-mod-manager.exe" "dist/BBC-Mod-Manager.exe"
           Copy-Item "tools/mandy-areola-patcher/target/release/Mandy-Areola-Patcher.exe" "dist/Mandy-Areola-Patcher.exe"
+          Copy-Item "tools/pester-ui-patcher/target/release/Pester-UI-Patcher.exe" "dist/Pester-UI-Patcher.exe"
           python tools/make-release.py `
             --universal `
             --loader "loader/target/release/xinput1_4.dll" `
@@ -113,7 +120,7 @@ jobs:
           $tag = "${{ steps.ver.outputs.tag }}"
           $ver = "${{ steps.ver.outputs.version }}"
           $zip = "dist/bbc-mods-universal-$ver.zip"
-          $assets = @("dist/catalog.json", $zip, "dist/BBC-Mod-Manager.exe", "dist/Mandy-Areola-Patcher.exe")
+          $assets = @("dist/catalog.json", $zip, "dist/BBC-Mod-Manager.exe", "dist/Mandy-Areola-Patcher.exe", "dist/Pester-UI-Patcher.exe")
           if (Test-Path "dist/PATCH-NOTES.txt") { $assets += "dist/PATCH-NOTES.txt" }
           $exists = gh release view $tag 2>$null
           if ($LASTEXITCODE -eq 0) {

@@ -272,9 +272,49 @@ function renderMods() {
     warn.append(el(
       "div",
       "patch-path",
-      "Mandy Body: VISF automatically equips Mandy's skin-tone-matched vagina & nipples at runtime — click Apply Mandy Areola Patch below for matching chest areolas."
+      "Mandy Body & Pester UI Art: VISF automatically equips Mandy's skin-tone-matched vagina & nipples at runtime — click the 1-click patchers below for Pester's 20 AI portraits + custom Pester/Fappages phone icons and Mandy's matching chest areolas."
     ));
     d.append(warn);
+
+    const pp = S.pester_patch || { state: "not_set", game_dir: null, ttpf_path: null, backup: false, detail: "" };
+    d.append(el("div", "section-title", "Pester & Fappages UI Art Patch"));
+    const pCard = el("div", "patch-card " + (pp.state === "patched" ? "ok" : pp.state === "stock" ? "warn" : pp.state === "unknown" ? "bad" : ""));
+    const pStatusText = pp.state === "patched"
+      ? "Patched — 20 Pester AI profile portraits + custom Pester (flame) & Fappages (\"FP\") phone icons installed."
+      : pp.state === "stock"
+        ? "Not patched — stock GTA 6 has placeholder icons/cards. Click Apply below (takes ~0.4s, backs up original automatically)."
+        : pp.detail || "Pick your GTA 6 game folder to patch Pester portraits & custom phone app icons.";
+    pCard.append(el("div", "patch-status", pStatusText));
+    if (pp.game_dir) {
+      pCard.append(el("div", "patch-path", pp.game_dir));
+    }
+    d.append(pCard);
+
+    const pActions = el("div", "actions-row");
+    if (pp.state !== "patched") {
+      const pApplyBtn = el("button", "btn primary", busy ? "Patching…" : "Apply Pester & Fappages UI Patch");
+      pApplyBtn.disabled = busy || S.running || pp.state === "unknown";
+      pApplyBtn.onclick = applyPesterPatch;
+      pActions.append(pApplyBtn);
+      zones[1].push({
+        el: pApplyBtn,
+        help: "Backs up data\\ttdb\\ui\\ttdb_ui.ttpf (.bbc-orig) and patches ONLY 22 unused slots with 20 Pester AI portraits + custom Pester & Fappages phone icons.",
+        act: applyPesterPatch,
+        disabled: pApplyBtn.disabled,
+      });
+    } else if (pp.backup) {
+      const pRestBtn = el("button", "btn", busy ? "Restoring…" : "Restore Original UI Archive");
+      pRestBtn.disabled = busy || S.running;
+      pRestBtn.onclick = restorePesterPatch;
+      pActions.append(pRestBtn);
+      zones[1].push({
+        el: pRestBtn,
+        help: "Restores the untouched stock ttdb_ui.ttpf from ttdb_ui.ttpf.bbc-orig.",
+        act: restorePesterPatch,
+        disabled: pRestBtn.disabled,
+      });
+    }
+    d.append(pActions);
   }
   if (m.id === "undress-wardrobe" || m.id === "intimacy") {
     const mp = S.mandy_patch || { state: "not_set", game_dir: null, ttpf_path: null, backup: false, detail: "" };
@@ -763,6 +803,54 @@ async function restoreMandyPatch() {
   }
 }
 
+async function applyPesterPatch() {
+  if (busy || !S) return;
+  if (S.running) { toast("Close GTA 6 first before patching the UI archive."); return; }
+  const ok = await confirmBox(
+    "Apply Pester & Fappages UI Art Patch?",
+    "Backs up data\\ttdb\\ui\\ttdb_ui.ttpf to ttdb_ui.ttpf.bbc-orig and patches ONLY 22 unused slots with 20 AI Pester portraits plus custom Pester (flame) and Fappages (\"FP\") phone app icons (takes ~0.4 seconds). All stock UI and HUD textures stay untouched.",
+    "Apply Patch"
+  );
+  if (!ok) return;
+  setBusy(true);
+  progress(true, "Applying Pester & Fappages UI art patch", 0, 0);
+  try {
+    S = await call("apply_pester_patch");
+    if (S.pester_patch && S.pester_patch.state === "patched") {
+      banner("Pester & Fappages UI Patch Applied", "Original backed up as ttdb_ui.ttpf.bbc-orig.");
+    } else {
+      toast("Patch cancelled — no GTA 6 folder selected.", true);
+    }
+  } catch {
+    banner("Pester UI Patch Failed", "See the message on the right.", true);
+  } finally {
+    progress(false);
+    setBusy(false);
+  }
+}
+
+async function restorePesterPatch() {
+  if (busy || !S) return;
+  if (S.running) { toast("Close GTA 6 first before restoring the UI archive."); return; }
+  const ok = await confirmBox(
+    "Restore Original UI Archive?",
+    "Restores the untouched stock ttdb_ui.ttpf from ttdb_ui.ttpf.bbc-orig.",
+    "Restore"
+  );
+  if (!ok) return;
+  setBusy(true);
+  progress(true, "Restoring original UI archive", 0, 0);
+  try {
+    S = await call("restore_pester_patch");
+    banner("Original UI Archive Restored", "ttdb_ui.ttpf is back to stock.");
+  } catch {
+    banner("Restore Failed", "See the message on the right.", true);
+  } finally {
+    progress(false);
+    setBusy(false);
+  }
+}
+
 async function updateLarp() {
   if (busy || !S || !S.larp_update) return;
   if (!S.larp_update.available && !S.legacy_compiled_exe) return;
@@ -963,6 +1051,9 @@ document.addEventListener("contextmenu", (e) => e.preventDefault());
         || (s.mandy_patch && s.mandy_patch.state) !== (S.mandy_patch && S.mandy_patch.state)
         || (s.mandy_patch && s.mandy_patch.backup) !== (S.mandy_patch && S.mandy_patch.backup)
         || (s.mandy_patch && s.mandy_patch.game_dir) !== (S.mandy_patch && S.mandy_patch.game_dir)
+        || (s.pester_patch && s.pester_patch.state) !== (S.pester_patch && S.pester_patch.state)
+        || (s.pester_patch && s.pester_patch.backup) !== (S.pester_patch && S.pester_patch.backup)
+        || (s.pester_patch && s.pester_patch.game_dir) !== (S.pester_patch && S.pester_patch.game_dir)
         || JSON.stringify(s.switches) !== JSON.stringify(S.switches);
       S = s;
       if (changed) render(); else renderPlay();
