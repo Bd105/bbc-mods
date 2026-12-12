@@ -1,5 +1,5 @@
 {
-  "version": "0.7.10",
+  "version": "0.7.11",
   "base": "LARP & VODKA (Universal)",
   "package": null,
   "previous": [],
@@ -119,10 +119,10 @@
     {
       "id": "intimacy",
       "name": "VISF — VI Sex Framework (WIP)",
-      "version": "0.1.4",
+      "version": "0.1.5",
       "tag": "WIP",
       "always_on": false,
-      "description": "WORK IN PROGRESS (WIP) — Native paired-animation & intimacy framework for GTA 6 (standalone repo: github.com/fxceless/VISF). Currently features Mandy (Pipework sink mission branch + native Contacts & WhatUp! Bootycall with car pickup or crib walk-up, native CPedGroup companion AI, and 19 paired positions across 2 included .panim packs, with breast/booty physics, facial expressions, native voice audio, and orbit/POV camera). More partners, scenes, and options will be added in future updates. WARNING: Having other mods enabled alongside VISF may potentially cause bugs or conflicts — if you hit issues, try disabling other mods while using VISF. MANDY BODY SETUP: VISF automatically equips Mandy's skin-tone-matched vagina and nipples at runtime; click Apply Mandy Areola Patch below to add her matching rosy-tan chest areolas.",
+      "description": "WORK IN PROGRESS (WIP) — Native paired-animation & intimacy framework for GTA 6 (standalone repo: github.com/fxceless/VISF). Features Mandy (Pipework sink mission branch + native Contacts & WhatUp! Bootycall with stock CONTACT_MANDY avatar, car pickup or crib walk-up), Fappages (native Backpages-parody smartphone app with 10 bookable Vice City escorts, native portraits, WhatUp! booking chat, real cash wallet deduction, and skin-tone-matched nipples/areolas/genitals), and 19 paired positions across 2 included .panim packs with breast/booty physics, stabilized hair & floor/furniture collision handling, facial expressions, native voice audio, and orbit/POV camera. WARNING: Having other mods enabled alongside VISF may potentially cause bugs or conflicts — if you hit issues, try disabling other mods while using VISF. MANDY BODY SETUP: VISF automatically equips Mandy's skin-tone-matched vagina and nipples at runtime; click Apply Mandy Areola Patch below to add her matching rosy-tan chest areolas.",
       "switches": [
         {
           "key": "intimacy.enabled",
