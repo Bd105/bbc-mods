@@ -1,0 +1,33 @@
+{
+  "schema_version": 1,
+  "name": "Thick & Soft Curves",
+  "author": "VI Body Studio",
+  "gender": "female",
+  "description": "Full-figured curvy preset using GTA 6's heavy female morphs & normal maps cleanly.",
+  "uncapped": true,
+  "normal_tier": "heavy",
+  "morphs": {
+    "gcbreasts": 1.05,
+    "gcbutt": 0.25,
+    "gchipwidth": 0.9,
+    "gcweightback": 0.8,
+    "gcweightbelly": 0.75,
+    "gcweightbutt": 0.9,
+    "gcweightcalf": 0.8,
+    "gcweightchest": 0.8,
+    "gcweighthip": 1.05,
+    "gcweightmuffin": 0.75,
+    "gcweightthigh": 1.05,
+    "gcweightupperarm": 0.65
+  },
+  "bones": {
+    "penis_length": 1.0,
+    "penis_girth": 1.0,
+    "penis_head": 1.0,
+    "scrotum_size": 1.0,
+    "breast_bone_scale": 1.0,
+    "butt_bone_scale": 1.0,
+    "waist_bone_scale": 1.0,
+    "thigh_bone_scale": 1.0
+  }
+}

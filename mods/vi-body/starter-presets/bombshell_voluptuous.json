@@ -1,0 +1,34 @@
+{
+  "schema_version": 1,
+  "name": "Bombshell Voluptuous",
+  "author": "VI Body Studio",
+  "gender": "female",
+  "description": "Ultra-curvy bombshell preset pushing GTA 6's native rig cleanly without pelvis shelf distortion.",
+  "uncapped": true,
+  "normal_tier": "smooth",
+  "morphs": {
+    "gcbreastheight": 0.25,
+    "gcbreasts": 1.1,
+    "gcbreastspacing": -0.25,
+    "gcbutt": 0.1,
+    "gccleavage": 0.7,
+    "gchipwidth": 1.0,
+    "gcmusclebutt": 1.0,
+    "gcplasticbreasts": 0.4,
+    "gcweightbelly": -0.4,
+    "gcweightbutt": 0.5,
+    "gcweighthip": 0.9,
+    "gcweightmuffin": -0.15,
+    "gcweightthigh": 0.85
+  },
+  "bones": {
+    "penis_length": 1.0,
+    "penis_girth": 1.0,
+    "penis_head": 1.0,
+    "scrotum_size": 1.0,
+    "breast_bone_scale": 1.03,
+    "butt_bone_scale": 1.0,
+    "waist_bone_scale": 1.0,
+    "thigh_bone_scale": 1.0
+  }
+}

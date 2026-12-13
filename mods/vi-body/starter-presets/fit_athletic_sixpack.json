@@ -1,0 +1,36 @@
+{
+  "schema_version": 1,
+  "name": "Fit Athletic Six-Pack",
+  "author": "VI Body Studio",
+  "gender": "female",
+  "description": "Toned athletic physique with defined six-pack abs, firm glutes & lean waist.",
+  "uncapped": false,
+  "normal_tier": "six_pack_abs",
+  "morphs": {
+    "gcbreastheight": 0.4,
+    "gcbreasts": 0.45,
+    "gcbutt": 0.25,
+    "gchipwidth": 0.35,
+    "gcmuscleback": 0.65,
+    "gcmusclebelly": 0.95,
+    "gcmusclebiceps": 0.6,
+    "gcmusclebutt": 0.9,
+    "gcmusclecalf": 0.65,
+    "gcmusclemuffin": 0.85,
+    "gcmuscleshoulder": 0.55,
+    "gcmusclethigh": 0.75,
+    "gcmuscleupperarm": 0.55,
+    "gcweightbelly": -0.7,
+    "gcweightmuffin": -0.5
+  },
+  "bones": {
+    "penis_length": 1.0,
+    "penis_girth": 1.0,
+    "penis_head": 1.0,
+    "scrotum_size": 1.0,
+    "breast_bone_scale": 1.0,
+    "butt_bone_scale": 1.0,
+    "waist_bone_scale": 1.0,
+    "thigh_bone_scale": 1.0
+  }
+}

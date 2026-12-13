@@ -38,6 +38,8 @@ def main() -> None:
     ap.add_argument("--plugin", action="append", type=pathlib.Path, default=[], help="Bundled plugin DLL packed into bin/mods/<name>")
     ap.add_argument("--radio-tools", type=pathlib.Path, default=None, help="Directory with Edit-Radio-Stations.cmd, HOW-TO-ADD-MUSIC.txt, radio-editor.ps1")
     ap.add_argument("--intimacy-packs", type=pathlib.Path, default=None, help="Directory with VISF drop-in .panim animation packs (packed into mods/intimacy/packs/)")
+    ap.add_argument("--body-presets", type=pathlib.Path, default=None, help="Directory with VI CBBE female starter preset .json files (packed into mods/body_studio/presets/)")
+    ap.add_argument("--preset-installer", type=pathlib.Path, default=None, help="Optional: path to VI-Body-Preset-Installer.exe (packed at zip root and copied to dist/)")
     ap.add_argument("--patch-notes", type=pathlib.Path, default=None, help="Optional patch notes file to pack as PATCH-NOTES.txt inside the zip and output alongside release assets")
     ap.add_argument("--manager", type=pathlib.Path, help="Optional: path to built bbc-mod-manager.exe for self-update")
     ap.add_argument("--manager-version", default=None, help="Manager version matching Cargo.toml, e.g. 0.2.0")
@@ -80,6 +82,15 @@ def main() -> None:
                             "mods/intimacy/packs/" + pf.relative_to(a.intimacy_packs).as_posix(),
                             pf,
                         )
+            if a.body_presets and a.body_presets.is_dir():
+                for pf in sorted(a.body_presets.glob("*.json")):
+                    if pf.is_file():
+                        write_zip_entry(z, f"mods/body_studio/presets/{pf.name}", pf)
+            if a.preset_installer and a.preset_installer.is_file():
+                write_zip_entry(z, a.preset_installer.name, a.preset_installer)
+                dst_pi = a.out / a.preset_installer.name
+                if dst_pi.resolve() != a.preset_installer.resolve():
+                    dst_pi.write_bytes(a.preset_installer.read_bytes())
             if a.patch_notes and a.patch_notes.is_file():
                 write_zip_entry(z, "PATCH-NOTES.txt", a.patch_notes)
         if a.patch_notes and a.patch_notes.is_file():

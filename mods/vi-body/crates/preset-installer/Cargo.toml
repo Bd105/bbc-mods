@@ -1,0 +1,17 @@
+[package]
+name = "preset-installer"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "VI-Body-Preset-Installer"
+path = "src/main.rs"
+
+[dependencies]
+body-core = { path = "../body-core" }
+eframe = { version = "0.36.2", default-features = false, features = ["accesskit", "default_fonts", "wgpu", "x11", "wayland"] }
+flate2 = { version = "1.1", default-features = false, features = ["zlib-rs"] }
+rfd = "0.15"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"

@@ -2170,6 +2170,10 @@ fn install_zip(
         let first = parts.next().map(|c| c.as_os_str().to_string_lossy().to_ascii_lowercase());
         let rest: PathBuf = parts.collect();
         if rest.as_os_str().is_empty() {
+            // Allow standalone VI Body Preset Installer at the archive root without tracking in Restore.
+            if first.as_deref() == Some("vi-body-preset-installer.exe") {
+                plan.push((i, rel, false));
+            }
             continue;
         }
         match first.as_deref() {
@@ -2193,7 +2197,17 @@ fn install_zip(
                 }
             }
             Some("mods") => {
-                plan.push((i, rel, true));
+                let rest_s = rest.to_string_lossy().replace('\\', "/").to_ascii_lowercase();
+                if rest_s.starts_with("body_studio/") {
+                    // Strictly additive for VI CBBE presets & assignments: never overwrite existing
+                    // user presets/assignments and never delete them on Restore.
+                    if root.join(&rel).is_file() {
+                        continue;
+                    }
+                    plan.push((i, rel, false));
+                } else {
+                    plan.push((i, rel, true));
+                }
             }
             Some("custom-radios") => {
                 // Never overwrite a player's existing stations.ini, and don't track custom-radios
@@ -2398,6 +2412,7 @@ fn is_preserved_on_larp_update(rel: &Path) -> bool {
             | "character-swap.ini"
             | "intimacy-keys.ini"
             | "game-dir.txt"
+            | "vi-body-preset-installer.exe"
             | "custom-radios"
             | "mods"
             | "data"
@@ -3513,6 +3528,35 @@ async fn restore_pester_patch(handle: AppHandle, app: State<'_, App>) -> Result<
 }
 
 #[tauri::command]
+async fn open_body_preset_installer(window: tauri::WebviewWindow, app: State<'_, App>) -> Result<(), String> {
+    if !window.is_focused().unwrap_or(false) {
+        return Ok(());
+    }
+    let layout = layout_or_err(&app)?;
+    let exe = layout.home.join("VI-Body-Preset-Installer.exe");
+    if !exe.is_file() {
+        return Err("VI-Body-Preset-Installer.exe was not found in your launcher folder. Click Install / Update on the Install tab first.".into());
+    }
+    std::process::Command::new(&exe)
+        .current_dir(&layout.home)
+        .spawn()
+        .map_err(|e| format!("Could not launch VI-Body-Preset-Installer.exe: {e}"))?;
+    Ok(())
+}
+
+#[tauri::command]
+async fn open_body_presets_folder(window: tauri::WebviewWindow, app: State<'_, App>) -> Result<(), String> {
+    if !window.is_focused().unwrap_or(false) {
+        return Ok(());
+    }
+    let layout = layout_or_err(&app)?;
+    let dir = layout.home.join("mods").join("body_studio").join("presets");
+    let _ = fs::create_dir_all(&dir);
+    let _ = std::process::Command::new("explorer.exe").arg(&dir).spawn();
+    Ok(())
+}
+
+#[tauri::command]
 async fn open_radio_editor(window: tauri::WebviewWindow, app: State<'_, App>) -> Result<(), String> {
     if !window.is_focused().unwrap_or(false) {
         return Ok(());
@@ -3637,6 +3681,8 @@ fn main() {
             open_folder,
             open_radio_editor,
             open_radio_folder,
+            open_body_preset_installer,
+            open_body_presets_folder,
             pick_game_dir,
             apply_mandy_patch,
             restore_mandy_patch,

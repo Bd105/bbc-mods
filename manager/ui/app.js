@@ -561,6 +561,42 @@ function renderMods() {
     });
     d.append(actions);
   }
+  if (m.id === "vi-body") {
+    d.append(el("div", "section-title", "CBBE / BodySlide Preset Installer (Women Only)"));
+    const actions = el("div", "actions-row");
+    const instBtn = el("button", "btn primary", "Open Preset Installer");
+    instBtn.disabled = !S.root;
+    const openInstaller = async () => {
+      if (!S.root) { toast("Pick your launcher folder first (Install tab)."); return; }
+      try {
+        await call("open_body_preset_installer");
+        toast("Opened VI Body Preset Installer.", true);
+      } catch { /* toast shown */ }
+    };
+    instBtn.onclick = openInstaller;
+    actions.append(instBtn);
+    zones[1].push({
+      el: instBtn,
+      help: "Opens VI-Body-Preset-Installer.exe to drag & drop Skyrim CBBE / 3BA / BHUNP / UNP / OBody .xml or .zip presets (adds onto your installed library without overwriting).",
+      act: openInstaller,
+      disabled: !S.root,
+    });
+    const dirBtn = el("button", "btn", "Open presets folder");
+    dirBtn.disabled = !S.root;
+    const openDir = async () => {
+      if (!S.root) { toast("Pick your launcher folder first (Install tab)."); return; }
+      await call("open_body_presets_folder");
+    };
+    dirBtn.onclick = openDir;
+    actions.append(dirBtn);
+    zones[1].push({
+      el: dirBtn,
+      help: "Opens mods/body_studio/presets in Explorer.",
+      act: openDir,
+      disabled: !S.root,
+    });
+    d.append(actions);
+  }
   if (m.id === "intimacy") {
     const warn = el("div", "patch-card warn");
     warn.append(el(

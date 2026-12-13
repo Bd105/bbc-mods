@@ -1,3 +1,18 @@
+## BBC Mods v0.7.21 + BBC Mod Manager v0.3.21 — Patch Notes
+
+### NEW — VI CBBE — Body Studio & Naked Wardrobe v1.0.0 (`vi_body.dll` — Women Only)
+- **Women Only Focus (Lucia, Mandy & Vicki — Jason support coming in a future update; standalone repo: [fxceless/VICBBE](https://github.com/fxceless/VICBBE)):**
+  - **Native `WARDROBE → BODY STUDIO` Tab:** Real-time 3D body morphing, preset cycling (`Left`/`Right` with instant in-place text & 3D updates), bone sculpting, sculpted skin normal tiers, and per-character auto-load for **Lucia**, **Mandy**, and **Vicky** (including world/VISF NPCs). Works seamlessly on keyboard, mouse, Xbox, and DualSense.
+  - **Native `WARDROBE → OUTFITS → Naked` Option:** Appears directly under `Underwear` and `Nightwear` for Lucia, Mandy, and Vicki. Previews 100% nude on hover, strips all 42 clothing, underwear, footwear, headwear, and accessory/jewelry slots atomically while preserving character-matched nipples/areolas/genitals, and stays sticky when switching to `BODY STUDIO` or exiting the Wardrobe.
+  - **7-Preset Female Starter Pack Included (`mods\body_studio\presets\`):** `CBBE Curvy Hourglass`, `Bombshell Voluptuous`, `Fit Fantasy Body v3 - Preset` (calibrated from Skyrim CBBE 3BBB), `Vicky Custom`, `Fit Athletic Six-Pack`, `Slim Petite`, and `Thick & Soft Curves` (all Jason presets removed).
+  - **NEW — `VI-Body-Preset-Installer.exe`:** Lightweight drag-and-drop Windows tool (included at your launcher root + launchable from BBC Mod Manager) to import any Skyrim **CBBE / 3BA / BHUNP / UNP / OBody** `.xml`, Nexus `.zip`, `.json`, or folder straight into GTA 6 — **strictly additive** (preserves all existing installed presets & assignments; live hot-reloads in-game within 200 ms).
+
+### BBC Mod Manager v0.3.21
+- Added **VI CBBE — Body Studio & Naked Wardrobe (Women Only) v1.0.0** (`vi_body.dll`) to the built-in catalog with 1-click **Open Preset Installer** and **Open presets folder** buttons.
+- Preserves existing user presets and `assignments.json` inside `mods\body_studio\` across mod updates and Restore (strictly additive — never overwrites user body presets).
+
+---
+
 ## BBC Mods v0.7.20 + BBC Mod Manager v0.3.20 — Patch Notes
 
 ### VISF — VI Sex Framework (WIP) v0.1.8 (`bbc_mods.dll`)

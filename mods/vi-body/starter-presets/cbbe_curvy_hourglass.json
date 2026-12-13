@@ -1,0 +1,35 @@
+{
+  "schema_version": 1,
+  "name": "CBBE Curvy Hourglass",
+  "author": "VI Body Studio",
+  "gender": "female",
+  "description": "Classic CBBE curvy silhouette: fuller bust, snatched waist, wide hips & lifted glutes.",
+  "uncapped": false,
+  "normal_tier": "smooth",
+  "morphs": {
+    "gcbreastheight": 0.2,
+    "gcbreasts": 0.85,
+    "gcbreastspacing": -0.2,
+    "gcbutt": 0.05,
+    "gccleavage": 0.45,
+    "gchipwidth": 0.8,
+    "gcmusclebelly": 0.25,
+    "gcmusclebutt": 0.85,
+    "gcplasticbreasts": 0.25,
+    "gcweightbelly": -0.45,
+    "gcweightbutt": 0.4,
+    "gcweighthip": 0.65,
+    "gcweightmuffin": -0.2,
+    "gcweightthigh": 0.6
+  },
+  "bones": {
+    "penis_length": 1.0,
+    "penis_girth": 1.0,
+    "penis_head": 1.0,
+    "scrotum_size": 1.0,
+    "breast_bone_scale": 1.0,
+    "butt_bone_scale": 1.0,
+    "waist_bone_scale": 1.0,
+    "thigh_bone_scale": 1.0
+  }
+}

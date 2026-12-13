@@ -1,0 +1,18 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/body-core",
+    "crates/vi-body",
+    "crates/preset-installer",
+]
+
+[workspace.package]
+version = "1.0.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+strip = true

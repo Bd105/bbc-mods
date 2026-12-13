@@ -1,5 +1,5 @@
 {
-  "version": "0.7.19",
+  "version": "0.7.21",
   "base": "LARP & VODKA (Universal)",
   "package": null,
   "previous": [],
@@ -150,6 +150,30 @@
           "label": "Controller Rumble",
           "help": "Triggers native controller vibration when revving and sawing through targets.",
           "needs": "chainsaw.on",
+          "default_on": true
+        }
+      ]
+    },
+    {
+      "id": "vi-body",
+      "name": "VI CBBE — Body Studio & Naked Wardrobe (Women Only)",
+      "version": "1.0.0",
+      "tag": "BODY",
+      "always_on": false,
+      "description": "WOMEN ONLY EDITION (Lucia, Mandy & Vicki — Jason support coming later; standalone repo: github.com/fxceless/VICBBE). Adds a native BODY STUDIO tab directly inside GTA 6's Safehouse Wardrobe with real-time 3D body sliders, instant live preset cycling, sculpted skin normals, and a native Naked option right under OUTFITS (strips all clothes, underwear, footwear, hats & jewelry while staying naked in Body Studio and on exit). Includes a 7-preset female starter pack (CBBE Curvy Hourglass, Bombshell Voluptuous, Fit Fantasy Body v3, Vicky Custom, Fit Athletic Six-Pack, Slim Petite, Thick & Soft Curves) plus the noob-friendly VI-Body-Preset-Installer.exe to drag & drop any Skyrim CBBE / 3BA / BHUNP / UNP / OBody .xml or .zip preset without overwriting your existing presets.",
+      "switches": [
+        {
+          "key": "vi_body.enabled",
+          "label": "VI CBBE Body Studio & Naked Wardrobe",
+          "help": "Enables the native Wardrobe BODY STUDIO tab, OUTFITS -> Naked option, and per-character auto-load body presets for Lucia, Mandy, and Vicki.",
+          "needs": null,
+          "default_on": true
+        },
+        {
+          "key": "vi_body.npcs",
+          "label": "Apply Presets to World & VISF NPCs",
+          "help": "Also applies assigned female presets onto matching world, cutscene, and VISF NPCs (Mandy, Vicky, Lucia).",
+          "needs": "vi_body.enabled",
           "default_on": true
         }
       ]

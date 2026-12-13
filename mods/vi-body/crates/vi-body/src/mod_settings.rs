@@ -1,0 +1,297 @@
+//! Native GTA 6 Pause Menu -> **Mod Settings** integration (`bbc-mods` `native_screen.rs`).
+//!
+//! Registers 100% native Rockstar slider bars (`WIDGET_SLIDER_INT`) and toggles (`WIDGET_TOGGLE_BOOL`)
+//! across 4 organized tabs — working natively on Keyboard, Mouse, Xbox, AND PlayStation DualSense:
+//! 1. **Body Studio**: Master switches, Per-Character Auto-Load Preset selectors (`Mandy`, `Vicky`,
+//!    `Lucia`, `Jason`), Active Sculpt Character, Skin Normal-Map Tier, Save & Reset actions.
+//! 2. **Body: Chest & Butt**: Native Rockstar sliders for Breasts, Breast Height/Spacing/Cleavage,
+//!    Butt, Hip Width/Height, and Breast/Butt Hyper Bones.
+//! 3. **Body: Abs & Curves**: Native Rockstar sliders for Belly/Waist/Hips/Thighs Weight and
+//!    Abs/Glutes/Quads/Chest/Biceps/Shoulders Muscle + Waist/Thigh Hyper Bones.
+//! 4. **Body: Jason Anatomy**: Native Rockstar sliders for Jason's Dick Length, Dick Girth,
+//!    Glans Size, and Scrotum / Balls Size (composing multiplicatively on top of VISF).
+
+use std::ffi::c_void;
+use std::sync::atomic::{AtomicU8, Ordering};
+
+use body_core::{BodyGender, BodyPreset, CharacterSlot, NormalTier};
+
+use crate::rva;
+use crate::sdk::{self, CValuesPush};
+use crate::state;
+
+/// 0 = Active Player (Auto), 1 = Mandy, 2 = Vicky, 3 = Lucia, 4 = Jason.
+static ACTIVE_SCULPT_SLOT: AtomicU8 = AtomicU8::new(0);
+
+fn sculpt_slot() -> CharacterSlot {
+    match ACTIVE_SCULPT_SLOT.load(Ordering::Acquire) {
+        0 => rva::local_player_ped()
+            .and_then(rva::identify_ped)
+            .unwrap_or(CharacterSlot::Lucia),
+        1 => CharacterSlot::Mandy,
+        2 => CharacterSlot::Vicky,
+        3 => CharacterSlot::Lucia,
+        _ => CharacterSlot::Jason,
+    }
+}
+
+fn current_draft_for_sculpt() -> BodyPreset {
+    let slot = sculpt_slot();
+    if let Some((s, p)) = state::get_ingame_draft() {
+        if s == slot {
+            return p;
+        }
+    }
+    state::effective_preset(slot).unwrap_or_else(|| {
+        BodyPreset::stock(
+            format!("{} Custom", slot.display_name()),
+            if slot.is_male() { BodyGender::Male } else { BodyGender::Female },
+        )
+    })
+}
+
+fn update_sculpt_draft(mut f: impl FnMut(&mut BodyPreset)) {
+    let slot = sculpt_slot();
+    let mut draft = current_draft_for_sculpt();
+    f(&mut draft);
+    // Keep built-in starter presets untouched by saving Pause Menu slider edits under `<Character> Custom`.
+    let custom_name = format!("{} Custom", slot.display_name());
+    if draft.name != custom_name {
+        draft.name = custom_name;
+    }
+    state::set_ingame_draft(Some((slot, draft.clone())));
+    let _ = state::save_and_assign_preset(slot, &draft);
+}
+
+fn push_str(ctx: *mut c_void, push: CValuesPush, s: &str) {
+    push(ctx, s.as_ptr(), s.len());
+}
+
+// --- Master switches ---
+extern "C" fn get_enabled() -> bool { state::is_enabled() }
+extern "C" fn set_enabled(v: bool) { state::set_enabled(v); }
+extern "C" fn get_npcs() -> bool { state::apply_to_npcs() }
+extern "C" fn set_npcs(v: bool) { state::set_apply_to_npcs(v); }
+extern "C" fn get_uncapped() -> bool { current_draft_for_sculpt().uncapped }
+extern "C" fn set_uncapped(v: bool) { update_sculpt_draft(|p| p.uncapped = v); }
+
+// --- Per-character Auto-Load preset pickers ---
+extern "C" fn values_presets(ctx: *mut c_void, push: CValuesPush) {
+    for (_, name) in state::preset_list_with_stock() {
+        push_str(ctx, push, &name);
+    }
+}
+fn get_char_preset_idx(slot: CharacterSlot) -> usize {
+    let cur = state::assigned_slug(slot);
+    state::preset_list_with_stock().iter().position(|(s, _)| s == &cur).unwrap_or(0)
+}
+fn set_char_preset_idx(slot: CharacterSlot, idx: usize) {
+    let list = state::preset_list_with_stock();
+    if let Some((slug, _)) = list.get(idx) {
+        state::clear_ingame_draft_for(slot);
+        state::assign_preset_slug(slot, slug.clone());
+    }
+}
+
+extern "C" fn get_mandy() -> usize { get_char_preset_idx(CharacterSlot::Mandy) }
+extern "C" fn set_mandy(i: usize) { set_char_preset_idx(CharacterSlot::Mandy, i); }
+extern "C" fn get_vicky() -> usize { get_char_preset_idx(CharacterSlot::Vicky) }
+extern "C" fn set_vicky(i: usize) { set_char_preset_idx(CharacterSlot::Vicky, i); }
+extern "C" fn get_lucia() -> usize { get_char_preset_idx(CharacterSlot::Lucia) }
+extern "C" fn set_lucia(i: usize) { set_char_preset_idx(CharacterSlot::Lucia, i); }
+extern "C" fn get_jason() -> usize { get_char_preset_idx(CharacterSlot::Jason) }
+extern "C" fn set_jason(i: usize) { set_char_preset_idx(CharacterSlot::Jason, i); }
+
+// --- Sculpt target & actions ---
+extern "C" fn values_sculpt_target(ctx: *mut c_void, push: CValuesPush) {
+    push_str(ctx, push, "Active Player (Auto)");
+    for s in CharacterSlot::ALL {
+        push_str(ctx, push, s.display_name());
+    }
+}
+extern "C" fn get_sculpt_target() -> usize { ACTIVE_SCULPT_SLOT.load(Ordering::Acquire) as usize }
+extern "C" fn set_sculpt_target(i: usize) {
+    ACTIVE_SCULPT_SLOT.store((i.min(4)) as u8, Ordering::Release);
+}
+
+extern "C" fn values_normal_tier(ctx: *mut c_void, push: CValuesPush) {
+    for t in NormalTier::ALL {
+        push_str(ctx, push, t.label());
+    }
+}
+extern "C" fn get_normal_tier() -> usize {
+    let t = current_draft_for_sculpt().normal_tier;
+    NormalTier::ALL.iter().position(|&x| x == t).unwrap_or(0)
+}
+extern "C" fn set_normal_tier(i: usize) {
+    if let Some(&t) = NormalTier::ALL.get(i) {
+        update_sculpt_draft(|p| p.normal_tier = t);
+    }
+}
+
+extern "C" fn values_save_action(ctx: *mut c_void, push: CValuesPush) {
+    push_str(ctx, push, "Ready");
+    push_str(ctx, push, "Save & Auto-Load Now");
+    push_str(ctx, push, "Reset Sliders to Stock");
+}
+extern "C" fn get_save_action() -> usize { 0 }
+extern "C" fn set_save_action(i: usize) {
+    let slot = sculpt_slot();
+    if i == 1 {
+        let mut draft = current_draft_for_sculpt();
+        if draft.name.trim().is_empty() || draft.name == "Vanilla Stock" {
+            draft.name = format!("{} Custom", slot.display_name());
+        }
+        let _ = state::save_and_assign_preset(slot, &draft);
+    } else if i == 2 {
+        state::clear_ingame_draft_for(slot);
+        state::assign_preset_slug(slot, String::new());
+    }
+}
+
+// --- Native percentage slider helpers (`-100%..+200%` in 5% steps = 61 native ticks) ---
+extern "C" fn values_morph_pct(ctx: *mut c_void, push: CValuesPush) {
+    for step in -20i32..=40i32 {
+        let s = format!("{:+}%", step * 5);
+        push_str(ctx, push, &s);
+    }
+}
+fn morph_to_idx(v: f32) -> usize {
+    let step = (v * 20.0).round().clamp(-20.0, 40.0) as i32;
+    (step + 20) as usize
+}
+fn idx_to_morph(i: usize) -> f32 {
+    let step = (i as i32).clamp(0, 60) - 20;
+    (step as f32) * 0.05
+}
+
+// Bone multiplier slider (`50%..250%` in 5% steps = 41 native ticks)
+extern "C" fn values_bone_pct(ctx: *mut c_void, push: CValuesPush) {
+    for step in 10i32..=50i32 {
+        let s = format!("{}%", step * 5);
+        push_str(ctx, push, &s);
+    }
+}
+fn bone_to_idx(v: f32) -> usize {
+    let step = (v * 20.0).round().clamp(10.0, 50.0) as i32;
+    (step - 10) as usize
+}
+fn idx_to_bone(i: usize) -> f32 {
+    let step = (i as i32).clamp(0, 40) + 10;
+    (step as f32) * 0.05
+}
+
+macro_rules! def_morph_slider {
+    ($get:ident, $set:ident, $id:literal) => {
+        extern "C" fn $get() -> usize {
+            morph_to_idx(current_draft_for_sculpt().get_morph($id))
+        }
+        extern "C" fn $set(i: usize) {
+            let v = idx_to_morph(i);
+            update_sculpt_draft(|p| p.set_morph($id, v));
+        }
+    };
+}
+
+macro_rules! def_bone_slider {
+    ($get:ident, $set:ident, $field:ident, $lo:expr, $hi:expr) => {
+        extern "C" fn $get() -> usize {
+            bone_to_idx(current_draft_for_sculpt().bones.$field)
+        }
+        extern "C" fn $set(i: usize) {
+            let v = idx_to_bone(i).clamp($lo, $hi);
+            update_sculpt_draft(|p| p.bones.$field = v);
+        }
+    };
+}
+
+// Chest & Butt morphs
+def_morph_slider!(get_breasts, set_breasts, "gcbreasts");
+def_morph_slider!(get_bheight, set_bheight, "gcbreastheight");
+def_morph_slider!(get_bspace, set_bspace, "gcbreastspacing");
+def_morph_slider!(get_cleavage, set_cleavage, "gccleavage");
+def_morph_slider!(get_plastic, set_plastic, "gcplasticbreasts");
+def_morph_slider!(get_butt, set_butt, "gcbutt");
+def_morph_slider!(get_hipw, set_hipw, "gchipwidth");
+def_morph_slider!(get_hiph, set_hiph, "gchipheight");
+// Abs, Muscle & Curves morphs
+def_morph_slider!(get_wbelly, set_wbelly, "gcweightbelly");
+def_morph_slider!(get_wmuffin, set_wmuffin, "gcweightmuffin");
+def_morph_slider!(get_whip, set_whip, "gcweighthip");
+def_morph_slider!(get_wthigh, set_wthigh, "gcweightthigh");
+def_morph_slider!(get_wbutt, set_wbutt, "gcweightbutt");
+def_morph_slider!(get_wchest, set_wchest, "gcweightchest");
+def_morph_slider!(get_mabs, set_mabs, "gcmusclebelly");
+def_morph_slider!(get_mglutes, set_mglutes, "gcmusclebutt");
+def_morph_slider!(get_mquads, set_mquads, "gcmusclethigh");
+def_morph_slider!(get_mchest, set_mchest, "gcmusclechest");
+def_morph_slider!(get_mbiceps, set_mbiceps, "gcmusclebiceps");
+def_morph_slider!(get_mshoulders, set_mshoulders, "gcmuscleshoulder");
+// Bones & Male Anatomy
+def_bone_slider!(get_penis_len, set_penis_len, penis_length, 0.45, 2.50);
+def_bone_slider!(get_penis_girth, set_penis_girth, penis_girth, 0.50, 2.20);
+def_bone_slider!(get_penis_head, set_penis_head, penis_head, 0.60, 2.00);
+def_bone_slider!(get_scrotum, set_scrotum, scrotum_size, 0.50, 2.20);
+def_bone_slider!(get_breast_bone, set_breast_bone, breast_bone_scale, 0.60, 1.90);
+def_bone_slider!(get_butt_bone, set_butt_bone, butt_bone_scale, 0.60, 1.90);
+def_bone_slider!(get_waist_bone, set_waist_bone, waist_bone_scale, 0.65, 1.60);
+def_bone_slider!(get_thigh_bone, set_thigh_bone, thigh_bone_scale, 0.70, 1.75);
+
+pub fn register_all() {
+    if !sdk::has_mod_settings_sdk() {
+        tracing::info!("vi_body: Pause Menu Mod Settings SDK not exported by host DLL");
+        return;
+    }
+
+    // Tab 1: Body Studio (Auto-Load Assignments & Master Controls)
+    let g1 = "Body Studio";
+    sdk::register_switch(g1, "vi_body.enabled", "Enable Body Studio", "Auto-load custom body morphs & presets onto Mandy, Vicky, Lucia, and Jason.", get_enabled, set_enabled);
+    sdk::register_switch(g1, "vi_body.npcs", "Apply To World & VISF NPCs", "Also apply assigned presets onto world, cutscene, and VISF NPCs.", get_npcs, set_npcs);
+    sdk::register_choice(g1, "vi_body.mandy", "Mandy Auto-Load Preset", "Body preset automatically loaded onto Mandy.", values_presets, get_mandy, set_mandy);
+    sdk::register_choice(g1, "vi_body.vicky", "Vicky Auto-Load Preset", "Body preset automatically loaded onto Vicky.", values_presets, get_vicky, set_vicky);
+    sdk::register_choice(g1, "vi_body.lucia", "Lucia Auto-Load Preset", "Body preset automatically loaded onto Lucia.", values_presets, get_lucia, set_lucia);
+    sdk::register_choice(g1, "vi_body.jason", "Jason Auto-Load Preset", "Body preset automatically loaded onto Jason (includes male anatomy).", values_presets, get_jason, set_jason);
+    sdk::register_choice(g1, "vi_body.target", "Sculpt Target Character", "Which character the Body slider tabs below edit live.", values_sculpt_target, get_sculpt_target, set_sculpt_target);
+    sdk::register_choice(g1, "vi_body.normals", "Skin Normal / Abs Tier", "Select Smooth, Athletic, Six-Pack Abs, or Heavy sculpted skin normals.", values_normal_tier, get_normal_tier, set_normal_tier);
+    sdk::register_switch(g1, "vi_body.uncapped", "Uncapped Slider Limits", "Allow extreme slider ranges beyond Rockstar's vanilla clamps.", get_uncapped, set_uncapped);
+    sdk::register_choice(g1, "vi_body.save", "Save / Reset Sculpt Draft", "Step Right to save & auto-load your sculpted sliders for the active target character.", values_save_action, get_save_action, set_save_action);
+
+    // Tab 2: Chest & Butt
+    let g2 = "Body: Chest & Butt";
+    sdk::register_choice(g2, "vi_body.breasts", "Breasts / Bust Size", "Native GTA 6 breast size morph (gcbreasts).", values_morph_pct, get_breasts, set_breasts);
+    sdk::register_choice(g2, "vi_body.bheight", "Breast Height / Perk", "Vertical breast lift & fullness (gcbreastheight).", values_morph_pct, get_bheight, set_bheight);
+    sdk::register_choice(g2, "vi_body.bspace", "Breast Spacing", "Horizontal breast spacing (gcbreastspacing).", values_morph_pct, get_bspace, set_bspace);
+    sdk::register_choice(g2, "vi_body.cleavage", "Cleavage Push", "Inner chest cleavage depth (gccleavage).", values_morph_pct, get_cleavage, set_cleavage);
+    sdk::register_choice(g2, "vi_body.plastic", "Breast Roundness", "High-set round breast shape (gcplasticbreasts).", values_morph_pct, get_plastic, set_plastic);
+    sdk::register_choice(g2, "vi_body.butt", "Butt Size", "Native glute projection & fullness (gcbutt).", values_morph_pct, get_butt, set_butt);
+    sdk::register_choice(g2, "vi_body.hipw", "Hip Width", "Hip & hourglass width (gchipwidth).", values_morph_pct, get_hipw, set_hipw);
+    sdk::register_choice(g2, "vi_body.hiph", "Hip Height", "Hip curve vertical height (gchipheight).", values_morph_pct, get_hiph, set_hiph);
+    sdk::register_choice(g2, "vi_body.bbone", "Breast Hyper Bone", "Multiplicative BM_L/R_Breast bone scale (100% = stock).", values_bone_pct, get_breast_bone, set_breast_bone);
+    sdk::register_choice(g2, "vi_body.glbone", "Butt Hyper Bone", "Multiplicative BM/MH_L/R_Butt bone scale (100% = stock).", values_bone_pct, get_butt_bone, set_butt_bone);
+
+    // Tab 3: Abs, Muscle & Curves
+    let g3 = "Body: Abs & Curves";
+    sdk::register_choice(g3, "vi_body.mabs", "Abs / Abdomen Muscle", "Sculpted abs & core definition (gcmusclebelly).", values_morph_pct, get_mabs, set_mabs);
+    sdk::register_choice(g3, "vi_body.mglutes", "Glutes Muscle", "Athletic lifted glute muscle (gcmusclebutt).", values_morph_pct, get_mglutes, set_mglutes);
+    sdk::register_choice(g3, "vi_body.mquads", "Thigh / Quad Muscle", "Athletic thigh & quad definition (gcmusclethigh).", values_morph_pct, get_mquads, set_mquads);
+    sdk::register_choice(g3, "vi_body.mchest", "Chest / Pec Muscle", "Upper chest / pec muscle volume (gcmusclechest).", values_morph_pct, get_mchest, set_mchest);
+    sdk::register_choice(g3, "vi_body.mbiceps", "Biceps Muscle", "Upper arm biceps volume (gcmusclebiceps).", values_morph_pct, get_mbiceps, set_mbiceps);
+    sdk::register_choice(g3, "vi_body.mshoulders", "Shoulders Muscle", "Deltoid & shoulder width (gcmuscleshoulder).", values_morph_pct, get_mshoulders, set_mshoulders);
+    sdk::register_choice(g3, "vi_body.wbelly", "Waist / Belly Weight", "Midriff & belly fullness (negative = slimmer waist).", values_morph_pct, get_wbelly, set_wbelly);
+    sdk::register_choice(g3, "vi_body.wmuffin", "Love Handles / Muffin", "Side waist fullness (negative = tighter hourglass).", values_morph_pct, get_wmuffin, set_wmuffin);
+    sdk::register_choice(g3, "vi_body.whip", "Hip Fullness", "Soft hip curve fullness (gcweighthip).", values_morph_pct, get_whip, set_whip);
+    sdk::register_choice(g3, "vi_body.wthigh", "Thigh Fullness", "Thick soft thighs (gcweightthigh).", values_morph_pct, get_wthigh, set_wthigh);
+    sdk::register_choice(g3, "vi_body.wbutt", "Butt Softness", "Plush glute volume (gcweightbutt).", values_morph_pct, get_wbutt, set_wbutt);
+    sdk::register_choice(g3, "vi_body.wchest", "Chest Fullness", "Soft chest & bust weight (gcweightchest).", values_morph_pct, get_wchest, set_wchest);
+    sdk::register_choice(g3, "vi_body.waistb", "Waist Hyper Bone", "Multiplicative BM_Stomach bone scale (100% = stock).", values_bone_pct, get_waist_bone, set_waist_bone);
+    sdk::register_choice(g3, "vi_body.thighb", "Thigh Hyper Bone", "Multiplicative BM_L/R_Thigh bone scale (100% = stock).", values_bone_pct, get_thigh_bone, set_thigh_bone);
+
+    // Tab 4: Jason Male Anatomy
+    let g4 = "Body: Jason Anatomy";
+    sdk::register_choice(g4, "vi_body.plen", "Jason Dick Length", "Multiplicative MH_C_Penis shaft length (composes on top of VISF).", values_bone_pct, get_penis_len, set_penis_len);
+    sdk::register_choice(g4, "vi_body.pgirth", "Jason Dick Girth", "Multiplicative MH_C_Penis girth / thickness.", values_bone_pct, get_penis_girth, set_penis_girth);
+    sdk::register_choice(g4, "vi_body.phead", "Jason Glans / Head Size", "Multiplicative MH_C_PenisHead scale.", values_bone_pct, get_penis_head, set_penis_head);
+    sdk::register_choice(g4, "vi_body.scrot", "Jason Scrotum / Balls", "Multiplicative MH_C_Scrotum & testicles scale.", values_bone_pct, get_scrotum, set_scrotum);
+
+    tracing::info!("vi_body: registered 4 native Pause Menu > Mod Settings tabs");
+}
