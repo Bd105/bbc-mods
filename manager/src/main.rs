@@ -888,11 +888,25 @@ fn is_known_modded_exe(cat: &Catalog, hash: &str) -> bool {
         .any(|k| k.exe_sha256.eq_ignore_ascii_case(hash))
 }
 
-/// Verifies that both bundled VISF `.panim` animation packs are actually extracted in `<home>\mods\intimacy\packs\`.
+/// All bundled VISF `.panim` animation packs expected in `<home>\mods\intimacy\packs\`.
+const BUNDLED_INTIMACY_PACKS: &[&str] = &[
+    "mandy_bedroom_core",
+    "billyy_extended",
+    "crib_bed_extra",
+    "crib_couch",
+    "crib_chair",
+    "crib_table",
+    "public_wall",
+    "car_front",
+    "car_rear",
+];
+
+/// Verifies that all bundled VISF `.panim` animation packs are actually extracted in `<home>\mods\intimacy\packs\`.
 fn intimacy_packs_present(layout: &Layout) -> bool {
     let packs_root = layout.home.join("mods").join("intimacy").join("packs");
-    packs_root.join("mandy_bedroom_core").join("pack.json").is_file()
-        && packs_root.join("billyy_extended").join("pack.json").is_file()
+    BUNDLED_INTIMACY_PACKS
+        .iter()
+        .all(|pack| packs_root.join(pack).join("pack.json").is_file())
 }
 
 fn detect_install(app: &App, layout: &Layout, cat: &Catalog) -> (Option<String>, Option<&'static str>, bool) {
@@ -3551,7 +3565,7 @@ mod tests {
         assert!(ver.unwrap_or_default().contains("missing animation packs"));
 
         // Present packs -> up to date!
-        for pack in ["mandy_bedroom_core", "billyy_extended"] {
+        for pack in BUNDLED_INTIMACY_PACKS {
             let p = dir.join("mods").join("intimacy").join("packs").join(pack);
             fs::create_dir_all(&p).unwrap();
             fs::write(p.join("pack.json"), "{}").unwrap();

@@ -1,4 +1,21 @@
-## BBC Mods v0.7.16 + BBC Mod Manager v0.3.17 — Patch Notes
+## BBC Mods v0.7.17 + BBC Mod Manager v0.3.18 — Patch Notes
+
+### VISF — VI Sex Framework (WIP) v0.1.7 (`bbc_mods.dll` + 9 Bundled Packs / 89 Positions)
+- **NEW — Real Crib Furniture Interactions (`Use Bed / Couch / Chair / Table / Counter with <Name>`):**
+  - Scans GTA 6's live visible `CObjectPool` (`0x0ABB_E2E8`) and `CBuildingPool` (`0x0A9E_C938`) against a verified 506-model GTA 6 furniture catalog extracted from `levels.rpf` (`am_*` furniture libraries + `ky_interiors` safehouse MLOs, including Jason's Key Lento Safehouse and Mandy's house).
+  - Validates exact mattress, seat-cushion, tabletop, and concave kitchen-counter lip surfaces with native synchronous `WorldProbe` raycasts (`0x2084`) and shows context-specific native GTA 6 `CUiPrompt`s on `[Y / E]`, temporarily hiding base standing crib prompts while active.
+- **NEW — Public & Alley Walls Anywhere in Leonida (`Use Wall with <Name>`):**
+  - Walk up to any real vertical wall anywhere in Leonida (alleys, building exteriors, interiors) with a following companion for **`[Y / E]` Use Wall with `<Name>`**, validated via a 5-ray vertical (knee/waist/chest) + lateral (`±0.35 m`) `WorldProbe` plane check + `0.85 m` front clearance check that rejects curbs, fences, railings, poles, and trees.
+- **NEW — Parked Car Sex & Open Pickup Truck Beds (`Use Front Seat / Backseat / Truck Bed / Car Hood / Car Trunk / Car Side with <Name>`):**
+  - **Zero Enter/Exit Vehicle Conflict:** All car prompts bind to **`[X / G]`** (`Use Front Seat` / `Use Car Hood` / `Use Car Trunk` / `Use Car Side`) and **`[B]`** (`Use Backseat` / `Use Truck Bed`), keeping **`[Y]`** 100% free to enter and exit vehicles cleanly.
+  - **Real Seat Count & Open Pickup Truck Beds:** Reads real `CVehicle::GetNumSeats` (`0x1450E1770`) and probes rear vehicle decks via dual downward `WorldProbe` rays so open-bed pickup trucks automatically offer **`Use Truck Bed with <Name>`** right on top of the pickup bed (using full Bed poses, from inside the cab OR on foot at the rear tailgate), while closed sedans/SUVs/vans offer **`Use Backseat with <Name>`** and 2-seat coupes offer Front Seat only.
+  - **100%-Seated Car Cabin Posture Calibration:** Automated FK posture gate forbids standing animations inside cars; all 16 `car_front` & `car_rear` stages lock Jason's pelvis squarely on top of the front passenger seat cushion (zero steering-wheel / roof / cushion clipping) and freeze the parked `CVehicle` for the duration of the scene.
+  - **Exterior Parked Cars:** Casts horizontal inward `WorldProbe` rays at waist/hood-lip height to hit the actual metal doors, hood, and trunk (bypassing mirror & bumper OBB overhang) for flush leaning contact.
+- **NEW — 7 New Bundled `.panim` Packs (70 New Positions → 89 Positions Across 9 Packs Total):**
+  - `crib_bed_extra` (10), `crib_couch` (10), `crib_chair` (10), `crib_table` (12), `public_wall` (12), `car_front` (8 seated), `car_rear` (8 seated) — bundled automatically via **BBC Mod Manager v0.3.18** (which now verifies all 9 packs are present on install/update).
+- **Safe Separated Exits & Companion Follow Stability:**
+  - Computes grounded, mutually separated exit spots (`>= 0.90 m` clear of walls/cars/furniture and `>= 0.85 m` apart) restored before re-enabling ped collision on exit, clears stale free-roam AI tasks at `tid == 0`, waits for `EntityCmd::Unlock` before re-joining `CPedGroup`, and self-heals group membership if dropped.
+- **Live-verified in-game** on **VODKA** across all companions (Mandy, Fappages escorts, Pester dates): Crib Bed/Couch/Chair/Table/Counter, Public Walls, Car Front Seat, Car Backseat, Pickup Truck Bed, Car Side, Car Hood/Trunk, and clean separated exits.
 
 ### Classic Mode v0.2.3 (`bbc_mods.dll`) — Kill Allies, Partner & Neighbor Combat Fix (#12)
 - **Fixed aiming, shooting, and killing partner (Lucia), neighbors, companions, and mission allies:**
@@ -39,12 +56,12 @@
 - **Undress, Character Swap & Wardrobe** v1.0.2 (`bbc_mods.dll`) + **Mandy Skin & Areola Texture Patcher**
 - **Classic Mode** v0.2.3 (`bbc_mods.dll`)
 - **First Person** v0.1.1 (`bbc_mods.dll`)
-- **VISF — VI Sex Framework (WIP)** v0.1.6 (`bbc_mods.dll` + Pester + Fappages + Mandy + 19 bundled `.panim` animations, opt-in)
+- **VISF — VI Sex Framework (WIP)** v0.1.7 (`bbc_mods.dll` + Crib Furniture + Public Walls + Car Sex / Pickup Truck Bed + Pester + Fappages + Mandy + 89 bundled `.panim` animations across 9 packs, opt-in)
 
 ### Downloads
-- **`BBC-Mod-Manager.exe`** (v0.3.17) — 1-click installer, mod switcher, **Pester & Fappages UI Art Patcher** (with clickable unpatched warnings & direct Apply Now), **Mandy Skin & Areola Texture Patcher**, VODKA & LARP support & 1-click switcher, LARP updater & auto-updater (recommended).
+- **`BBC-Mod-Manager.exe`** (v0.3.18) — 1-click installer (now verifies all 9 bundled VISF animation packs), mod switcher, **Pester & Fappages UI Art Patcher** (with clickable unpatched warnings & direct Apply Now), **Mandy Skin & Areola Texture Patcher**, VODKA & LARP support & 1-click switcher, LARP updater & auto-updater (recommended).
 - **`Pester-UI-Patcher.exe`** — Standalone 1-click Pester & Fappages UI Art Patcher (20 AI portraits + custom Pester & Fappages phone icons).
 - **`Mandy-Areola-Patcher.exe`** — Standalone 1-click Mandy Skin & Areola Texture Patcher.
-- **`bbc-mods-universal-0.7.16.zip`** — Universal DLL package (`bin/xinput1_4.dll`, `bin/bbc_mods.dll`, `bin/mods/custom_radio.dll`, `mods/intimacy/packs/*`, Custom Radio tools, and `PATCH-NOTES.txt`) for VODKA v0.6.3–v0.7.0+ and LARP v1.2.2+.
+- **`bbc-mods-universal-0.7.17.zip`** — Universal DLL package (`bin/xinput1_4.dll`, `bin/bbc_mods.dll`, `bin/mods/custom_radio.dll`, all 9 `mods/intimacy/packs/*`, Custom Radio tools, and `PATCH-NOTES.txt`) for VODKA v0.6.3–v0.7.0+ and LARP v1.2.2+.
 - **`PATCH-NOTES.txt`** — Full patch notes for this release.
 - **`catalog.json`** — Update manifest used automatically by BBC Mod Manager.
