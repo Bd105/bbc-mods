@@ -12,6 +12,194 @@ const el = (tag, cls, text) => {
   return e;
 };
 
+const VISF_KEYBIND_GROUPS = [
+  {
+    title: "Mandy Hangout & Bootycall Prompts",
+    items: [
+      ["spend_time", "Spend Time With Mandy (Initiate)"],
+      ["send_home", "Send Mandy Home (Dismiss)"],
+      ["open_modal", "Open Choice Dialog"],
+      ["quick_start", "Quick Start / Replay"],
+      ["end_scene", "End Scene"],
+    ],
+  },
+  {
+    title: "Scene Controls",
+    items: [
+      ["next_stage", "Next Stage"],
+      ["prev_stage", "Previous Stage"],
+      ["next_pack", "Switch Animation Pack"],
+      ["speed_up", "Speed Up"],
+      ["speed_down", "Speed Down"],
+      ["cycle_camera", "Cycle Camera"],
+      ["cycle_outfit", "Cycle Outfit"],
+    ],
+  },
+  {
+    title: "Positioning & Erection",
+    items: [
+      ["nudge_target", "Cycle Move Target"],
+      ["nudge_forward", "Move Forward"],
+      ["nudge_back", "Move Back"],
+      ["nudge_left", "Move Left"],
+      ["nudge_right", "Move Right"],
+      ["nudge_up", "Move Up"],
+      ["nudge_down", "Move Down"],
+      ["nudge_rot_left", "Rotate Left"],
+      ["nudge_rot_right", "Rotate Right"],
+      ["nudge_reset", "Reset Position"],
+      ["erect_up", "Erection Angle Up"],
+      ["erect_down", "Erection Angle Down"],
+    ],
+  },
+  {
+    title: "Orbit Camera (Keyboard)",
+    items: [
+      ["cam_yaw_left", "Orbit Left"],
+      ["cam_yaw_right", "Orbit Right"],
+      ["cam_pitch_up", "Orbit Up"],
+      ["cam_pitch_down", "Orbit Down"],
+      ["cam_zoom_in", "Zoom In"],
+      ["cam_zoom_out", "Zoom Out"],
+    ],
+  },
+];
+
+const VISF_PADBIND_GROUPS = [
+  {
+    title: "Mandy Hangout & Bootycall (Controller)",
+    items: [
+      ["pad_spend_time", "Spend Time With Mandy (Initiate)"],
+      ["pad_send_home", "Send Mandy Home (Dismiss)"],
+      ["pad_open_modal", "Open Choice Dialog"],
+      ["pad_quick_start", "Quick Start / Replay"],
+      ["pad_end_scene", "End Scene"],
+    ],
+  },
+  {
+    title: "Scene Controls (Controller)",
+    items: [
+      ["pad_next_stage", "Next Stage"],
+      ["pad_prev_stage", "Previous Stage"],
+      ["pad_next_pack", "Switch Animation Pack"],
+      ["pad_speed_up", "Speed Up"],
+      ["pad_speed_down", "Speed Down"],
+      ["pad_cycle_camera", "Cycle Camera"],
+      ["pad_cycle_outfit", "Cycle Outfit"],
+    ],
+  },
+  {
+    title: "Positioning & Erection (Controller)",
+    items: [
+      ["pad_move_mod", "Hold to Move / Lift / Rotate Scene"],
+      ["pad_reset_pos", "Reset Scene Position"],
+      ["pad_erect_up", "Erection Angle Up"],
+      ["pad_erect_down", "Erection Angle Down"],
+    ],
+  },
+];
+
+const PAD_BTN_NAMES = {
+  0: "A",
+  1: "B",
+  2: "X",
+  3: "Y",
+  4: "LB",
+  5: "RB",
+  6: "LT",
+  7: "RT",
+  8: "Back",
+  9: "Start",
+  10: "L3",
+  11: "R3",
+  12: "DpadUp",
+  13: "DpadDown",
+  14: "DpadLeft",
+  15: "DpadRight",
+};
+// Preferred first-button ordering only when two buttons land on the exact same frame.
+const PAD_MOD_PREF = new Set(["LB", "RB", "LT", "RT", "L3", "R3", "Back", "Start"]);
+
+let kbDeviceTab = "keyboard";
+let capturingKeyAction = null;
+let capturingPadAction = null;
+let padCapIgnore = new Set();
+let padCapFirstBtn = null;
+let padCapPrevDown = new Set();
+
+function snapshotPadButtons() {
+  const down = new Set();
+  const pads = navigator.getGamepads ? navigator.getGamepads() : [];
+  for (const p of pads) {
+    if (!p) continue;
+    for (const idxStr of Object.keys(PAD_BTN_NAMES)) {
+      const i = Number(idxStr);
+      const b = p.buttons[i];
+      if (b && (b.pressed || ((i === 6 || i === 7) && b.value > 0.45))) {
+        down.add(i);
+      }
+    }
+  }
+  return down;
+}
+
+function startPadCapture(act) {
+  capturingKeyAction = null;
+  if (capturingPadAction === act) {
+    capturingPadAction = null;
+    padCapFirstBtn = null;
+    render();
+    return;
+  }
+  capturingPadAction = act;
+  padCapFirstBtn = null;
+  padCapIgnore = snapshotPadButtons();
+  padCapPrevDown = new Set(padCapIgnore);
+  render();
+}
+
+function domCodeToVisfKey(e) {
+  const c = e.code || "";
+  if (/^Key[A-Z]$/.test(c)) return c.slice(3);
+  if (/^Digit[0-9]$/.test(c)) return c.slice(5);
+  if (/^F([1-9]|1[0-2])$/.test(c)) return c;
+  if (/^Numpad[0-9]$/.test(c)) return c;
+  const map = {
+    Backspace: "Backspace",
+    Tab: "Tab",
+    Enter: "Enter",
+    NumpadEnter: "Enter",
+    Space: "Space",
+    Insert: "Insert",
+    Delete: "Delete",
+    Home: "Home",
+    End: "End",
+    PageUp: "PageUp",
+    PageDown: "PageDown",
+    ArrowLeft: "Left",
+    ArrowUp: "Up",
+    ArrowRight: "Right",
+    ArrowDown: "Down",
+    NumpadDivide: "NumpadDiv",
+    NumpadMultiply: "NumpadMul",
+    NumpadAdd: "NumpadAdd",
+    NumpadSubtract: "NumpadSub",
+    NumpadDecimal: "NumpadDec",
+    BracketLeft: "LeftBracket",
+    BracketRight: "RightBracket",
+    Equal: "Plus",
+    Minus: "Minus",
+    Semicolon: "Semicolon",
+    Quote: "Quote",
+    Comma: "Comma",
+    Period: "Period",
+    Slash: "Slash",
+    Backslash: "Backslash",
+    Backquote: "Tilde",
+  };
+  return map[c] || null;
+}
+
 let S = null;                 // status from the backend
 let tab = "mods";
 const TABS = ["mods", "install", "settings"];
@@ -429,6 +617,150 @@ function renderMods() {
     });
     d.append(actions);
   }
+  if (m.id === "intimacy") {
+    const kb = S.visf_keybinds || {
+      preset: "default",
+      pad_preset: "standard",
+      controller_swap_modifiers: false,
+      keys: {},
+      pad: {},
+      ini_path: null,
+    };
+    d.append(el("div", "section-title", "VISF Controls & Keybinds (Live Hot-Reload)"));
+    const kbCard = el("div", "patch-card");
+
+    const devRow = el("div", "launcher-switch");
+    [
+      ["keyboard", "Keyboard + Mouse"],
+      ["controller", "Controller (Xbox / PlayStation)"],
+    ].forEach(([did, dlbl]) => {
+      const db = el("button", "pill-btn" + (kbDeviceTab === did ? " active" : ""), dlbl);
+      db.onclick = () => {
+        kbDeviceTab = did;
+        capturingKeyAction = null;
+        capturingPadAction = null;
+        padCapFirstBtn = null;
+        render();
+      };
+      devRow.append(db);
+    });
+    kbCard.append(devRow);
+
+    kbCard.append(el(
+      "div",
+      "patch-status",
+      capturingKeyAction
+        ? "Press any keyboard key to assign (Esc to cancel)..."
+        : capturingPadAction
+          ? "Tap any button for a singular bind, or hold any button + press a second for a combo (Esc to cancel)..."
+          : kbDeviceTab === "controller"
+            ? "Pick a controller preset or click any bind below — tap one button (e.g. Y) or hold one + press another for any combo (e.g. LB+Y, LT+X, L3+Y). Saves to intimacy-keys.ini and applies live in-game."
+            : "Pick a keyboard preset or click any key below to rebind. Saves to intimacy-keys.ini and applies live in-game."
+    ));
+    if (kb.ini_path) {
+      kbCard.append(el("div", "patch-path", kb.ini_path));
+    }
+
+    if (kbDeviceTab === "keyboard") {
+      const presetRow = el("div", "launcher-switch");
+      [
+        ["default", "Default (Full KB)"],
+        ["tkl", "TKL / 60% (No Numpad)"],
+        ["vodka_safe", "VODKA-Safe (No F7/F10)"],
+        ["vodka_tkl", "VODKA + TKL"],
+      ].forEach(([pid, plbl]) => {
+        const pb = el("button", "pill-btn" + (kb.preset === pid ? " active" : ""), plbl);
+        pb.disabled = !S.root || busy;
+        pb.onclick = async () => {
+          capturingKeyAction = null;
+          capturingPadAction = null;
+          try { S = await call("apply_visf_keybind_preset", { preset: pid }); toast(`Applied ${plbl} keybinds.`, true); } catch { return; }
+          render();
+        };
+        presetRow.append(pb);
+      });
+      kbCard.append(presetRow);
+
+      VISF_KEYBIND_GROUPS.forEach((grp) => {
+        kbCard.append(el("div", "det-label", grp.title));
+        const grid = el("div", "kb-grid");
+        grp.items.forEach(([act, lbl]) => {
+          const row = el("div", "kb-row");
+          row.append(el("span", "kb-lbl", lbl));
+          const isCap = capturingKeyAction === act;
+          const curVal = (kb.keys && kb.keys[act]) || "None";
+          const isPromptDefault = (act === "spend_time" || act === "send_home") && curVal === "None";
+          const displayVal = isCap ? "Press key…" : (isPromptDefault ? "Game Prompt" : curVal);
+          const kbtn = el("button", "kb-btn" + (isCap ? " capturing" : ""), displayVal);
+          kbtn.disabled = !S.root || busy;
+          kbtn.onclick = () => {
+            capturingPadAction = null;
+            capturingKeyAction = isCap ? null : act;
+            render();
+          };
+          const clr = el("button", "kb-clear", "×");
+          clr.title = isPromptDefault ? "Already using Game Prompt" : "Reset to None / Game Prompt";
+          clr.disabled = !S.root || busy || curVal === "None";
+          clr.onclick = async () => {
+            capturingKeyAction = null;
+            try { S = await call("set_visf_keybind", { action: act, value: "None" }); } catch { return; }
+            render();
+          };
+          row.append(kbtn, clr);
+          grid.append(row);
+        });
+        kbCard.append(grid);
+      });
+    } else {
+      const padPresetRow = el("div", "launcher-switch");
+      [
+        [false, "standard", "Standard (LB Actions / RB Move)"],
+        [true, "swapped", "Swapped (RB Actions / LB Move)"],
+      ].forEach(([swapVal, pid, plbl]) => {
+        const pb = el("button", "pill-btn" + (kb.pad_preset === pid ? " active" : ""), plbl);
+        pb.disabled = !S.root || busy;
+        pb.onclick = async () => {
+          capturingKeyAction = null;
+          capturingPadAction = null;
+          padCapFirstBtn = null;
+          try { S = await call("set_visf_controller_swap", { swap: swapVal }); toast(`Applied ${plbl} controller binds.`, true); } catch { return; }
+          render();
+        };
+        padPresetRow.append(pb);
+      });
+      kbCard.append(padPresetRow);
+
+      VISF_PADBIND_GROUPS.forEach((grp) => {
+        kbCard.append(el("div", "det-label", grp.title));
+        const grid = el("div", "kb-grid");
+        grp.items.forEach(([act, lbl]) => {
+          const row = el("div", "kb-row");
+          row.append(el("span", "kb-lbl", lbl));
+          const isCap = capturingPadAction === act;
+          const curVal = (kb.pad && kb.pad[act]) || "None";
+          const isPromptDefault = (act === "pad_spend_time" || act === "pad_send_home") && curVal === "None";
+          const capText = padCapFirstBtn ? `${padCapFirstBtn}+… (or release)` : "Press button…";
+          const displayVal = isCap ? capText : (isPromptDefault ? "Game Prompt" : curVal);
+          const pbtn = el("button", "kb-btn" + (isCap ? " capturing" : ""), displayVal);
+          pbtn.disabled = !S.root || busy;
+          pbtn.onclick = () => startPadCapture(act);
+          const clr = el("button", "kb-clear", "×");
+          clr.title = isPromptDefault ? "Already using Game Prompt" : "Reset to None / Game Prompt";
+          clr.disabled = !S.root || busy || curVal === "None";
+          clr.onclick = async () => {
+            capturingPadAction = null;
+            padCapFirstBtn = null;
+            try { S = await call("set_visf_padbind", { action: act, value: "None" }); } catch { return; }
+            render();
+          };
+          row.append(pbtn, clr);
+          grid.append(row);
+        });
+        kbCard.append(grid);
+      });
+    }
+    d.append(kbCard);
+  }
 }
 
 function renderInstall() {
@@ -742,7 +1074,42 @@ function key(k) {
   }
 }
 
-document.addEventListener("keydown", (e) => {
+document.addEventListener("keydown", async (e) => {
+  if (capturingPadAction) {
+    if (e.key === "Escape") {
+      e.preventDefault();
+      e.stopPropagation();
+      capturingPadAction = null;
+      padCapFirstBtn = null;
+      render();
+    }
+    return;
+  }
+  if (capturingKeyAction) {
+    e.preventDefault();
+    e.stopPropagation();
+    if (e.key === "Escape") {
+      capturingKeyAction = null;
+      render();
+      return;
+    }
+    if (["Shift", "Control", "Alt", "Meta"].includes(e.key)) {
+      return;
+    }
+    const visfKey = domCodeToVisfKey(e);
+    if (!visfKey) {
+      toast(`Unsupported key: ${e.code || e.key}`);
+      return;
+    }
+    const act = capturingKeyAction;
+    capturingKeyAction = null;
+    try {
+      S = await call("set_visf_keybind", { action: act, value: visfKey });
+      toast(`Bound ${act} → ${visfKey}`, true);
+    } catch { /* toast shown */ }
+    render();
+    return;
+  }
   const map = {
     ArrowUp: "up", ArrowDown: "down", ArrowLeft: "left", ArrowRight: "right",
     Enter: "enter", " ": "enter", Escape: "back", Backspace: "back",
@@ -761,9 +1128,61 @@ window.addEventListener("blur", () => { winFocused = false; });
 listen("window-focus", (e) => { winFocused = !!e.payload; });
 
 const padPrev = {};
+async function commitPadBind(act, val) {
+  capturingPadAction = null;
+  padCapFirstBtn = null;
+  try {
+    S = await call("set_visf_padbind", { action: act, value: val });
+    toast(`Controller bound ${act.replace(/^pad_/, "")} → ${val}`, true);
+  } catch { /* toast shown */ }
+  render();
+}
+
 function pollPad() {
   const pads = navigator.getGamepads ? navigator.getGamepads() : [];
   const active = winFocused && document.hasFocus() && !document.hidden;
+
+  if (capturingPadAction) {
+    if (active) {
+      const nowDown = snapshotPadButtons();
+      for (const ign of [...padCapIgnore]) {
+        if (!nowDown.has(ign)) padCapIgnore.delete(ign);
+      }
+      const fresh = [...nowDown].filter((i) => !padCapPrevDown.has(i) && !padCapIgnore.has(i));
+      const released = [...padCapPrevDown].filter((i) => !nowDown.has(i) && !padCapIgnore.has(i));
+      padCapPrevDown = nowDown;
+
+      const act = capturingPadAction;
+      if (fresh.length > 0) {
+        const names = fresh.map((i) => PAD_BTN_NAMES[i]).filter(Boolean);
+        if (padCapFirstBtn) {
+          const second = names.find((n) => n !== padCapFirstBtn);
+          if (second) commitPadBind(act, `${padCapFirstBtn}+${second}`);
+        } else if (act === "pad_move_mod") {
+          if (names[0]) commitPadBind(act, names[0]);
+        } else if (names.length >= 2) {
+          const first = names.find((n) => PAD_MOD_PREF.has(n)) || names[0];
+          const second = names.find((n) => n !== first);
+          if (second) commitPadBind(act, `${first}+${second}`);
+        } else if (names[0]) {
+          padCapFirstBtn = names[0];
+          render();
+        }
+      } else if (padCapFirstBtn && released.some((i) => PAD_BTN_NAMES[i] === padCapFirstBtn)) {
+        commitPadBind(act, padCapFirstBtn);
+      }
+    }
+    // Keep padPrev synced so releasing captured buttons never triggers menu navigation next frame.
+    for (const p of pads) {
+      if (!p) continue;
+      for (const b of [0, 1, 4, 5, 9, 12, 13, 14, 15]) {
+        padPrev[p.index + ":" + b] = !!(p.buttons[b] && p.buttons[b].pressed);
+      }
+    }
+    requestAnimationFrame(pollPad);
+    return;
+  }
+
   for (const p of pads) {
     if (!p) continue;
     const map = { 12: "up", 13: "down", 14: "left", 15: "right", 0: "enter", 1: "back", 4: "prevtab", 5: "nexttab", 9: "play" };
@@ -1052,6 +1471,7 @@ async function updateManager() {
 
 async function autoUpdateModsIfReady() {
   if (busy || !S || !S.auto_update_mods || !S.root || !S.installed || S.up_to_date || S.running) return;
+  if (S.installed === "custom") return;
   if (S.catalog_source !== "online") return;
   if (S.launcher && !S.launcher.ok) return;
   setBusy(true);
@@ -1070,7 +1490,7 @@ async function autoUpdateModsIfReady() {
 async function checkUpdates() {
   try {
     S = await call("refresh_catalog");
-    if (S.installed && !S.up_to_date && S.auto_update_mods && !S.running && (!S.launcher || S.launcher.ok)) {
+    if (S.installed && S.installed !== "custom" && !S.up_to_date && S.auto_update_mods && !S.running && (!S.launcher || S.launcher.ok)) {
       await autoUpdateModsIfReady();
     } else {
       toast(S.installed && !S.up_to_date ? `v${S.catalog.version} is out: update it on the Install tab.` : "Mod list is up to date.", true);
@@ -1141,9 +1561,10 @@ document.addEventListener("contextmenu", (e) => e.preventDefault());
         || (s.pester_patch && s.pester_patch.state) !== (S.pester_patch && S.pester_patch.state)
         || (s.pester_patch && s.pester_patch.backup) !== (S.pester_patch && S.pester_patch.backup)
         || (s.pester_patch && s.pester_patch.game_dir) !== (S.pester_patch && S.pester_patch.game_dir)
-        || JSON.stringify(s.switches) !== JSON.stringify(S.switches);
+        || JSON.stringify(s.switches) !== JSON.stringify(S.switches)
+        || JSON.stringify(s.visf_keybinds) !== JSON.stringify(S.visf_keybinds);
       S = s;
-      if (changed) render(); else renderPlay();
+      if (changed && !capturingKeyAction && !capturingPadAction) render(); else renderPlay();
     } catch { /* ignore */ }
   }, 3000);
 })();
