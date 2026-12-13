@@ -36,7 +36,6 @@ const RVA_GET_BINDING_CTX: usize = 0x0078_7A40;
 const RVA_BIND_CATEGORIES: usize = 0x0038_AB60;
 const HASH_SETTINGS_SCREEN_TITLE: u32 = 0x7021_D371;
 const BINDING_CATEGORIES_KEY: u32 = 0xB565_DA65;
-const ICON_TAB: u32 = 0xC399_A717;
 
 // Our text hashes: `0xBEBE_0000 | slot` (slot = hash & 0x7FF; bit 0x800 flips to make the
 // screen fetch a changed text again). Slot 0x07 is the sidebar label (`pause_entries`).
@@ -79,6 +78,15 @@ fn now_ms() -> u64 {
 pub(crate) fn request(screen: u32) {
     PENDING_SCREEN.store(screen, Ordering::Release);
     PENDING_MS.store(now_ms().max(1), Ordering::Release);
+}
+
+/// The next Settings screen is the title's own: the one Mod Settings filled last is not ours any more (the
+/// title reuses the same screen, which kept showing Mod Settings when Settings opened right after it).
+pub(crate) fn request_stock() {
+    PENDING_SCREEN.store(SCREEN_NONE, Ordering::Release);
+    PENDING_MS.store(0, Ordering::Release);
+    ACTIVE_SCREEN.store(SCREEN_NONE, Ordering::Release);
+    ACTIVE_MENU.store(0, Ordering::Release);
 }
 
 fn take_pending() -> u32 {
@@ -1153,7 +1161,9 @@ pub(crate) unsafe extern "system" fn hook_fill_tabs(this: *mut c_void) {
         let ctx = get_binding_ctx();
         bind_categories((this as usize + 0x1B6C) as *mut c_void, -1, ctx, (this as usize + 0xE00) as *mut c_void, &binding_key);
         for cat in &cats {
-            add_category(this, cat, *cat, ICON_TAB, *cat);
+            // The tab shows the text of its 4th argument (the stock tabs pass their name's hash there; the
+            // same stock hash for every tab showed that one's name, "DISPLAY", on all of ours).
+            add_category(this, cat, *cat, *cat, *cat);
         }
     }
     tracing::info!(screen = kind, tabs = cats.len(), "native_screen: our Settings screen opened");
@@ -1212,13 +1222,16 @@ pub(crate) unsafe extern "system" fn hook_fill_rows(page_model: *mut c_void, cat
         let sec = unsafe {
             find_or_create(page_model, &SectionInfo { header_gxt_hash: HASH_PREFIX | title_slot, sort_order: order as u32 })
         };
+        // The section lists its items from the highest sort order down: the first registered gets the highest.
+        let last = rows.len().saturating_sub(1);
         for (n, (ix, switch, count, enabled, label_slot, desc_slot)) in rows.into_iter().enumerate() {
             let label = HASH_PREFIX | label_slot;
             let desc = HASH_PREFIX | desc_slot;
+            let order = (last - n) as u32;
             let item = if switch {
-                alloc_toggle(vt, n as u32, label, desc, row_current(ix) != 0, KIND_ROW, ix as u32, !enabled)
+                alloc_toggle(vt, order, label, desc, row_current(ix) != 0, KIND_ROW, ix as u32, !enabled)
             } else {
-                alloc_slider(vt, n as u32, ix, count, label, desc, !enabled)
+                alloc_slider(vt, order, ix, count, label, desc, !enabled)
             };
             unsafe { push_item_to_section(base, sec, item) };
         }
