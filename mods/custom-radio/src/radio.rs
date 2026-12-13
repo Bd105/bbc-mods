@@ -52,8 +52,18 @@ static SPOTIFY_SELECTED: AtomicBool = AtomicBool::new(false);
 static USER_PAUSED: AtomicBool = AtomicBool::new(false);
 static VOLUME_PCT: AtomicU8 = AtomicU8::new(70);
 static PLAY_ON_FOOT: AtomicBool = AtomicBool::new(false);
+/// A station picked from the phone's Radio app (Headphones mode): world radio sets nearby no longer retune
+/// the player away from it, until the vehicle, a set's own menu or Headphones off take over again.
+static PHONE_PICK: AtomicBool = AtomicBool::new(false);
+/// The next volume step came from RB + R3 (no menu shows the volume then): a toast says the new level.
+static VOLUME_TOAST: AtomicBool = AtomicBool::new(false);
 static DUCK_CUTSCENES: AtomicBool = AtomicBool::new(true);
 static PAUSE_IN_MENU: AtomicBool = AtomicBool::new(true);
+/// Native help texts: the new track's title / artist and the volume after RB + R3, on foot and in a vehicle.
+static NOTIFY_TRACK_FOOT: AtomicBool = AtomicBool::new(true);
+static NOTIFY_TRACK_VEHICLE: AtomicBool = AtomicBool::new(true);
+static NOTIFY_VOLUME_FOOT: AtomicBool = AtomicBool::new(true);
+static NOTIFY_VOLUME_VEHICLE: AtomicBool = AtomicBool::new(true);
 static SHUFFLE_LOCAL: AtomicBool = AtomicBool::new(true);
 static SPOTIFY_MODE: AtomicU8 = AtomicU8::new(SpotifyMode::Auto as u8);
 static LAST_TICK_MS: AtomicU64 = AtomicU64::new(0);
@@ -152,6 +162,72 @@ pub fn active_timing_ms() -> (usize, u64, u64) {
     )
 }
 
+/// Commands from the phone's Radio app (`phone_app.rs`).
+pub enum PhoneCmd {
+    TogglePlayPause,
+    NextTrack,
+    PrevTrack,
+    /// Next (+1) / previous (-1) custom station, never the stock radio.
+    StationStep(i32),
+    /// Volume step (20 / 40 / 70 / 100 %), as R3 in a vehicle.
+    VolumeStep,
+}
+
+/// Play/pause on foot (the phone's player or RB + D-Pad down): playing puts the headphones on (Headphones mode,
+/// `play_on_foot`), pausing takes them off; a native toast says which, with the RB chords.
+fn headphones_toggle() {
+    let station = SELECTED_STATION.load(Ordering::Acquire);
+    let playing = PLAY_ON_FOOT.load(Ordering::Acquire) && !USER_PAUSED.load(Ordering::Acquire) && station != 0;
+    if playing {
+        PLAY_ON_FOOT.store(false, Ordering::Release);
+        push_cmd(Cmd::TogglePlayPause);
+        tracing::info!("custom-radio: pause on foot -> headphones off");
+        crate::feed::request(crate::feed::Msg::Text(crate::lang::Text::HeadphonesOff), 3.0);
+    } else {
+        PLAY_ON_FOOT.store(true, Ordering::Release);
+        // A station is picked when none is (`Cmd::TogglePlayPause`), else it resumes; already playing: nothing.
+        if station == 0 || USER_PAUSED.load(Ordering::Acquire) {
+            push_cmd(Cmd::TogglePlayPause);
+        }
+        tracing::info!("custom-radio: play on foot -> headphones on");
+        crate::feed::request(crate::feed::Msg::Text(crate::lang::Text::HeadphonesOn), 6.0);
+    }
+    PHONE_PICK.store(true, Ordering::Release);
+    wheel::request_redraw();
+}
+
+pub fn phone_command(cmd: PhoneCmd) {
+    if matches!(cmd, PhoneCmd::TogglePlayPause) && !game_bridge::snapshot().in_vehicle {
+        headphones_toggle();
+        return;
+    }
+    if matches!(cmd, PhoneCmd::StationStep(_)) {
+        PHONE_PICK.store(true, Ordering::Release);
+    }
+    tracing::info!("custom-radio phone: command {}", match &cmd {
+        PhoneCmd::TogglePlayPause => "play/pause".to_string(),
+        PhoneCmd::NextTrack => "next track".to_string(),
+        PhoneCmd::PrevTrack => "previous track".to_string(),
+        PhoneCmd::StationStep(d) => format!("station step {d}"),
+        PhoneCmd::VolumeStep => "volume step".to_string(),
+    });
+    push_cmd(match cmd {
+        PhoneCmd::TogglePlayPause => Cmd::TogglePlayPause,
+        PhoneCmd::NextTrack => Cmd::NextTrack,
+        PhoneCmd::PrevTrack => Cmd::PrevTrack,
+        PhoneCmd::VolumeStep => Cmd::VolumeStep,
+        PhoneCmd::StationStep(d) => {
+            let n = configured_stations_summary().len() as i32;
+            if n == 0 {
+                return;
+            }
+            let cur = active_station() as i32;
+            let target = if cur == 0 { if d < 0 { n } else { 1 } } else { (cur - 1 + d).rem_euclid(n) + 1 };
+            Cmd::SelectStation(target as usize)
+        }
+    });
+}
+
 fn push_cmd(cmd: Cmd) {
     if let Some(rt) = RT.get() {
         rt.cmds.lock().unwrap_or_else(|e| e.into_inner()).push(cmd);
@@ -164,12 +240,41 @@ pub fn tick() {
         return;
     }
     wheel::redraw_if_needed();
+    crate::phone_app::tick();
+    crate::feed::post_pending();
     let now = ms() as u64;
     if now.saturating_sub(LAST_TICK_MS.load(Ordering::Relaxed)) < 100 {
         return;
     }
     LAST_TICK_MS.store(now, Ordering::Relaxed);
     game_bridge::poll_from_script_tick();
+    track_toast();
+}
+
+/// Title + artist of the track shown last in a toast.
+static TOAST_TRACK: Mutex<String> = Mutex::new(String::new());
+
+/// A new track (skipped or next) shows its title and artist in a toast: in a vehicle with its radio on, or on
+/// foot with the headphones on.
+fn track_toast() {
+    let Some(np) = active_now_playing() else { return };
+    let key = format!("{}\u{1}{}", np.title, np.artist);
+    let mut last = TOAST_TRACK.lock().unwrap_or_else(|e| e.into_inner());
+    if *last == key {
+        return;
+    }
+    let first = last.is_empty();
+    *last = key;
+    let heard = if game_bridge::snapshot().in_vehicle {
+        NOTIFY_TRACK_VEHICLE.load(Ordering::Relaxed) && !CAR_RADIO_OFF.load(Ordering::Acquire)
+    } else {
+        NOTIFY_TRACK_FOOT.load(Ordering::Relaxed) && PLAY_ON_FOOT.load(Ordering::Acquire)
+    };
+    if first || !heard || !np.playing || np.title.is_empty() {
+        return;
+    }
+    let by = if np.artist.is_empty() { np.station.clone() } else { format!("{}  ·  {}", np.artist, np.station) };
+    crate::feed::request_minor(crate::feed::Msg::Raw(format!("{}\n{by}", np.title)), 4.0);
 }
 
 /// Computes the calibrated linear output gain for Custom Radio (WASAPI) or Spotify Desktop,
@@ -378,6 +483,9 @@ fn coordinator_thread(rt: Arc<Runtime>) {
     let mut vehicle_radio_on: Option<bool> = None;
     // The controls hint differs in and out of a vehicle (R3 volume is the vehicle radio's only).
     let mut last_in_vehicle = false;
+    // Headphones mode: the custom station playing on foot when the player got into a vehicle, resumed on foot
+    // again if the vehicle's radio took over with a stock station (or off).
+    let mut foot_station: usize = 0;
     // The active station was picked by a world radio set, not by a vehicle radio: getting into a vehicle
     // must not carry it in (the vehicle plays its own radio, or nothing when that one is off).
     let mut active_from_set = false;
@@ -462,6 +570,10 @@ fn coordinator_thread(rt: Arc<Runtime>) {
                     };
                     VOLUME_PCT.store(next, Ordering::Relaxed);
                     tracing::info!("custom-radio: volume -> {next}%");
+                    let notify = if game_bridge::snapshot().in_vehicle { &NOTIFY_VOLUME_VEHICLE } else { &NOTIFY_VOLUME_FOOT };
+                    if VOLUME_TOAST.swap(false, Ordering::AcqRel) && notify.load(Ordering::Relaxed) {
+                        crate::feed::request(crate::feed::Msg::Volume(next), 2.0);
+                    }
                     let np = rt.now_playing.lock().unwrap_or_else(|e| e.into_inner()).clone();
                     if !np.station.is_empty() {
                         wheel::update_dynamic_labels(&np);
@@ -528,6 +640,17 @@ fn coordinator_thread(rt: Arc<Runtime>) {
         let snap = game_bridge::snapshot();
         if snap.in_vehicle != last_in_vehicle {
             last_in_vehicle = snap.in_vehicle;
+            let headphones = PLAY_ON_FOOT.load(Ordering::Relaxed);
+            if snap.in_vehicle {
+                foot_station = if headphones && !active_from_set { active_idx } else { 0 };
+            } else {
+                if headphones && active_idx == 0 && foot_station != 0 {
+                    tracing::info!("custom-radio: out of the vehicle, back to the station played on foot (#{foot_station})");
+                    switch_to = Some(foot_station);
+                    PHONE_PICK.store(true, Ordering::Release);
+                }
+                foot_station = 0;
+            }
             if snap.in_vehicle && active_from_set && active_idx != 0 {
                 let own = native_stations::lookup_by_ptr(snap.game_station_ptr).unwrap_or(0);
                 tracing::info!("custom-radio: got into a vehicle, leaving the world radio set's station for the vehicle's (#{own})");
@@ -584,8 +707,12 @@ fn coordinator_thread(rt: Arc<Runtime>) {
         if SET_PLAYS_OURS.swap(plays, Ordering::AcqRel) != plays {
             wheel::request_redraw();
         }
+        if snap.in_vehicle || !PLAY_ON_FOOT.load(Ordering::Relaxed) {
+            PHONE_PICK.store(false, Ordering::Release);
+        }
         if switch_to.is_none()
             && !snap.in_vehicle
+            && !PHONE_PICK.load(Ordering::Acquire)
             && let Some((idx, d)) = nearest_set
             && idx != active_idx
             && active_set_dist.is_none_or(|ad| d + 1.0 < ad)
@@ -601,6 +728,7 @@ fn coordinator_thread(rt: Arc<Runtime>) {
             if switch_to.is_none() {
                 if let Some(native_1based) = native_stations::lookup_by_ptr(snap.game_station_ptr) {
                     if native_1based != active_idx {
+                        PHONE_PICK.store(false, Ordering::Release);
                         tracing::info!("custom-radio: native wheel/emitter selected station #{native_1based}");
                         switch_to = Some(native_1based);
                         active_from_set = !snap.in_vehicle;
@@ -1366,6 +1494,8 @@ fn input_thread() {
     let mut prev_rb_left = false;
     let mut prev_rb_down = false;
     let mut prev_rb_vol = false;
+    // Phone player (`phone_app.rs`): A, D-Pad, R3.
+    let mut prev_p = [false; 6];
 
     loop {
         std::thread::sleep(Duration::from_millis(25));
@@ -1454,13 +1584,39 @@ fn input_thread() {
                 // RB chords (VI Music Overlay style) work any time a custom station is tuned, so the
                 // Radio Wheel does not have to be open. They are read first; while RB is held the
                 // wheel branch stays quiet so one press never fires twice.
-                let rb_combos_on = rb_held && SELECTED_STATION.load(Ordering::Acquire) != 0;
+                // Phone Radio player shown: A = play/pause, D-Pad left/right = track, up/down = station, R3 = volume.
+                let player = crate::phone_app::player_open() && !rb_held;
+                let p_now = [(btns & 0x1000) != 0, dpad_left_held, dr_now, du_now, dd_now, r3_now];
+                if player {
+                    if p_now[0] && !prev_p[0] { phone_command(PhoneCmd::TogglePlayPause); }
+                    if p_now[1] && !prev_p[1] { phone_command(PhoneCmd::PrevTrack); }
+                    if p_now[2] && !prev_p[2] { phone_command(PhoneCmd::NextTrack); }
+                    if p_now[3] && !prev_p[3] { phone_command(PhoneCmd::StationStep(-1)); }
+                    if p_now[4] && !prev_p[4] { phone_command(PhoneCmd::StationStep(1)); }
+                    if p_now[5] && !prev_p[5] { phone_command(PhoneCmd::VolumeStep); }
+                    // B: handled by our screen's own Back prompt (its EXIT event, `phone_app.rs`). Reading it
+                    // here as well raced the phone's own handling of the same press (dilih 1.4 closed the phone).
+                    if p_now.iter().zip(prev_p.iter()).any(|(n, p)| *n && !*p) {
+                        crate::phone_app::note_input();
+                    }
+                }
+                prev_p = p_now;
+
+                // On foot RB + D-Pad down puts the headphones on / off (as the phone's play/pause), even before
+                // any station was played (the first one starts).
+                if !player && rb_held && !snap.in_vehicle && dd_now && !prev_rb_down {
+                    headphones_toggle();
+                }
+                let rb_combos_on = !player && rb_held && SELECTED_STATION.load(Ordering::Acquire) != 0;
                 if rb_combos_on {
                     if dr_now && !prev_rb_right { push_cmd(Cmd::NextTrack); }
                     if dpad_left_held && !prev_rb_left { push_cmd(Cmd::PrevTrack); }
-                    if dd_now && !prev_rb_down { push_cmd(Cmd::TogglePlayPause); }
+                    if dd_now && !prev_rb_down && snap.in_vehicle {
+                        push_cmd(Cmd::TogglePlayPause);
+                    }
                     // On a world radio set its own Y button sets the volume; R3 steps volume in vehicles or Headphones mode.
                     if r3_now && !prev_rb_vol && (snap.in_vehicle || PLAY_ON_FOOT.load(Ordering::Relaxed)) {
+                        VOLUME_TOAST.store(true, Ordering::Release);
                         push_cmd(Cmd::VolumeStep);
                     }
                 }
@@ -1469,7 +1625,7 @@ fn input_thread() {
                 prev_rb_down = dd_now;
                 prev_rb_vol = r3_now;
 
-                if !rb_combos_on && (wheel::is_audio_menu_open() || dpad_left_held) {
+                if !player && !rb_combos_on && (wheel::is_audio_menu_open() || dpad_left_held) {
                     // Trigger hysteresis (> 75 press, < 35 release) so quick RT/LT taps fire crisply!
                     let rt_now = if rt_held { rt_val >= 35 } else { rt_val > 75 };
                     let lt_now = if lt_held { lt_val >= 35 } else { lt_val > 75 };
@@ -1518,6 +1674,14 @@ extern "C" fn get_duck() -> bool { DUCK_CUTSCENES.load(Ordering::Relaxed) }
 extern "C" fn set_duck(v: bool) { DUCK_CUTSCENES.store(v, Ordering::Relaxed) }
 extern "C" fn get_pause_menu() -> bool { PAUSE_IN_MENU.load(Ordering::Relaxed) }
 extern "C" fn set_pause_menu(v: bool) { PAUSE_IN_MENU.store(v, Ordering::Relaxed) }
+extern "C" fn get_notify_track_foot() -> bool { NOTIFY_TRACK_FOOT.load(Ordering::Relaxed) }
+extern "C" fn set_notify_track_foot(v: bool) { NOTIFY_TRACK_FOOT.store(v, Ordering::Relaxed) }
+extern "C" fn get_notify_track_vehicle() -> bool { NOTIFY_TRACK_VEHICLE.load(Ordering::Relaxed) }
+extern "C" fn set_notify_track_vehicle(v: bool) { NOTIFY_TRACK_VEHICLE.store(v, Ordering::Relaxed) }
+extern "C" fn get_notify_volume_foot() -> bool { NOTIFY_VOLUME_FOOT.load(Ordering::Relaxed) }
+extern "C" fn set_notify_volume_foot(v: bool) { NOTIFY_VOLUME_FOOT.store(v, Ordering::Relaxed) }
+extern "C" fn get_notify_volume_vehicle() -> bool { NOTIFY_VOLUME_VEHICLE.load(Ordering::Relaxed) }
+extern "C" fn set_notify_volume_vehicle(v: bool) { NOTIFY_VOLUME_VEHICLE.store(v, Ordering::Relaxed) }
 extern "C" fn get_shuffle() -> bool { SHUFFLE_LOCAL.load(Ordering::Relaxed) }
 extern "C" fn set_shuffle(v: bool) { SHUFFLE_LOCAL.store(v, Ordering::Relaxed) }
 
@@ -1637,6 +1801,38 @@ fn register_mod_settings() {
     );
     sdk::register_switch(
         GROUP,
+        "custom_radio.notify_track_foot",
+        "Track Notifications On Foot",
+        "Show the new track's title and artist on foot (Headphones mode).",
+        get_notify_track_foot,
+        set_notify_track_foot,
+    );
+    sdk::register_switch(
+        GROUP,
+        "custom_radio.notify_track_vehicle",
+        "Track Notifications In Vehicles",
+        "Show the new track's title and artist in a vehicle.",
+        get_notify_track_vehicle,
+        set_notify_track_vehicle,
+    );
+    sdk::register_switch(
+        GROUP,
+        "custom_radio.notify_volume_foot",
+        "Volume Notifications On Foot",
+        "Show the volume after RB + R3 on foot (Headphones mode).",
+        get_notify_volume_foot,
+        set_notify_volume_foot,
+    );
+    sdk::register_switch(
+        GROUP,
+        "custom_radio.notify_volume_vehicle",
+        "Volume Notifications In Vehicles",
+        "Show the volume after RB + R3 in a vehicle.",
+        get_notify_volume_vehicle,
+        set_notify_volume_vehicle,
+    );
+    sdk::register_switch(
+        GROUP,
         "custom_radio.shuffle",
         "Shuffle Local Stations",
         "Shuffle track order inside local folder radio stations.",
@@ -1662,6 +1858,10 @@ pub fn install(base: usize) {
     PLAY_ON_FOOT.store(cfg.play_on_foot, Ordering::Relaxed);
     DUCK_CUTSCENES.store(cfg.duck_in_cutscenes, Ordering::Relaxed);
     PAUSE_IN_MENU.store(cfg.pause_in_menu, Ordering::Relaxed);
+    NOTIFY_TRACK_FOOT.store(cfg.notify_track_foot, Ordering::Relaxed);
+    NOTIFY_TRACK_VEHICLE.store(cfg.notify_track_vehicle, Ordering::Relaxed);
+    NOTIFY_VOLUME_FOOT.store(cfg.notify_volume_foot, Ordering::Relaxed);
+    NOTIFY_VOLUME_VEHICLE.store(cfg.notify_volume_vehicle, Ordering::Relaxed);
     SHUFFLE_LOCAL.store(cfg.shuffle, Ordering::Relaxed);
     SPOTIFY_MODE.store(cfg.spotify_mode as u8, Ordering::Relaxed);
 
@@ -1687,6 +1887,10 @@ pub fn install(base: usize) {
     game_bridge::install(base);
     native_stations::install(base);
     wheel::install(base);
+    crate::phone_app::install(base);
+    crate::phone_screen::install(base);
+    crate::feed::install(base);
+    crate::lang::install(base);
     register_mod_settings();
     INSTALLED.store(true, Ordering::Release);
 

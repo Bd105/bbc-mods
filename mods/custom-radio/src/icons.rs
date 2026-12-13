@@ -27,6 +27,26 @@ pub const ICON_SIZE: u32 = 128;
 pub const YOUTUBE_ICON_ID: u64 = 0xBEBE_0001_0000_0001;
 pub const SPOTIFY_ICON_ID: u64 = 0xBEBE_0001_0000_0002;
 pub const CUSTOM_ICON_ID: u64 = 0xBEBE_0001_0000_0003;
+/// The phone player's big cover (`phone_app.rs`): a new id per track/station (cycled), so the UI, which keeps
+/// the image it loaded for an id, loads the new cover instead of showing the old one.
+pub const PLAYER_ART_IDS: [u64; 16] = [
+    0xBEBE_0001_0000_0010,
+    0xBEBE_0001_0000_0011,
+    0xBEBE_0001_0000_0012,
+    0xBEBE_0001_0000_0013,
+    0xBEBE_0001_0000_0014,
+    0xBEBE_0001_0000_0015,
+    0xBEBE_0001_0000_0016,
+    0xBEBE_0001_0000_0017,
+    0xBEBE_0001_0000_0018,
+    0xBEBE_0001_0000_0019,
+    0xBEBE_0001_0000_001A,
+    0xBEBE_0001_0000_001B,
+    0xBEBE_0001_0000_001C,
+    0xBEBE_0001_0000_001D,
+    0xBEBE_0001_0000_001E,
+    0xBEBE_0001_0000_001F,
+];
 
 // Verified RVAs (build 1.0.2.1).
 const RVA_FIND_TILED_TEX: usize = 0x04F6_6960;
@@ -81,7 +101,7 @@ pub fn icon_id_for_kind(kind: &StationKind) -> u64 {
 }
 
 pub fn is_custom_icon_id(id: u64) -> bool {
-    matches!(id, YOUTUBE_ICON_ID | SPOTIFY_ICON_ID | CUSTOM_ICON_ID)
+    matches!(id, YOUTUBE_ICON_ID | SPOTIFY_ICON_ID | CUSTOM_ICON_ID) || PLAYER_ART_IDS.contains(&id)
 }
 
 /// Records a real visible stock station's `TiledTextureId` so `FindTiledTexture` streaming/sizing
@@ -96,7 +116,18 @@ pub fn icons_ready() -> bool {
     HAVE_RAW_IMAGE_CREATE.load(Ordering::Acquire) && TEMPLATE_ICON_ID.load(Ordering::Acquire) != 0
 }
 
-const CUSTOM_ICON_IDS: [u64; 3] = [YOUTUBE_ICON_ID, SPOTIFY_ICON_ID, CUSTOM_ICON_ID];
+const CUSTOM_ICON_IDS: [u64; 3 + PLAYER_ART_IDS.len()] = {
+    let mut out = [0u64; 3 + PLAYER_ART_IDS.len()];
+    out[0] = YOUTUBE_ICON_ID;
+    out[1] = SPOTIFY_ICON_ID;
+    out[2] = CUSTOM_ICON_ID;
+    let mut i = 0;
+    while i < PLAYER_ART_IDS.len() {
+        out[3 + i] = PLAYER_ART_IDS[i];
+        i += 1;
+    }
+    out
+};
 
 unsafe extern "win64" fn hook_find_tiled_tex(tiled_id: u64) -> usize {
     type Orig = unsafe extern "win64" fn(u64) -> usize;
@@ -111,13 +142,57 @@ unsafe extern "win64" fn hook_find_tiled_tex(tiled_id: u64) -> usize {
         return 0;
     }
     let template = unsafe { orig(tpl) };
-    let rec = crate::tile_store::record_for(&CUSTOM_ICON_IDS, k, template);
-    rec
+    let portrait = portrait_template(|id| unsafe { orig(id) });
+    crate::tile_store::record_for(&CUSTOM_ICON_IDS, k, template, portrait)
+}
+
+/// Stock 512x1024 collectible card tiles (`ttdb_ui.ttpf`, MurmurHash3_x64_128 low half of the lower-case
+/// name, seed 0), none used by VISF (Fappages' dancers and Pester's `*_BACK` slots are left alone): the
+/// player image's records copy one of them, so the phone's image frame is 1:2 and the streamer reads a real
+/// 512x1024 tile into our slot.
+const PORTRAIT_TEMPLATE_IDS: [u64; 8] = [
+    0x8FBE_EDB2_5A26_278B, // grid_sml_p_card_dance_j_c01_v01
+    0xFBDB_CCF8_7130_0DC8, // grid_sml_p_card_dance_j_c02_v01
+    0xAB88_0885_7B06_7B55, // grid_sml_p_card_dance_j_c03_v01
+    0xE3D0_842C_5423_BB97, // grid_sml_p_card_dance_j_c04_v01
+    0xFBA3_D6B5_CF36_B0E1, // grid_sml_p_card_dance_j_c06_v01
+    0xD286_F676_8557_4CDD, // grid_sml_p_card_dance_d_c03_v01
+    0xC4C0_BEF0_7679_8118, // grid_sml_p_card_dance_n_c01_v01
+    0x0BF2_EC03_2165_D38B, // grid_sml_p_card_dance_n_c02_v01
+];
+static PORTRAIT_ID: AtomicU64 = AtomicU64::new(0);
+static PORTRAIT_LOGGED: AtomicBool = AtomicBool::new(false);
+
+/// Record of the first stock card found that is 512x1024 (0 = none: the player stays square).
+fn portrait_template(find: impl Fn(u64) -> usize) -> usize {
+    let known = PORTRAIT_ID.load(Ordering::Acquire);
+    if known != 0 {
+        return find(known);
+    }
+    for &id in &PORTRAIT_TEMPLATE_IDS {
+        let rec = find(id);
+        if rec > 0x10000 && crate::tile_store::record_size(rec) == Some((512, 1024)) {
+            PORTRAIT_ID.store(id, Ordering::Release);
+            tracing::info!("custom-radio icons: player image template = stock card {id:#018x} (512x1024)");
+            return rec;
+        }
+    }
+    if !PORTRAIT_LOGGED.swap(true, Ordering::Relaxed) {
+        tracing::warn!("custom-radio icons: no stock 512x1024 card found, player stays square");
+    }
+    0
 }
 
 
 
 unsafe fn create_scaleform_raw_image(tex_mgr: usize, rgba: &[u8]) -> usize {
+    unsafe { create_scaleform_raw_image_sized(tex_mgr, rgba, ICON_SIZE, ICON_SIZE) }
+}
+
+unsafe fn create_scaleform_raw_image_sized(tex_mgr: usize, rgba: &[u8], side: u32, height: u32) -> usize {
+    if rgba.len() != (side * height * 4) as usize {
+        return 0;
+    }
     let base = BASE.load(Ordering::Acquire);
     if base == 0 || !HAVE_RAW_IMAGE_CREATE.load(Ordering::Acquire) {
         return 0;
@@ -132,7 +207,7 @@ unsafe fn create_scaleform_raw_image(tex_mgr: usize, rgba: &[u8]) -> usize {
     ) -> usize;
 
     let create: RawImageCreate = unsafe { std::mem::transmute(base + RVA_RAW_IMAGE_CREATE) };
-    let size = [ICON_SIZE, ICON_SIZE];
+    let size = [side, height];
     // `use_flags = 0` (standard static UI bitmap), `pheap = 0` (Scaleform GlobalHeap).
     let raw_img = unsafe { create(SF_IMAGE_R8G8B8A8, 1, &size, 0, 0, tex_mgr) };
     if raw_img < 0x10000 {
@@ -151,8 +226,8 @@ unsafe fn create_scaleform_raw_image(tex_mgr: usize, rgba: &[u8]) -> usize {
     let data_size = sdk::read::<usize>(planes + 0x10).unwrap_or(0);
     let dst_ptr = sdk::read::<usize>(planes + 0x18).unwrap_or(0);
 
-    let row_bytes = (ICON_SIZE as usize) * 4;
-    if w != ICON_SIZE || h != ICON_SIZE || pitch < row_bytes || data_size < pitch * (ICON_SIZE as usize) || dst_ptr < 0x10000 {
+    let row_bytes = (side as usize) * 4;
+    if w != side || h != height || pitch < row_bytes || data_size < pitch * (height as usize) || dst_ptr < 0x10000 {
         tracing::warn!(
             "custom-radio icons: unexpected RawImage plane (w={w}, h={h}, pitch={pitch}, sz={data_size}, ptr={dst_ptr:#x})"
         );
@@ -160,7 +235,7 @@ unsafe fn create_scaleform_raw_image(tex_mgr: usize, rgba: &[u8]) -> usize {
     }
 
     // Copy RGBA8 scanlines into Scaleform's allocated pixel buffer.
-    for y in 0..(ICON_SIZE as usize) {
+    for y in 0..(height as usize) {
         let src = unsafe { rgba.as_ptr().add(y * row_bytes) };
         let dst = (dst_ptr + y * pitch) as *mut u8;
         unsafe { std::ptr::copy_nonoverlapping(src, dst, row_bytes) };
@@ -174,6 +249,15 @@ unsafe extern "win64" fn hook_load_tiled_image(
     tiled_id: u64,
     rect: *const [f32; 4],
 ) -> usize {
+    if PLAYER_ART_IDS.contains(&tiled_id) && image_creator > 0x10000 {
+        let tex_mgr = sdk::read::<usize>(image_creator + 0x18).unwrap_or(0);
+        if tex_mgr > 0x10000 {
+            let img = unsafe { serve_player_art(tex_mgr) };
+            if img != 0 {
+                return img;
+            }
+        }
+    }
     if is_custom_icon_id(tiled_id) && image_creator > 0x10000 {
         let tex_mgr = sdk::read::<usize>(image_creator + 0x18).unwrap_or(0);
         if tex_mgr > 0x10000 {
@@ -212,6 +296,50 @@ unsafe extern "win64" fn hook_load_tiled_image(
     unsafe { orig(image_creator, info, tiled_id, rect) }
 }
 
+/// The phone player's image: the Spotify track's album art while Spotify plays (else the playing station's
+/// icon) with the track, progress and buttons (`player_art.rs`).
+unsafe fn serve_player_art(tex_mgr: usize) -> usize {
+    let a = atlas();
+    let kind = crate::radio::configured_stations_summary()
+        .get(crate::radio::active_station().wrapping_sub(1))
+        .map(|(_, k)| icon_id_for_kind(k))
+        .unwrap_or(CUSTOM_ICON_ID);
+    let icon: &[u8] = match kind {
+        YOUTUBE_ICON_ID => &a.youtube,
+        SPOTIFY_ICON_ID => &a.spotify,
+        _ => &a.custom,
+    };
+    let big = if crate::radio::is_spotify_selected() { crate::spotify_smtc::album_art_cover() } else { None };
+    let (cover, cover_side): (&[u8], u32) = match big.as_deref() {
+        Some(px) if px.len() == (crate::player_art::COVER * crate::player_art::COVER * 4) as usize => {
+            (px, crate::player_art::COVER)
+        }
+        _ => (icon, ICON_SIZE),
+    };
+    let np = crate::radio::active_now_playing();
+    let (_, pos_ms, dur_ms) = crate::radio::active_timing_ms();
+    let (title, artist, playing) = match &np {
+        Some(np) => (
+            if np.title.is_empty() { np.station.clone() } else { np.title.clone() },
+            if np.artist.is_empty() { np.station.clone() } else { format!("{}  ·  {}", np.artist, np.station) },
+            np.playing,
+        ),
+        None => (crate::lang::t(crate::lang::Text::NoStation).to_string(), "Radio".to_string(), false),
+    };
+    let key = crate::phone_app::shown_key();
+    let view = crate::player_art::PlayerView {
+        title: &title,
+        artist: &artist,
+        playing,
+        pos_ms,
+        dur_ms,
+        cover,
+        cover_side,
+    };
+    let px = crate::player_art::render_cached(key, &view);
+    unsafe { create_scaleform_raw_image_sized(tex_mgr, &px, crate::player_art::SIDE, crate::player_art::HEIGHT) }
+}
+
 pub fn install(base: usize) -> bool {
     BASE.store(base, Ordering::Release);
     // Pre-rasterize icons on init (~2 ms) so UI thread never stalls.
@@ -228,29 +356,23 @@ pub fn install(base: usize) -> bool {
         return false;
     }
 
-    let ok_find = check(RVA_FIND_TILED_TEX, ENTRY_FIND_TILED_TEX)
-        && unsafe {
-            sdk::detour(
-                base + RVA_FIND_TILED_TEX,
-                ENTRY_FIND_TILED_TEX,
-                &[],
-                hook_find_tiled_tex as *const () as usize,
-                &ORIG_FIND_TILED_TEX,
-            )
+    // Another mod (VISF's Pester / Fappages icons) may have detoured these first: chain onto it.
+    let hook = |rva: usize, entry: &[u8], f: usize, orig: &AtomicUsize, what: &str| -> bool {
+        match crate::phone_app::install_or_chain(base + rva, entry, f, orig) {
+            Ok(chained) => {
+                if chained {
+                    tracing::info!("custom-radio icons: {what} chained onto the detour already there");
+                }
+                true
+            }
+            Err(e) => {
+                tracing::warn!("custom-radio icons: {what} hook failed: {e}");
+                false
+            }
         }
-        .is_ok();
-
-    let ok_load = check(RVA_LOAD_TILED_IMAGE, ENTRY_LOAD_TILED_IMAGE)
-        && unsafe {
-            sdk::detour(
-                base + RVA_LOAD_TILED_IMAGE,
-                ENTRY_LOAD_TILED_IMAGE,
-                &[],
-                hook_load_tiled_image as *const () as usize,
-                &ORIG_LOAD_TILED_IMAGE,
-            )
-        }
-        .is_ok();
+    };
+    let ok_find = hook(RVA_FIND_TILED_TEX, ENTRY_FIND_TILED_TEX, hook_find_tiled_tex as *const () as usize, &ORIG_FIND_TILED_TEX, "FindTiledTexture");
+    let ok_load = hook(RVA_LOAD_TILED_IMAGE, ENTRY_LOAD_TILED_IMAGE, hook_load_tiled_image as *const () as usize, &ORIG_LOAD_TILED_IMAGE, "LoadTiledImage");
 
     if !ok_find || !ok_load {
         HAVE_RAW_IMAGE_CREATE.store(false, Ordering::Release);

@@ -71,6 +71,13 @@ static SEEN_STOCK_COUNT: AtomicI32 = AtomicI32::new(0);
 /// Our now-playing fields are in the wheel root (to hide again when focus leaves our tile).
 static OVERRIDDEN: AtomicBool = AtomicBool::new(false);
 static SONG_HASH: AtomicU32 = AtomicU32::new(TXT_RADIO_SONG_A);
+/// Title / artist text ids the wheel was last given (`apply_field`): a new text always goes to the other id, so
+/// the wheel never keeps an old text cached under the id it shows (two changes while it was closed flipped
+/// back to that id: "R3 Vol 70%" stayed after two volume steps).
+static SHOWN_SONG_HASH: AtomicU32 = AtomicU32::new(0);
+/// The game's language our title / artist lines were last checked against.
+static LINES_LANG: AtomicU32 = AtomicU32::new(0);
+static SHOWN_ARTIST_HASH: AtomicU32 = AtomicU32::new(0);
 static ARTIST_HASH: AtomicU32 = AtomicU32::new(TXT_RADIO_ARTIST_A);
 static LOGGED_ROOT: AtomicBool = AtomicBool::new(false);
 static LOGGED_APPLIED: AtomicBool = AtomicBool::new(false);
@@ -207,7 +214,7 @@ pub fn update_dynamic_labels(np: &NowPlaying) {
     let song_line = if np.title.is_empty() {
         np.station.clone()
     } else if !np.playing {
-        format!("{} [Paused]", np.title)
+        format!("{} [{}]", np.title, crate::lang::t(crate::lang::Text::Paused))
     } else {
         np.title.clone()
     };
@@ -226,12 +233,13 @@ pub fn update_dynamic_labels(np: &NowPlaying) {
 
     let vol = crate::radio::current_volume_pct();
     let using_kb = crate::radio::last_input_was_keyboard();
-    let play_lbl = if np.playing { "Pause" } else { "Play" };
+    use crate::lang::{Text, t};
+    let play_lbl = if np.playing { t(Text::Pause) } else { t(Text::Play) };
     // On a world radio set (without Headphones mode) the volume is the set's own Y button: no mod volume hint there.
     let show_mod_vol = crate::game_bridge::snapshot().in_vehicle || crate::radio::play_on_foot_enabled();
     let mut hints: Vec<String> = Vec::with_capacity(3);
     if np.skippable {
-        hints.push(if using_kb { "PgUp/Dn Skip" } else { "LT/RT Skip" }.to_string());
+        hints.push(if using_kb { t(Text::SkipKeyboard) } else { t(Text::SkipPad) }.to_string());
     }
     if show_mod_vol {
         hints.push(if using_kb { format!("Home/End Vol {vol}%") } else { format!("R3 Vol {vol}%") });
@@ -246,7 +254,9 @@ pub fn update_dynamic_labels(np: &NowPlaying) {
     {
         let mut last = LAST_LABELS.lock().unwrap_or_else(|e| e.into_inner());
         if last.0 != song_line {
-            let next_h = if SONG_HASH.load(Ordering::Relaxed) == TXT_RADIO_SONG_A {
+            let shown = SHOWN_SONG_HASH.load(Ordering::Acquire);
+            let base_h = if shown != 0 { shown } else { SONG_HASH.load(Ordering::Relaxed) };
+            let next_h = if base_h == TXT_RADIO_SONG_A {
                 TXT_RADIO_SONG_B
             } else {
                 TXT_RADIO_SONG_A
@@ -257,7 +267,9 @@ pub fn update_dynamic_labels(np: &NowPlaying) {
             changed = true;
         }
         if last.1 != artist_line {
-            let next_h = if ARTIST_HASH.load(Ordering::Relaxed) == TXT_RADIO_ARTIST_A {
+            let shown = SHOWN_ARTIST_HASH.load(Ordering::Acquire);
+            let base_h = if shown != 0 { shown } else { ARTIST_HASH.load(Ordering::Relaxed) };
+            let next_h = if base_h == TXT_RADIO_ARTIST_A {
                 TXT_RADIO_ARTIST_B
             } else {
                 TXT_RADIO_ARTIST_A
@@ -560,18 +572,16 @@ fn should_override_wheel() -> bool {
         let r = LAST_ROOT.load(Ordering::Acquire);
         let stock_n = live_stock_count(r);
         if !snap.in_vehicle {
+            // On foot the menu is a world radio set's: only override while the focused tile is the custom
+            // station playing, never on the stock stations around it (nor another custom tile, which shows its
+            // own name only), Headphones mode or not. A switched-off set shows the game's own text ("off").
+            let focused = if r != 0 && stock_n > 0 { read::<i32>(r + R_SET_FOCUSED) } else { None };
+            let ours_focused = |i: i32| i >= stock_n && (i - stock_n + 1) as usize == crate::radio::active_station();
             if crate::radio::play_on_foot_enabled() && !crate::radio::world_set_plays_ours() {
-                return true;
+                // Headphones: our station plays from the player, not from the set.
+                return focused.is_none_or(ours_focused);
             }
-            // On foot the menu is a world radio set's: only override while one of our stations is focused,
-            // never on the stock stations around it (whatever the player's last vehicle station was).
-            // A switched-off set shows the game's own text ("off"), as for its stations.
-            return r != 0
-                && stock_n > 0
-                && crate::radio::world_set_plays_ours()
-                // The focused tile is the station playing (another custom tile shows its own name only).
-                && read::<i32>(r + R_SET_FOCUSED)
-                    .is_some_and(|i| i >= stock_n && (i - stock_n + 1) as usize == crate::radio::active_station());
+            return crate::radio::world_set_plays_ours() && focused.is_some_and(ours_focused);
         }
         // Vehicle radio off: the game's own text (station name, then "off"), as for its stations.
         if crate::radio::car_radio_off() {
@@ -593,11 +603,16 @@ fn apply_field(r: usize, off: usize, np: &NowPlaying) {
         R_SONG_TITLE => {
             let h = SONG_HASH.load(Ordering::Acquire);
             write(r + R_SONG_TITLE, h);
+            SHOWN_SONG_HASH.store(h, Ordering::Release);
             if !LOGGED_APPLIED.swap(true, Ordering::AcqRel) {
                 tracing::info!("custom-radio wheel: applied song/artist override ({} - {})", np.artist, np.title);
             }
         }
-        R_ARTIST_NAME => write(r + R_ARTIST_NAME, ARTIST_HASH.load(Ordering::Acquire)),
+        R_ARTIST_NAME => {
+            let h = ARTIST_HASH.load(Ordering::Acquire);
+            write(r + R_ARTIST_NAME, h);
+            SHOWN_ARTIST_HASH.store(h, Ordering::Release);
+        }
         R_AUDIO_ENABLED => write(r + R_AUDIO_ENABLED, 1u8),
         R_PLAYBACK_BAR_VIS => {
             let bar = u8::from(np.skippable || np.dur_ms > 0);
@@ -634,6 +649,13 @@ static LOGGED_REDRAW: AtomicBool = AtomicBool::new(false);
 pub fn redraw_if_needed() {
     if !NEED_REDRAW.load(Ordering::Acquire) || !is_audio_menu_open() {
         return;
+    }
+    // The game's language changed since our lines were made (e.g. in its settings): make them again in it.
+    let lang = crate::lang::current();
+    if LINES_LANG.swap(lang, Ordering::AcqRel) != lang
+        && let Some(np) = crate::radio::active_now_playing()
+    {
+        update_dynamic_labels(&np);
     }
     let cur_ctx = script_ctx();
     let wheel_ctx = WHEEL_CTX.load(Ordering::Acquire);

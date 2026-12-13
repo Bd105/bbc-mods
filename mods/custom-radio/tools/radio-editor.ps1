@@ -29,6 +29,10 @@ function Get-DefaultSettings {
         play_on_foot      = 0
         duck_in_cutscenes = 1
         pause_in_menu     = 1
+        notify_track_foot     = 1
+        notify_track_vehicle  = 1
+        notify_volume_foot    = 1
+        notify_volume_vehicle = 1
         shuffle           = 1
         radio_clock       = 1
         ytdlp_path        = ''
@@ -75,6 +79,10 @@ function Load-RadioConfig {
                     'play_on_foot'      { $settings.play_on_foot      = if ($v -in @('1','true','yes','on')) { 1 } else { 0 } }
                     'duck_in_cutscenes' { $settings.duck_in_cutscenes = if ($v -in @('1','true','yes','on')) { 1 } else { 0 } }
                     'pause_in_menu'     { $settings.pause_in_menu     = if ($v -in @('1','true','yes','on')) { 1 } else { 0 } }
+                    'notify_track_foot'     { $settings.notify_track_foot     = if ($v -in @('1','true','yes','on')) { 1 } else { 0 } }
+                    'notify_track_vehicle'  { $settings.notify_track_vehicle  = if ($v -in @('1','true','yes','on')) { 1 } else { 0 } }
+                    'notify_volume_foot'    { $settings.notify_volume_foot    = if ($v -in @('1','true','yes','on')) { 1 } else { 0 } }
+                    'notify_volume_vehicle' { $settings.notify_volume_vehicle = if ($v -in @('1','true','yes','on')) { 1 } else { 0 } }
                     'shuffle'           { $settings.shuffle           = if ($v -in @('1','true','yes','on')) { 1 } else { 0 } }
                     'radio_clock'       { $settings.radio_clock       = if ($v -in @('1','true','yes','on')) { 1 } else { 0 } }
                     'ytdlp_path'        { $settings.ytdlp_path        = $v }
@@ -134,6 +142,10 @@ function Save-RadioConfig($cfg) {
     [void]$sb.AppendLine("play_on_foot = $($cfg.Settings.play_on_foot)")
     [void]$sb.AppendLine("duck_in_cutscenes = $($cfg.Settings.duck_in_cutscenes)")
     [void]$sb.AppendLine("pause_in_menu = $($cfg.Settings.pause_in_menu)")
+    [void]$sb.AppendLine("notify_track_foot = $($cfg.Settings.notify_track_foot)")
+    [void]$sb.AppendLine("notify_track_vehicle = $($cfg.Settings.notify_track_vehicle)")
+    [void]$sb.AppendLine("notify_volume_foot = $($cfg.Settings.notify_volume_foot)")
+    [void]$sb.AppendLine("notify_volume_vehicle = $($cfg.Settings.notify_volume_vehicle)")
     [void]$sb.AppendLine("shuffle = $($cfg.Settings.shuffle)")
     [void]$sb.AppendLine("radio_clock = $($cfg.Settings.radio_clock)")
     [void]$sb.AppendLine("ytdlp_path = $($cfg.Settings.ytdlp_path)")
@@ -741,6 +753,10 @@ $xaml = @'
           <CheckBox x:Name="OnFootChk" Content="Headphones Mode (keep music playing even when you get out of your car)" Foreground="#E5E5F0" FontSize="13.5" Margin="0,0,0,10"/>
           <CheckBox x:Name="DuckChk" Content="Auto-Duck Volume during Lucia phone calls, NPC dialogue &amp; cutscenes (Recommended)" Foreground="#E5E5F0" FontSize="13.5" Margin="0,0,0,10"/>
           <CheckBox x:Name="PauseMenuChk" Content="Auto-Pause music while GTA 6 Pause Menu is open" Foreground="#E5E5F0" FontSize="13.5" Margin="0,0,0,10"/>
+          <CheckBox x:Name="NotifyTrackFootChk" Content="Show the new track's title &amp; artist on foot (Headphones Mode)" Foreground="#E5E5F0" FontSize="13.5" Margin="0,0,0,10"/>
+          <CheckBox x:Name="NotifyTrackVehicleChk" Content="Show the new track's title &amp; artist in vehicles" Foreground="#E5E5F0" FontSize="13.5" Margin="0,0,0,10"/>
+          <CheckBox x:Name="NotifyVolumeFootChk" Content="Show the volume after RB + R3 on foot (Headphones Mode)" Foreground="#E5E5F0" FontSize="13.5" Margin="0,0,0,10"/>
+          <CheckBox x:Name="NotifyVolumeVehicleChk" Content="Show the volume after RB + R3 in vehicles" Foreground="#E5E5F0" FontSize="13.5" Margin="0,0,0,10"/>
           <CheckBox x:Name="ShuffleChk" Content="Shuffle local music folders automatically" Foreground="#E5E5F0" FontSize="13.5" Margin="0,0,0,10"/>
           <CheckBox x:Name="ClockChk" Content="Radio Clock (jump into local folder songs mid-track like a live radio broadcast)" Foreground="#E5E5F0" FontSize="13.5" Margin="0,0,0,18"/>
 
@@ -779,6 +795,10 @@ $VolValLbl       = $Window.FindName('VolValLbl')
 $OnFootChk       = $Window.FindName('OnFootChk')
 $DuckChk         = $Window.FindName('DuckChk')
 $PauseMenuChk    = $Window.FindName('PauseMenuChk')
+$NotifyTrackFootChk     = $Window.FindName('NotifyTrackFootChk')
+$NotifyTrackVehicleChk  = $Window.FindName('NotifyTrackVehicleChk')
+$NotifyVolumeFootChk    = $Window.FindName('NotifyVolumeFootChk')
+$NotifyVolumeVehicleChk = $Window.FindName('NotifyVolumeVehicleChk')
 $ShuffleChk      = $Window.FindName('ShuffleChk')
 $ClockChk        = $Window.FindName('ClockChk')
 $StatusLbl       = $Window.FindName('StatusLbl')
@@ -797,6 +817,10 @@ function Refresh-UI {
     $OnFootChk.IsChecked    = ($script:Cfg.Settings.play_on_foot -eq 1)
     $DuckChk.IsChecked      = ($script:Cfg.Settings.duck_in_cutscenes -eq 1)
     $PauseMenuChk.IsChecked = ($script:Cfg.Settings.pause_in_menu -eq 1)
+    $NotifyTrackFootChk.IsChecked     = ($script:Cfg.Settings.notify_track_foot -eq 1)
+    $NotifyTrackVehicleChk.IsChecked  = ($script:Cfg.Settings.notify_track_vehicle -eq 1)
+    $NotifyVolumeFootChk.IsChecked    = ($script:Cfg.Settings.notify_volume_foot -eq 1)
+    $NotifyVolumeVehicleChk.IsChecked = ($script:Cfg.Settings.notify_volume_vehicle -eq 1)
     $ShuffleChk.IsChecked   = ($script:Cfg.Settings.shuffle -eq 1)
     $ClockChk.IsChecked     = ($script:Cfg.Settings.radio_clock -eq 1)
 
@@ -821,6 +845,10 @@ function Sync-SettingsFromUI {
     $script:Cfg.Settings.play_on_foot      = if ($OnFootChk.IsChecked) { 1 } else { 0 }
     $script:Cfg.Settings.duck_in_cutscenes = if ($DuckChk.IsChecked) { 1 } else { 0 }
     $script:Cfg.Settings.pause_in_menu     = if ($PauseMenuChk.IsChecked) { 1 } else { 0 }
+    $script:Cfg.Settings.notify_track_foot     = if ($NotifyTrackFootChk.IsChecked) { 1 } else { 0 }
+    $script:Cfg.Settings.notify_track_vehicle  = if ($NotifyTrackVehicleChk.IsChecked) { 1 } else { 0 }
+    $script:Cfg.Settings.notify_volume_foot    = if ($NotifyVolumeFootChk.IsChecked) { 1 } else { 0 }
+    $script:Cfg.Settings.notify_volume_vehicle = if ($NotifyVolumeVehicleChk.IsChecked) { 1 } else { 0 }
     $script:Cfg.Settings.shuffle           = if ($ShuffleChk.IsChecked) { 1 } else { 0 }
     $script:Cfg.Settings.radio_clock       = if ($ClockChk.IsChecked) { 1 } else { 0 }
 }

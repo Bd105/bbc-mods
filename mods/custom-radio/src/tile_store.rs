@@ -82,7 +82,7 @@ fn store_at(base: usize, i: u32) -> usize {
 
 /// Record of `ids[k]` in our store, registering the store first if needed (`template` = a stock icon record
 /// returned by the title's own `FindTiledTexture`). Must run on a title thread (game heap + lock use its TLS).
-pub fn record_for(ids: &[u64], k: usize, template: usize) -> usize {
+pub fn record_for(ids: &[u64], k: usize, template: usize, portrait: usize) -> usize {
     let base = BASE.load(Ordering::Acquire);
     if base == 0 || HOOKED.load(Ordering::Acquire) == 0 || k >= ids.len() {
         return 0;
@@ -93,7 +93,7 @@ pub fn record_for(ids: &[u64], k: usize, template: usize) -> usize {
         store = STORE.load(Ordering::Acquire);
         if store == 0 || !still_registered(base, store) {
             STORE.store(0, Ordering::Release);
-            store = unsafe { register(base, ids, template) };
+            store = unsafe { register(base, ids, template, portrait) };
             if store == 0 {
                 return 0;
             }
@@ -107,7 +107,31 @@ fn still_registered(base: usize, store: usize) -> bool {
     (0..n).rev().any(|i| store_at(base, i) == store)
 }
 
-unsafe fn register(base: usize, ids: &[u64], template: usize) -> usize {
+/// `(width, height)` of a tile record's format descriptor (`base + 0x9C3E1C8 + (rec & 0xFFF) * 0x38`, u16 pair
+/// at `+0x10`).
+pub fn record_size(record: usize) -> Option<(u32, u32)> {
+    let base = BASE.load(Ordering::Acquire);
+    let rec = read::<u64>(record).filter(|_| base != 0)?;
+    let w = read::<u32>(base + 0x09C3_E1C8 + (rec & 0xFFF) as usize * 0x38 + 0x10)?;
+    Some((w & 0xFFFF, w >> 16))
+}
+
+/// `(record, store index, page)` of a stock record (`template` = its address in its store's record array).
+fn record_and_page(base: usize, template: usize) -> Option<(u64, u32, u64)> {
+    let t_rec = read::<u64>(template).filter(|_| template > 0x10000)?;
+    let t_idx = ((t_rec >> 32) & 0xFF) as u32;
+    let t_store = store_at(base, t_idx);
+    let t_recs = read::<usize>(t_store).filter(|&p| p > 0x10000)?;
+    let t_pages = read::<usize>(t_store + 0x18).filter(|&p| p > 0x10000)?;
+    if template < t_recs || !(template - t_recs).is_multiple_of(8) {
+        return None;
+    }
+    let slot = (template - t_recs) / 8;
+    let page = read::<u64>(t_pages + (slot / 3) * 8).map_or(0, |w| (w >> ((slot % 3) * 21)) & 0x1F_FFFF);
+    Some((t_rec, t_idx, page))
+}
+
+unsafe fn register(base: usize, ids: &[u64], template: usize, portrait: usize) -> usize {
     type Alloc = unsafe extern "win64" fn(usize) -> usize;
     type Lock = unsafe extern "win64" fn();
     let alloc: Alloc = unsafe { std::mem::transmute(base + RVA_GAME_ALLOC) };
@@ -130,6 +154,16 @@ unsafe fn register(base: usize, ids: &[u64], template: usize) -> usize {
         return 0;
     }
     let t_slot = (template - t_recs) / 8;
+    // The phone player image's records copy a stock 512x1024 card (same file, so the store's one file handle
+    // serves both): format and page agree, the UI image frame is 1:2.
+    let portrait = match (portrait > 0x10000).then(|| record_and_page(base, portrait)).flatten() {
+        Some((p_rec, p_idx, p_page)) if p_idx == t_idx => Some((p_rec, p_page)),
+        Some((_, p_idx, _)) => {
+            tracing::warn!("custom-radio tile store: card template in store #{p_idx}, icons in #{t_idx}: player stays square");
+            None
+        }
+        None => None,
+    };
     let page = read::<u64>(t_pages + (t_slot / 3) * 8).map_or(0, |w| (w >> ((t_slot % 3) * 21)) & 0x1F_FFFF);
 
     let n = ids.len();
@@ -157,10 +191,16 @@ unsafe fn register(base: usize, ids: &[u64], template: usize) -> usize {
     let rec = (t_rec & 0x0000_FF00_FFFF_FFFF) | ((count as u64) << 32);
     unsafe {
         for (k, &id) in ids.iter().enumerate() {
-            ((recs + k * 8) as *mut u64).write(rec);
+            let (r, pg) = match portrait {
+                Some((p_rec, p_page)) if crate::icons::PLAYER_ART_IDS.contains(&id) => {
+                    ((p_rec & 0x0000_FF00_FFFF_FFFF) | ((count as u64) << 32), p_page)
+                }
+                _ => (rec, page),
+            };
+            ((recs + k * 8) as *mut u64).write(r);
             ((id_arr + k * 8) as *mut u64).write(id);
             let w = (pages + (k / 3) * 8) as *mut u64;
-            w.write(w.read() | (page << ((k % 3) * 21)));
+            w.write(w.read() | (pg << ((k % 3) * 21)));
         }
         (store as *mut usize).write(recs);
         ((store + 8) as *mut u64).write(t_file);
