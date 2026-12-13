@@ -56,7 +56,7 @@ You do **not** need to edit any text files to create stations or change radio op
    - **+ Add Local Music Folder**: Pick any existing folder of `MP3 / WAV / FLAC / M4A / AAC / OGG / WMA` songs on your PC, or create a new folder inside `custom-radios\`.
    - **+ Add Internet Radio**: Paste any direct Icecast / Shoutcast `.mp3` or `.aac` stream URL.
    - **Free Spotify (Web Player or Desktop)**: Included out of the box — open [open.spotify.com](https://open.spotify.com) in Chrome/Edge/Brave/Firefox (or the free Spotify Desktop app), press Play on a song once so Windows sees Spotify, and select the green **Spotify** icon on the in-game Radio Wheel.
-   - **Settings tab**: Adjust default volume, Shuffle, Radio Clock, Pause in Menu, Cutscene/Phone Ducking, and Headphones (Play on Foot).
+   - **Settings tab**: Adjust default volume, Shuffle, Radio Clock, Pause in Menu, Cutscene/Phone Ducking, Headphones (Play on Foot), and the track / volume notifications on foot and in vehicles.
 3. Click **Save All Changes**. If the game is already running, apply changes live via **Pause Menu → Mod Settings → Custom Radio → Reload Stations**.
 
 ### Manual Way (Without Using the `.CMD`)
@@ -69,6 +69,10 @@ volume = 70
 play_on_foot = 0
 duck_in_cutscenes = 1
 pause_in_menu = 1
+notify_track_foot = 1
+notify_track_vehicle = 1
+notify_volume_foot = 1
+notify_volume_vehicle = 1
 shuffle = 1
 radio_clock = 1
 ytdlp_path =

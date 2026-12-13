@@ -596,6 +596,8 @@ fn fallback_send_transport(want_play: Option<bool>, skip_next: Option<bool>) -> 
 
 /// Album art of the current track, already scaled to the wheel icon size (128x128 straight RGBA).
 static ALBUM_ART: Mutex<Option<(String, Vec<u8>)>> = Mutex::new(None);
+/// The same cover, unframed, at the phone player's size.
+static ALBUM_ART_BIG: Mutex<Option<Vec<u8>>> = Mutex::new(None);
 /// Track key of the artwork being fetched right now, so one track is never fetched twice.
 static ART_PENDING: Mutex<String> = Mutex::new(String::new());
 
@@ -606,6 +608,11 @@ pub fn album_art_128() -> Option<Vec<u8>> {
         .unwrap_or_else(|e| e.into_inner())
         .as_ref()
         .map(|(_, pixels)| pixels.clone())
+}
+
+/// Pixels for the phone player: the current track's cover, `PLAYER_ART_SIZE` square, or None.
+pub fn album_art_cover() -> Option<Vec<u8>> {
+    ALBUM_ART_BIG.lock().unwrap_or_else(|e| e.into_inner()).clone()
 }
 
 /// Track key of the album art held in [`ALBUM_ART`], so the same cover is not fetched twice.
@@ -647,6 +654,7 @@ fn request_album_art(
             let mut g = ALBUM_ART.lock().unwrap_or_else(|e| e.into_inner());
             if g.as_ref().is_some_and(|(k, px)| k != key && !px.is_empty()) {
                 *g = None;
+                *ALBUM_ART_BIG.lock().unwrap_or_else(|e| e.into_inner()) = None;
                 true
             } else {
                 false
@@ -670,6 +678,7 @@ fn request_album_art(
         .name("custom-radio-art".into())
         .spawn(move || {
             let decoded = decode_image_rgba(&bytes, 128);
+            let big = decode_image_rgba(&bytes, crate::player_art::COVER);
             // Ignore result if a newer track has already superseded this fetch.
             let still_current = {
                 let pending = ART_PENDING.lock().unwrap_or_else(|e| e.into_inner());
@@ -679,6 +688,7 @@ fn request_album_art(
                 match decoded {
                     Some(pixels) if looks_like_real_cover(&pixels) => {
                         let framed = crate::icons::compose_spotify_art_icon(&pixels, crate::icons::ICON_SIZE);
+                        *ALBUM_ART_BIG.lock().unwrap_or_else(|e| e.into_inner()) = big;
                         *ALBUM_ART.lock().unwrap_or_else(|e| e.into_inner()) =
                             Some((key_owned.clone(), framed));
                         tracing::info!("custom-radio: album art ready for [{key_owned}]");
@@ -688,6 +698,7 @@ fn request_album_art(
                         // Spotify sends its own flat monochrome mark instead of a cover for some
                         // tracks; keep the drawn logo rather than showing a grey placeholder square.
                         tracing::info!("custom-radio: no real cover for [{key_owned}], keeping the logo");
+                        *ALBUM_ART_BIG.lock().unwrap_or_else(|e| e.into_inner()) = None;
                         *ALBUM_ART.lock().unwrap_or_else(|e| e.into_inner()) =
                             Some((key_owned.clone(), Vec::new()));
                         crate::wheel::request_redraw();

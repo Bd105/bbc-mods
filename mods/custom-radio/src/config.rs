@@ -72,6 +72,11 @@ pub struct RadioConfig {
     pub play_on_foot: bool,
     pub duck_in_cutscenes: bool,
     pub pause_in_menu: bool,
+    /// Native help texts: the new track's title / artist and the volume after RB + R3, on foot and in a vehicle.
+    pub notify_track_foot: bool,
+    pub notify_track_vehicle: bool,
+    pub notify_volume_foot: bool,
+    pub notify_volume_vehicle: bool,
     pub shuffle: bool,
     pub radio_clock: bool,
     pub spotify_mode: SpotifyMode,
@@ -90,6 +95,10 @@ impl Default for RadioConfig {
             play_on_foot: false,
             duck_in_cutscenes: true,
             pause_in_menu: true,
+            notify_track_foot: true,
+            notify_track_vehicle: true,
+            notify_volume_foot: true,
+            notify_volume_vehicle: true,
             shuffle: true,
             radio_clock: true,
             spotify_mode: SpotifyMode::Auto,
@@ -215,6 +224,10 @@ volume = 70
 play_on_foot = 0
 duck_in_cutscenes = 1
 pause_in_menu = 1
+notify_track_foot = 1
+notify_track_vehicle = 1
+notify_volume_foot = 1
+notify_volume_vehicle = 1
 shuffle = 1
 radio_clock = 1
 ytdlp_path =
@@ -297,6 +310,10 @@ pub fn load_config(dir: &Path) -> RadioConfig {
                 "play_on_foot" => cfg.play_on_foot = parse_bool(v),
                 "duck_in_cutscenes" => cfg.duck_in_cutscenes = parse_bool(v),
                 "pause_in_menu" => cfg.pause_in_menu = parse_bool(v),
+                "notify_track_foot" => cfg.notify_track_foot = parse_bool(v),
+                "notify_track_vehicle" => cfg.notify_track_vehicle = parse_bool(v),
+                "notify_volume_foot" => cfg.notify_volume_foot = parse_bool(v),
+                "notify_volume_vehicle" => cfg.notify_volume_vehicle = parse_bool(v),
                 "shuffle" => cfg.shuffle = parse_bool(v),
                 "radio_clock" => cfg.radio_clock = parse_bool(v),
                 "spotify_mode" => cfg.spotify_mode = SpotifyMode::from_str(v),
