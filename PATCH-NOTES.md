@@ -1,4 +1,25 @@
-## BBC Mods v0.7.17 + BBC Mod Manager v0.3.18 — Patch Notes
+## BBC Mods v0.7.18 + BBC Mod Manager v0.3.18 — Patch Notes
+
+### Custom Radio & Free Spotify v0.2.5 (`custom_radio.dll` — PR #17 by @Elenedeath)
+- **NEW — Native Radio App on Jason's Smartphone:**
+  - Adds a **Radio** tile to Jason's phone home screen whenever Custom Radio is enabled, chaining cleanly onto VISF's phone and icon hooks so **Pester**, **Fappages**, and **Weather** continue working normally.
+  - Opens a full-screen player (`phone_player_screen.rbf` swapped strictly in memory when opening Radio — zero game files modified) displaying cover art (Spotify album art when available), track title, artist, live progress bar, and native prompts (**A** Play/Pause, **D-Pad Left/Right** Track, **D-Pad Up/Down** Station, **R3** Volume with live %, **B** Back to Home Screen).
+  - Stations picked from the phone retain priority over nearby world radio sets.
+- **NEW — Headphones On Foot Flow:**
+  - On foot, Play/Pause (in the phone Radio app or **RB + D-Pad Down**) toggles **Headphones (Play On Foot)** directly, and exiting a vehicle whose radio took over with a stock station (or off) restores the station that was playing on foot.
+  - On world radio sets, custom now-playing info only shows on the active custom station and never overwrites stock stations.
+- **NEW — Native Help Text Notifications (`FeedsRoot.HelpFeed`):**
+  - Displays native GTA 6 help text boxes for Headphones on/off (with RB chord hints), volume changes after **RB + R3**, and new track titles/artists on foot and in vehicles — automatically waiting for the game's own help texts instead of overwriting them.
+  - Added 4 individual toggles (**Track / Volume Notifications On Foot / In Vehicles**, all on by default) in **Mod Settings**, `stations.ini`, and `Edit-Radio-Stations.cmd`.
+- **NEW — 12 In-Game Languages:**
+  - Automatically follows GTA 6's live language setting (`en`, `fr`, `de`, `it`, `es`, `es-mx`, `pt`, `ru`, `pl`, `ko`, `zh-hans`, `zh-hant`) across phone app name/prompts, Radio Wheel lines, and native help texts.
+- **Fixes:**
+  - Fixed Radio Wheel text cache when stepping volume twice while the wheel was closed, and chained icon hooks (`FindTiledTexture` / `LoadTiledImage`) cleanly onto VISF's detours.
+
+### Mod Settings v0.2.1 (`bbc_mods.dll` — PR #18 by @Elenedeath)
+- **Fixed Mod Settings Tab Names:** Each tab now displays its own mod's name (Undress, Classic Mode, First Person, VISF, Custom Radio) instead of repeating the stock first Settings tab name (`"DISPLAY"` / localized equivalent).
+- **Fixed Row Order:** Mod Settings rows now appear in exact registration order instead of reversed (last-registered first).
+- **Fixed Opening Stock Settings After Mod Settings:** Opening GTA 6's stock **Settings** right after **Mod Settings** now clears the reused Settings screen marker (`native_screen::request_stock`) so stock Settings shows its own content cleanly.
 
 ### VISF — VI Sex Framework (WIP) v0.1.7 (`bbc_mods.dll` + 9 Bundled Packs / 89 Positions)
 - **NEW — Real Crib Furniture Interactions (`Use Bed / Couch / Chair / Table / Counter with <Name>`):**
@@ -51,8 +72,8 @@
 - **One active companion at a time & WIP multi-mod notice:** Send your current partner home (or start a new chat) to switch companions; if you hit glitches alongside other mods, disable other mods while using VISF.
 
 ### Included Mods
-- **Mod Settings** v0.2.0 (`Pause Menu → Mod Settings`)
-- **Custom Radio & Free Spotify** v0.2.4 (`custom_radio.dll`)
+- **Mod Settings** v0.2.1 (`Pause Menu → Mod Settings`)
+- **Custom Radio & Free Spotify** v0.2.5 (`custom_radio.dll`)
 - **Undress, Character Swap & Wardrobe** v1.0.2 (`bbc_mods.dll`) + **Mandy Skin & Areola Texture Patcher**
 - **Classic Mode** v0.2.3 (`bbc_mods.dll`)
 - **First Person** v0.1.1 (`bbc_mods.dll`)
@@ -62,6 +83,6 @@
 - **`BBC-Mod-Manager.exe`** (v0.3.18) — 1-click installer (now verifies all 9 bundled VISF animation packs), mod switcher, **Pester & Fappages UI Art Patcher** (with clickable unpatched warnings & direct Apply Now), **Mandy Skin & Areola Texture Patcher**, VODKA & LARP support & 1-click switcher, LARP updater & auto-updater (recommended).
 - **`Pester-UI-Patcher.exe`** — Standalone 1-click Pester & Fappages UI Art Patcher (20 AI portraits + custom Pester & Fappages phone icons).
 - **`Mandy-Areola-Patcher.exe`** — Standalone 1-click Mandy Skin & Areola Texture Patcher.
-- **`bbc-mods-universal-0.7.17.zip`** — Universal DLL package (`bin/xinput1_4.dll`, `bin/bbc_mods.dll`, `bin/mods/custom_radio.dll`, all 9 `mods/intimacy/packs/*`, Custom Radio tools, and `PATCH-NOTES.txt`) for VODKA v0.6.3–v0.7.0+ and LARP v1.2.2+.
+- **`bbc-mods-universal-0.7.18.zip`** — Universal DLL package (`bin/xinput1_4.dll`, `bin/bbc_mods.dll`, `bin/mods/custom_radio.dll`, all 9 `mods/intimacy/packs/*`, Custom Radio tools, and `PATCH-NOTES.txt`) for VODKA v0.6.3–v0.7.0+ and LARP v1.2.2+.
 - **`PATCH-NOTES.txt`** — Full patch notes for this release.
 - **`catalog.json`** — Update manifest used automatically by BBC Mod Manager.

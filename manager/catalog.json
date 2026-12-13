@@ -1,5 +1,5 @@
 {
-  "version": "0.7.17",
+  "version": "0.7.18",
   "base": "LARP & VODKA (Universal)",
   "package": null,
   "previous": [],
@@ -7,7 +7,7 @@
     {
       "id": "mod-settings",
       "name": "Mod Settings",
-      "version": "0.2.0",
+      "version": "0.2.1",
       "tag": "MENU",
       "always_on": true,
       "description": "A Mod Settings entry in the pause menu (ESC), directly below Settings. Every mod below gets its own tab there, so you can switch mods on and off while you play, with no restart. Whatever you pick here or in game is saved to mods.ini.",
@@ -16,10 +16,10 @@
     {
       "id": "custom-radio",
       "name": "Custom Radio & Free Spotify",
-      "version": "0.2.4",
+      "version": "0.2.5",
       "tag": "AUDIO",
       "always_on": false,
-      "description": "Adds native Spotify, YouTube, and Local Music stations straight into GTA 6's Radio Wheel AND physical world radio sets (house/gym radios within 25 m with distance fade & native Y volume), with dedicated custom icon tiles (no vanishing stock icons, safe with The Vault), native station names in the radio menu, live framed Spotify album art with a corner Spotify badge, live song info, car radio on/off switch detection, stock-matched car volume, and automatic ducking during phone calls and cutscenes. Works with Free Spotify (open.spotify.com or Desktop), YouTube playlists/videos, and local MP3/WAV/FLAC/M4A folders. Radio Wheel: LT/RT Skip, R3 Volume, X Pause — or anytime with RB + D-Pad Right/Left/Down/R3.",
+      "description": "Adds native Spotify, YouTube, and Local Music stations straight into GTA 6's Radio Wheel, a native Radio app on Jason's smartphone (full-screen player with album art, progress bar & native A/D-Pad/R3/B prompts, compatible with VISF Pester & Fappages), AND physical world radio sets (house/gym radios within 25 m with distance fade & native Y volume). Features dedicated custom icon tiles, native station names, headphones mode on foot (toggleable via phone app or RB + D-Pad Down), native help text notifications for track changes & volume (toggleable for on foot and in vehicles), 12 in-game languages matching GTA 6's language setting, live framed Spotify album art, car radio switch detection, stock-matched car volume, and automatic ducking during phone calls and cutscenes. Radio Wheel: LT/RT Skip, R3 Volume, X Pause — or anytime with RB + D-Pad Right/Left/Down/R3.",
       "switches": [
         {
           "key": "custom_radio.on",
