@@ -1,6 +1,6 @@
 [package]
 name = "bbc-mods-dll"
-version = "0.7.18"
+version = "0.7.20"
 edition = "2024"
 license = "GPL-3.0-or-later"
 description = "Universal standalone DLL bundle of released BBC mods (Mod Settings, Undress/Character Swap/Wardrobe, Classic Mode, First Person, VISF WIP)"

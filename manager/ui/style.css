@@ -135,6 +135,25 @@ main { position: relative; padding: 14px 26px 0; min-height: 0; }
 }
 .det-chip:hover { background: rgba(255,255,255,.14); border-color: #fff; }
 .det-chip.active { background: #fff; color: var(--ink); border-color: #fff; font-weight: 700; }
+.kb-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(255px, 1fr)); gap: 6px 12px; margin: 8px 0 12px; }
+.kb-row {
+  display: flex; align-items: center; gap: 6px; padding: 5px 10px;
+  background: rgba(255,255,255,.04); border: 1px solid var(--line);
+}
+.kb-row .kb-lbl { flex: 1; font-size: 14px; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.kb-btn {
+  min-width: 92px; padding: 3px 9px; border: 1px solid rgba(255,255,255,.32);
+  background: rgba(255,255,255,.08); color: #fff; font-family: "Barlow"; font-weight: 700;
+  font-size: 13px; cursor: pointer; text-align: center;
+}
+.kb-btn:hover { background: rgba(255,255,255,.18); border-color: #fff; }
+.kb-btn.capturing { background: var(--pink); border-color: #fff; color: #fff; animation: pulse .9s infinite alternate; }
+.kb-clear {
+  width: 24px; height: 24px; padding: 0; border: 1px solid rgba(255,255,255,.2);
+  background: transparent; color: var(--dim); font-size: 14px; line-height: 1; cursor: pointer;
+}
+.kb-clear:hover { border-color: var(--red); color: #fff; background: var(--red); }
+@keyframes pulse { from { opacity: .85; } to { opacity: 1; } }
 .step .state[hidden] { display: none; }
 .btn[hidden] { display: none; }
 .notice button { margin-left: auto; border: 0; background: var(--ink); color: #fff; padding: 6px 14px; font-weight: 700; text-transform: uppercase; letter-spacing: 1px; cursor: pointer; }

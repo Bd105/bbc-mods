@@ -1,3 +1,22 @@
+## BBC Mods v0.7.20 + BBC Mod Manager v0.3.20 — Patch Notes
+
+### VISF — VI Sex Framework (WIP) v0.1.8 (`bbc_mods.dll`)
+- **NEW — Customizable KB+M & Controller Keybinds (`intimacy-keys.ini` + Pause Menu Sections):**
+  - Full hot-reloading keybind system (`intimacy-keys.ini`, ~1.5s live reload) with 4 keyboard presets (`Default`, `TKL / 60%`, `VODKA-Safe`, `VODKA + TKL`), standard/swapped controller presets, and dedicated **`INTIMACY`**, **`CONTROLLER KEYBINDS`**, and **`KEYBOARD & MOUSE KEYBINDS`** sections in **Pause Menu → Mod Settings → Intimacy**.
+  - Supports KB+M single keys, 2-input combos (`Ctrl+E`, `Alt+WheelUp`), mouse buttons (`LMB`/`RMB`/`MMB`/`Mouse4`/`Mouse5`), scroll wheel (`WheelUp`/`WheelDown`), optional `kb_move_mod` hold-to-move/rotate, and arbitrary 2-button controller combos (`LB+Y`, `LT+X`, `L3+Y`, plus PlayStation aliases).
+- **NEW — Device-Aware Native `CUiPrompt` Keycap Icons & Flag 13 Coexistence:**
+  - Reads your active `bindings.ini` (VODKA) / `controls.ini` (LARP) at runtime so crib prompts (**`Spend Time With <Name>`** / **`Send <Name> Home`**) render genuine native keycap icons (`(Ctrl) (E)`, `(Ctrl) (R)`, `(F)`, `(Space)`) with zero fake bracket text, automatically switching live between KB+M keycaps and controller icons as you switch devices.
+  - Uses GTA 6's native `FLAG_ALLOW_CONCURRENT_MODES` (bit 13) + `CUiPrompt+0xC7A` slot masks so simultaneous crib prompts sharing a modifier coexist cleanly while evicting vanilla conflicts.
+- **NEW — In-Scene Gameplay Control Lock & Active-Device Crib Modifier Suppression:**
+  - Hooks `CControlMgr::UpdateIdleCheck()` to cleanly suppress gameplay controls during active scenes (keeping Start/Esc pause reachable) and suppress only the active device's crib combo modifiers near a partner.
+
+### BBC Mod Manager v0.3.20
+- **NEW — VISF Keybinds Editor (KB+M & Controller Tabs):**
+  - Click any action to capture keys, `Ctrl`/`Shift`/`Alt` combos, mouse buttons, scroll wheel, or live controller single/combo binds directly in BBC Mod Manager, with 1-click presets and automatic `intimacy-keys.ini` live hot-reload.
+  - Reads your active `bindings.ini` (supporting both flat and nested `paths` in VODKA's `launcher-config.json`) to validate `Spend Time` and `Send Home` binds against native in-game keycap icons.
+
+---
+
 ## BBC Mods v0.7.19 + BBC Mod Manager v0.3.19 — Patch Notes
 
 ### NEW — Chainsaw Weapon (WIP) v0.1.0 (`chainsaw.dll`)
