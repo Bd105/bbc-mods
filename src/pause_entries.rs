@@ -1085,6 +1085,10 @@ unsafe extern "system" fn hook_launch_node_exec(node: *mut c_void, a1: usize, a2
                 // The title opens its own Settings screen; `native_screen` fills it with Mod Settings.
                 tracing::info!("pause_menu: opening the native Mod Settings screen");
                 crate::native_screen::request(crate::native_screen::SCREEN_MODS);
+            } else {
+                // The stock Settings: the title may reuse the screen Mod Settings filled last.
+                tracing::info!(now_focus, last_focus = last, fresh, "pause_menu: opening the stock Settings screen");
+                crate::native_screen::request_stock();
             }
         }
     }
