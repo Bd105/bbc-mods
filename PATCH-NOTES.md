@@ -1,3 +1,15 @@
+## BBC Mods v0.7.22 + BBC Mod Manager v0.3.22 — Patch Notes
+
+### VI CBBE v1.0.1 (`vi_body.dll` — Standalone Nude Anatomy Fix)
+- **100% Standalone Nude Pack Streaming & Genital Whitelisting (No VISF Required):**
+  - Ported main-thread streaming-safe pack preloading (`0x140C4CE10` + `DefaultLook`/`LoadLook`) and Rockstar `0x92f4b557` genital token whitelisting (`RVA_GET_NUDE_TOKEN` + `RVA_WHITELIST_ADD`) directly into `vi_body.dll`, so **Mandy** (`0x1EE1_EFB2` vagina + `0x768F_20FB` nipples) and **Vicki** (`0x0D0F_4C0D` tanned vagina + `0xC4F3_ABEA` nipples + `0xB6EB_5CA8` areolas + `0xCE4D_EE0E` stage skin) work 100% standalone in `WARDROBE → OUTFITS → Naked` without VISF loaded.
+  - Automatically upgrades temporary fallbacks once the character's pack finishes streaming.
+- **Documentation & BBC Mod Manager v0.3.22:**
+  - Added the 1-click **Mandy Skin & Areola Texture Patch** panel directly to the **VI CBBE** tab inside BBC Mod Manager (in addition to VISF and Undress).
+  - Updated **VICBBE**, **BBC Mods**, and **VISF** READMEs to clearly note that **`Mandy-Areola-Patcher.exe`** is required once for **both** VI CBBE and VISF for Mandy's matching chest areolas.
+
+---
+
 ## BBC Mods v0.7.21 + BBC Mod Manager v0.3.21 — Patch Notes
 
 ### NEW — VI CBBE — Body Studio & Naked Wardrobe v1.0.0 (`vi_body.dll` — Women Only)

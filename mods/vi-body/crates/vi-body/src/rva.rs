@@ -41,6 +41,20 @@ pub const RVA_TEXT_LOOKUP: usize = 0x0375_D280;
 pub const ENTRY_TEXT_LOOKUP: &[u8] =
     &[0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x40, 0x45, 0x31, 0xC9, 0x31, 0xF6];
 
+/// Every-frame main-thread streaming-safe tick (`0x140C4CE10`, verified against 1.0.2.1 & VISF).
+/// Safe window for `RVA_LOAD_LOOK` (`0x145BAFA20`) with zero `[0x14764B400 + 0x0C]` worker race.
+/// 11-byte entry (`sub rsp, 0x28; mov rax, [rip + 0x08D5DF15]`), RIP-relative disp32 at offset 7.
+pub const RVA_EVERY_FRAME_STREAM: usize = 0x00C4_CE10;
+pub const ENTRY_EVERY_FRAME_STREAM: &[u8] =
+    &[0x48, 0x83, 0xEC, 0x28, 0x48, 0x8B, 0x05, 0x15, 0xDF, 0xD5, 0x08];
+pub const RIP_REL_EVERY_FRAME_STREAM: &[usize] = &[7];
+
+/// Verified 1.0.2.1 look streaming functions (shared with VISF / `swap/wears.rs`).
+pub const RVA_DEFAULT_LOOK: usize = 0x05B5_6080;
+pub const ENTRY_DEFAULT_LOOK: &[u8] = &[0x56, 0x57, 0x55, 0x53, 0x48, 0x83, 0xEC, 0x28];
+pub const RVA_LOAD_LOOK: usize = 0x05BA_FA20;
+pub const ENTRY_LOAD_LOOK: &[u8] = &[0x41, 0x56, 0x56, 0x57, 0x55, 0x53, 0x48, 0x83, 0xEC, 0x70];
+
 // --- Direct game calls ---
 pub const RVA_GET_ENT_TBL: usize = 0x04D9_FA40;
 pub const RVA_EXPR_COMP_IDX: usize = 0x0ABC_3B18;
@@ -82,6 +96,13 @@ pub const MANDY_MODEL_KEY: u64 = 0x9546_0BFD_B390_7738;
 pub const VICKI_MODEL_KEY: u64 = 0x6307_3D1E_E4A0_783A;
 pub const LUCIA_MODEL_KEY: u64 = 0x6B13_B6B4_3F95_9856;
 pub const JASON_MODEL_KEY: u64 = 0xFBF1_DAE4_1545_B75D;
+/// Dancer ped model (`packs.rpf@3a60010`): defines Mandy's exact skin-tone-matched `fr1` nipples
+/// (`0x768f_20fb`) and `FEM_GENITALS` (`0x1ee1_efb2`, lower diffuse identical to Mandy's `bodylowers`).
+pub const MANDY_TONE_MODEL_KEY: u64 = 0x60C2_ED33_168C_A0AB;
+/// Vicki-tone nude pack (`packs.rpf@42a1010`): defines Vicki's exact tanned `FEM_GENITALS` (`0x0d0f_4c0d`).
+pub const VICKI_GENITALS_MODEL_KEY: u64 = 0x701B_45EC_E9EE_F895;
+/// Where a model record keeps the hash its outfits are filed under (`swap/wears.rs`).
+const RECORD_WARDROBE_OFF: usize = 0x21C;
 
 pub const MANDY_BODYUPPERS: u32 = 0x806B_7D17;
 pub const MANDY_BODYLOWERS: u32 = 0x2D33_8191;
@@ -261,7 +282,7 @@ pub fn bone_index_from_tag(skel: usize, tag: u32) -> Option<i32> {
     (ok != 0 && idx >= 0).then_some(idx)
 }
 
-pub fn lookup_model_record(key: u64) -> Option<usize> {
+pub fn lookup_model(key: u64) -> Option<(u32, usize)> {
     let b = base();
     if b == 0 || key == 0 {
         return None;
@@ -287,7 +308,144 @@ pub fn lookup_model_record(key: u64) -> Option<usize> {
         let records = rd::<usize>(b + RVA_RECORDS)?;
         let stride = rd::<u32>(b + RVA_STRIDE)? as usize;
         let record = rd::<usize>(records + number as usize * stride)?;
-        is_valid_ptr(record).then_some(record)
+        is_valid_ptr(record).then_some((number, record))
+    }
+}
+
+pub fn lookup_model_record(key: u64) -> Option<usize> {
+    lookup_model(key).map(|(_, rec)| rec)
+}
+
+/// Resolves the model table index (`model_number`) for a live `CPed*` by matching its `CBaseModelInfo*`.
+pub fn ped_model_number(ped: usize) -> Option<u32> {
+    let b = base();
+    if b == 0 || !is_valid_ptr(ped) {
+        return None;
+    }
+    let want_rec = unsafe { rd::<usize>(ped + ENT_MODEL_INFO_OFF)? };
+    if !is_valid_ptr(want_rec) {
+        return None;
+    }
+    for key in [LUCIA_MODEL_KEY, MANDY_MODEL_KEY, VICKI_MODEL_KEY, JASON_MODEL_KEY] {
+        if let Some((num, rec)) = lookup_model(key) {
+            if rec == want_rec {
+                return Some(num);
+            }
+        }
+    }
+    unsafe {
+        let records = rd::<usize>(b + RVA_RECORDS)?;
+        let stride = rd::<u32>(b + RVA_STRIDE)? as usize;
+        let in_use = rd::<usize>(b + RVA_IN_USE)?;
+        if stride == 0 || !is_valid_ptr(records) || !is_valid_ptr(in_use) {
+            return None;
+        }
+        for num in 0..32_768u32 {
+            if (rd::<u8>(in_use + (num >> 3) as usize)? >> (num & 7)) & 1 == 0 {
+                continue;
+            }
+            if rd::<usize>(records + (num as usize) * stride) == Some(want_rec) {
+                return Some(num);
+            }
+        }
+    }
+    None
+}
+
+/// Requests streaming of the character-matched `fr1` nude body/genital/nipple/areola packs onto
+/// `target_ped`'s `model_idx` (and source pack models) via `RVA_LOAD_LOOK` on the main-thread
+/// streaming-safe window (`0x140C4CE10`).
+///
+/// Never streams `packs.rpf@123e010` for Mandy so Mandy's `@3a60010` `h3` normal map stays intact.
+pub fn preload_female_nude_packs(target_ped: usize, slot: CharacterSlot) {
+    let b = base();
+    if b == 0 || matches!(slot, CharacterSlot::Jason) {
+        return;
+    }
+    unsafe {
+        if std::slice::from_raw_parts((b + RVA_DEFAULT_LOOK) as *const u8, ENTRY_DEFAULT_LOOK.len())
+            != ENTRY_DEFAULT_LOOK
+            || std::slice::from_raw_parts((b + RVA_LOAD_LOOK) as *const u8, ENTRY_LOAD_LOOK.len())
+                != ENTRY_LOAD_LOOK
+        {
+            tracing::warn!("vi_body [naked]: DefaultLook/LoadLook prologue mismatch; skipping pack preload");
+            return;
+        }
+    }
+    let Some(target_num) = ped_model_number(target_ped)
+        .or_else(|| lookup_model(LUCIA_MODEL_KEY).map(|(n, _)| n))
+    else {
+        tracing::warn!("vi_body [naked]: could not resolve model number for nude pack preload");
+        return;
+    };
+
+    unsafe {
+        let default_look: extern "win64" fn(*mut u8, u32, u32) =
+            std::mem::transmute(b + RVA_DEFAULT_LOOK);
+        let load_look: extern "win64" fn(*mut u8, u32, *const u8, u8) =
+            std::mem::transmute(b + RVA_LOAD_LOOK);
+
+        let stream_pack = |label: &str, key: u64, max_looks: usize, also_onto_src: bool| {
+            let Some((pack_num, pack_rec)) = lookup_model(key) else { return };
+            let filed = rd::<u32>(pack_rec + RECORD_WARDROBE_OFF).unwrap_or(0);
+            let mut count = 0usize;
+            let mut first = 0u32;
+            while count < max_looks {
+                let mut l = [0u8; 16];
+                default_look(l.as_mut_ptr(), pack_num, count as u32);
+                let id = u32::from_le_bytes([l[0], l[1], l[2], l[3]]);
+                let under = u32::from_le_bytes([l[4], l[5], l[6], l[7]]);
+                if (filed != 0 && under != filed) || (count > 0 && id == first) {
+                    break;
+                }
+                if count == 0 {
+                    first = id;
+                }
+                let kept: &'static mut [u8; 16] = Box::leak(Box::new(l));
+                let out_t: &'static mut [u8; 0x40] = Box::leak(Box::new([0u8; 0x40]));
+                load_look(out_t.as_mut_ptr(), target_num, kept.as_ptr(), 1);
+                if also_onto_src && pack_num != target_num {
+                    let out_p: &'static mut [u8; 0x40] = Box::leak(Box::new([0u8; 0x40]));
+                    load_look(out_p.as_mut_ptr(), pack_num, kept.as_ptr(), 1);
+                }
+                count += 1;
+            }
+            tracing::info!(
+                "vi_body [naked]: requested {label} ({count} looks) stream onto pack={pack_num} & target={target_num}"
+            );
+        };
+
+        // 1) Lucia's looks on BOTH `lucia_num` and `target_num`: streams shared
+        //    `bodygenitalsgen_fr1_008` mesh + normal map (`h3=0x5091e86de6196bc3`) + pubic hair `0x1058_a252`.
+        if let Some((lucia_num, _)) = lookup_model(LUCIA_MODEL_KEY) {
+            for idx in 0..4u32 {
+                let mut look = [0u8; 16];
+                default_look(look.as_mut_ptr(), lucia_num, idx);
+                let kept: &'static mut [u8; 16] = Box::leak(Box::new(look));
+                let out_l: &'static mut [u8; 0x40] = Box::leak(Box::new([0u8; 0x40]));
+                load_look(out_l.as_mut_ptr(), lucia_num, kept.as_ptr(), 1);
+                if target_num != lucia_num {
+                    let out_t: &'static mut [u8; 0x40] = Box::leak(Box::new([0u8; 0x40]));
+                    load_look(out_t.as_mut_ptr(), target_num, kept.as_ptr(), 1);
+                }
+            }
+            tracing::info!(
+                "vi_body [naked]: requested Lucia fr1 nude pieces stream onto lucia={lucia_num} & target={target_num}"
+            );
+        }
+
+        match slot {
+            CharacterSlot::Mandy => {
+                // Mandy-tone nude pack (`packs.rpf@3a60010`: `0x768f_20fb` nipples + `0x1ee1_efb2` Base genitals).
+                stream_pack("Mandy-tone nude pack (packs.rpf@3a60010)", MANDY_TONE_MODEL_KEY, 64, true);
+            }
+            CharacterSlot::Vicky => {
+                // Vicki's chest/areola/stage pack (`packs.rpf@3c74010`) + bespoke tanned genitals (`packs.rpf@42a1010`).
+                stream_pack("Vicki chest pack (packs.rpf@3c74010)", VICKI_MODEL_KEY, 128, true);
+                stream_pack("Vicki-tan genitals (packs.rpf@42a1010)", VICKI_GENITALS_MODEL_KEY, 16, true);
+            }
+            CharacterSlot::Lucia | CharacterSlot::Jason => {}
+        }
     }
 }
 

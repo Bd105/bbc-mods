@@ -653,7 +653,7 @@ function renderMods() {
     }
     d.append(pActions);
   }
-  if (m.id === "undress-wardrobe" || m.id === "intimacy") {
+  if (m.id === "undress-wardrobe" || m.id === "intimacy" || m.id === "vi-body") {
     const mp = S.mandy_patch || { state: "not_set", game_dir: null, ttpf_path: null, backup: false, detail: "" };
     d.append(el("div", "section-title", "Mandy Skin & Areola Texture Patch"));
     const card = el("div", "patch-card " + (mp.state === "patched" ? "ok" : mp.state === "stock" ? "warn" : mp.state === "unknown" ? "bad" : ""));

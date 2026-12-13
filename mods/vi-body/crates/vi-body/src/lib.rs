@@ -182,6 +182,7 @@ pub extern "C" fn bbc_mod_init(base: usize, tls_index: u32) {
         morphs::install(base);
         bones::install(base);
         wardrobe_studio::install(base);
+        wardrobe_naked::install_stream_hook(base);
         mod_settings::register_all();
 
         match unsafe {

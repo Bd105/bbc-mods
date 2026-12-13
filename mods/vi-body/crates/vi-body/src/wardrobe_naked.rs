@@ -11,12 +11,14 @@
 //! piercings, tattoos, or body-shape parameters, and ensuring character-matched nude pieces
 //! (`BASE_VARIANT = 0x44E2_1C90`).
 
+use std::cell::Cell;
 use std::collections::VecDeque;
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 
 use body_core::CharacterSlot;
 
+use crate::detour;
 use crate::rva::{self, base, is_valid_ptr, rd};
 use crate::wardrobe_studio::{
     self, SHOP_ROOT, current_script_ctx, read_safe, resolve_live_shop_root,
@@ -42,6 +44,13 @@ const RVA_CB2_INVOKE: usize = 0x0279_9220;
 const RVA_CB2_COPY: usize = 0x013B_41F0;
 const RVA_CB_NOOP: usize = 0x0000_4380;
 const RVA_ITEM_DEF: usize = 0x0006_5FB0;
+const RVA_CLOTH_LOCK: usize = 0x0789_5AB8;
+const RVA_GET_NUDE_TOKEN: usize = 0x03E4_9960;
+const RVA_WHITELIST_ADD: usize = 0x0277_6A40;
+const GET_NUDE_TOKEN_ENTRY: &[u8] =
+    &[0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x20, 0x89, 0xD6, 0x89, 0xCA, 0x44];
+const WHITELIST_ADD_ENTRY: &[u8] =
+    &[0x41, 0x57, 0x41, 0x56, 0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x20, 0x48];
 
 const RVA_UI_REFRESH_FIELD: usize = 0x044D_1200;
 const RVA_UI_REFRESH_OBJECT: usize = 0x044D_11D0;
@@ -53,7 +62,6 @@ const BASE_VARIANT: u32 = 0x44E2_1C90;
 // Nude body overlay slots & character-matched pieces (verified in `wardrobe.rs`, `undress.rs`, `intimacy`).
 const SLOT_BODYNIPPLES: u32 = 0x560B_FB65;
 const SLOT_AREOLAS: u32 = 0x0458_B227;
-const SLOT_VICKI_STAGE_SKIN: u32 = 0x8F42_DC14;
 const SLOT_FEMALE_GENITALS: u32 = 0xC8BC_4E01;
 const SLOT_BODYHAIR_GENITALS: u32 = 0xA228_CC57;
 
@@ -64,7 +72,13 @@ const ITEM_VICKI_AREOLAS: u32 = 0xB6EB_5CA8;
 const ITEM_VICKI_STAGE_SKIN: u32 = 0xCE4D_EE0E;
 const ITEM_FR1_GENITALS: u32 = 0x5BA5_864B;
 const ITEM_MANDY_GENITALS: u32 = 0x1EE1_EFB2;
+const ITEM_VICKI_GENITALS: u32 = 0x0D0F_4C0D;
 const ITEM_FR1_PUBIC_HAIR: u32 = 0x1058_A252;
+
+#[inline]
+fn is_non_protag_genitals_item(item: u32) -> bool {
+    matches!(item, ITEM_MANDY_GENITALS | ITEM_VICKI_GENITALS)
+}
 
 /// All 42 verified clothing, underwear, footwear, headwear, and wearable accessory/jewelry slots
 /// (`wardrobe.rs:258-301`). NEVER includes head, hair, eyes, skin, body, nails, piercings, nipples,
@@ -183,6 +197,146 @@ static NEED_DISCOVER: AtomicBool = AtomicBool::new(false);
 static LAST_DISCOVER_MS: AtomicU64 = AtomicU64::new(0);
 static DESIRED_HASH: AtomicU32 = AtomicU32::new(TXT_OUTFIT_NAKED);
 static TAB_BAR_VISIBLE: AtomicBool = AtomicBool::new(true);
+
+// Main-thread streaming-safe hook (`0x140C4CE10`) for standalone nude pack preloading.
+static ORIG_EVERY_FRAME_STREAM: AtomicUsize = AtomicUsize::new(0);
+static PRELOAD_PENDING: AtomicBool = AtomicBool::new(false);
+static PRELOAD_JOB: Mutex<Option<(usize, CharacterSlot)>> = Mutex::new(None);
+static LAST_PRELOADED_KEY: AtomicU64 = AtomicU64::new(u64::MAX);
+static LAST_PRELOADED_MS: AtomicU64 = AtomicU64::new(0);
+
+#[inline]
+fn slot_tag(slot: CharacterSlot) -> u64 {
+    match slot {
+        CharacterSlot::Lucia => 1,
+        CharacterSlot::Mandy => 2,
+        CharacterSlot::Vicky => 3,
+        CharacterSlot::Jason => 4,
+    }
+}
+
+thread_local! {
+    static IN_STREAM_HOOK: Cell<bool> = const { Cell::new(false) };
+}
+
+pub fn install_stream_hook(base: usize) {
+    match unsafe {
+        detour::detour_or_chain(
+            base + rva::RVA_EVERY_FRAME_STREAM,
+            rva::ENTRY_EVERY_FRAME_STREAM,
+            rva::RIP_REL_EVERY_FRAME_STREAM,
+            hook_every_frame_stream as *const () as usize,
+            &ORIG_EVERY_FRAME_STREAM,
+        )
+    } {
+        Ok(mode) => tracing::info!("vi_body [naked]: EveryFrameStream hook placed ({mode})"),
+        Err(e) => tracing::warn!("vi_body [naked]: EveryFrameStream hook failed: {e}"),
+    }
+}
+
+extern "win64" fn hook_every_frame_stream() {
+    if PRELOAD_PENDING.load(Ordering::Acquire) {
+        let entered = IN_STREAM_HOOK.with(|f| {
+            if f.get() {
+                false
+            } else {
+                f.set(true);
+                true
+            }
+        });
+        if entered {
+            if PRELOAD_PENDING.swap(false, Ordering::AcqRel) {
+                let job = PRELOAD_JOB.lock().ok().and_then(|mut g| g.take());
+                if let Some((ped, slot)) = job {
+                    if is_valid_ptr(ped) && !matches!(slot, CharacterSlot::Jason) {
+                        let model_num = rva::ped_model_number(ped).unwrap_or(u32::MAX);
+                        let key = ((model_num as u64) << 8) | slot_tag(slot);
+                        let now = crate::now_ms();
+                        let prev_key = LAST_PRELOADED_KEY.load(Ordering::Acquire);
+                        let prev_ms = LAST_PRELOADED_MS.load(Ordering::Acquire);
+                        let recently_done = model_num != u32::MAX
+                            && prev_key == key
+                            && now.saturating_sub(prev_ms) < 10_000;
+                        if !recently_done {
+                            LAST_PRELOADED_KEY.store(key, Ordering::Release);
+                            LAST_PRELOADED_MS.store(now, Ordering::Release);
+                            rva::preload_female_nude_packs(ped, slot);
+                        }
+                    }
+                }
+            }
+            IN_STREAM_HOOK.with(|f| f.set(false));
+        }
+    }
+
+    let orig_addr = ORIG_EVERY_FRAME_STREAM.load(Ordering::Acquire);
+    if orig_addr != 0 {
+        let orig: extern "win64" fn() = unsafe { std::mem::transmute(orig_addr) };
+        orig();
+    }
+}
+
+/// Schedules standalone nude pack streaming for the active female player character on the
+/// main-thread streaming-safe window (`0x140C4CE10`). Safe to call from any thread.
+fn request_preload_for_ped(ped: usize, slot: CharacterSlot) {
+    if !is_valid_ptr(ped) || matches!(slot, CharacterSlot::Jason) {
+        return;
+    }
+    if let Ok(mut g) = PRELOAD_JOB.lock() {
+        *g = Some((ped, slot));
+        PRELOAD_PENDING.store(true, Ordering::Release);
+    }
+}
+
+fn request_preload_for_player() {
+    if let Some(pp) = rva::local_player_ped() {
+        if let Some(slot) = rva::identify_ped(pp) {
+            request_preload_for_ped(pp, slot);
+        }
+    }
+}
+
+/// Registers an item's `0x92f4b557` genitals token in GTA 6's global whitelist (`0x1478a94e0`,
+/// checked by `req_add` at `0x141d8e224..0x141d8e25d`). Rockstar's `0x142773ff0` only whitelists
+/// Jason (`0x7d49e472`/`0x76978833`) and Lucia (`0x5ba5864b`/`0x1058a252`/`0xc4a50ff5`), so
+/// `req_add` silently rejects Mandy's `0x1ee1_efb2` and Vicki's `0x0d0f_4c0d` unless whitelisted.
+unsafe fn whitelist_nude_token_locked(b: usize, item: u32, variant: u32) {
+    unsafe {
+        if std::slice::from_raw_parts((b + RVA_GET_NUDE_TOKEN) as *const u8, GET_NUDE_TOKEN_ENTRY.len())
+            != GET_NUDE_TOKEN_ENTRY
+            || std::slice::from_raw_parts((b + RVA_WHITELIST_ADD) as *const u8, WHITELIST_ADD_ENTRY.len())
+                != WHITELIST_ADD_ENTRY
+        {
+            return;
+        }
+        let item_def: extern "win64" fn(u32, u32) -> usize = std::mem::transmute(b + RVA_ITEM_DEF);
+        let get_token: extern "win64" fn(u32, u32, u32) -> usize =
+            std::mem::transmute(b + RVA_GET_NUDE_TOKEN);
+        let whitelist_add: extern "win64" fn(u64) = std::mem::transmute(b + RVA_WHITELIST_ADD);
+        let lock: extern "win64" fn(usize) = std::mem::transmute(b + rva::RVA_LOCK);
+        let unlock: extern "win64" fn(usize) = std::mem::transmute(b + rva::RVA_UNLOCK);
+
+        let def = item_def(0, item);
+        if def < 0x1_0000 {
+            return;
+        }
+        let id = rd::<u32>(def).unwrap_or(item);
+        let tag = get_token(id, variant, 0);
+        if tag < 0x1_0000 {
+            return;
+        }
+        let token = rd::<u64>(tag + 8).unwrap_or(0);
+        if token == 0 {
+            return;
+        }
+        lock(b + RVA_CLOTH_LOCK);
+        whitelist_add(token);
+        unlock(b + RVA_CLOTH_LOCK);
+        tracing::info!(
+            "vi_body [naked]: whitelisted nude token {token:#018x} for item {item:#010x}/{variant:#010x}"
+        );
+    }
+}
 
 pub fn set_tab_bar_visible(vis: bool) {
     TAB_BAR_VISIBLE.store(vis, Ordering::Release);
@@ -340,6 +494,9 @@ fn put_pieces_atomic(ped: usize, steps: &[Step]) -> Result<(), u8> {
             req_remove(s.item, req_id);
         }
         for s in steps.iter().filter(|s| s.add) {
+            if is_non_protag_genitals_item(s.item) {
+                whitelist_nude_token_locked(b, s.item, s.variant);
+            }
             let pair = [s.item, s.variant];
             req_add(&pair, req_id, 0, 0);
         }
@@ -388,10 +545,12 @@ fn target_peds_for_player() -> Vec<(usize, CharacterSlot)> {
 }
 
 /// Builds the exact atomic step list to make `ped` 100% naked (all 42 clothing/underwear/footwear/
-/// headwear/accessory slots stripped + character-matched nude pieces ensured if absent).
-fn build_strip_steps(ped: usize, slot: CharacterSlot) -> Vec<Step> {
+/// headwear/accessory slots stripped + character-matched nude pieces ensured & upgraded once streamed).
+/// Returns `(steps, waiting_for_stream)`.
+fn build_strip_steps(ped: usize, slot: CharacterSlot) -> (Vec<Step>, bool) {
     let cur = worn(ped);
     let mut steps = Vec::new();
+    let mut waiting_for_stream = false;
     for p in &cur {
         if FULL_NAKED_STRIP.contains(&p.slot) {
             steps.push(Step {
@@ -402,24 +561,36 @@ fn build_strip_steps(ped: usize, slot: CharacterSlot) -> Vec<Step> {
         }
     }
 
-    let has_slot = |s: u32| cur.iter().any(|p| p.slot == s);
     let mut ensure = |slot_h: u32, primary: u32, fallback: Option<u32>| {
-        if has_slot(slot_h) {
-            return;
-        }
         if item_def_exists(primary) {
+            if cur.iter().any(|p| p.slot == slot_h && p.item == primary) {
+                return;
+            }
+            for p in cur.iter().filter(|p| p.slot == slot_h && p.item != primary) {
+                steps.push(Step {
+                    item: p.item,
+                    variant: p.variant,
+                    add: false,
+                });
+            }
             steps.push(Step {
                 item: primary,
                 variant: BASE_VARIANT,
                 add: true,
             });
-        } else if let Some(fb) = fallback {
-            if item_def_exists(fb) {
-                steps.push(Step {
-                    item: fb,
-                    variant: BASE_VARIANT,
-                    add: true,
-                });
+        } else {
+            waiting_for_stream = true;
+            if cur.iter().any(|p| p.slot == slot_h) {
+                return;
+            }
+            if let Some(fb) = fallback {
+                if item_def_exists(fb) {
+                    steps.push(Step {
+                        item: fb,
+                        variant: BASE_VARIANT,
+                        add: true,
+                    });
+                }
             }
         }
     };
@@ -438,9 +609,20 @@ fn build_strip_steps(ped: usize, slot: CharacterSlot) -> Vec<Step> {
         CharacterSlot::Vicky => {
             ensure(SLOT_BODYNIPPLES, ITEM_VICKI_NIPPLES, Some(ITEM_LUCIA_NIPPLES));
             ensure(SLOT_AREOLAS, ITEM_VICKI_AREOLAS, None);
-            ensure(SLOT_VICKI_STAGE_SKIN, ITEM_VICKI_STAGE_SKIN, None);
-            ensure(SLOT_FEMALE_GENITALS, ITEM_FR1_GENITALS, None);
+            ensure(SLOT_FEMALE_GENITALS, ITEM_VICKI_GENITALS, Some(ITEM_FR1_GENITALS));
             ensure(SLOT_BODYHAIR_GENITALS, ITEM_FR1_PUBIC_HAIR, None);
+            drop(ensure);
+            if !cur.iter().any(|p| p.item == ITEM_VICKI_STAGE_SKIN) {
+                if item_def_exists(ITEM_VICKI_STAGE_SKIN) {
+                    steps.push(Step {
+                        item: ITEM_VICKI_STAGE_SKIN,
+                        variant: BASE_VARIANT,
+                        add: true,
+                    });
+                } else {
+                    waiting_for_stream = true;
+                }
+            }
         }
         CharacterSlot::Jason => {
             // Jason's native male nude body/genitals are already underneath once all 42 clothing/
@@ -448,7 +630,7 @@ fn build_strip_steps(ped: usize, slot: CharacterSlot) -> Vec<Step> {
         }
     }
 
-    steps
+    (steps, waiting_for_stream)
 }
 
 /// Scans `elem` (64-256 bytes safely via `ReadProcessMemory`) for `TXT_OUTFIT_NAKED` / `TXT_OUTFIT_NAKED_EQ`.
@@ -698,6 +880,7 @@ pub fn on_outfits_visible(now_ms: u64) {
     }
     if should_discover {
         NEED_DISCOVER.store(true, Ordering::Release);
+        request_preload_for_player();
     }
 }
 
@@ -1128,10 +1311,15 @@ pub fn tick(now_ms: u64, in_wardrobe: bool, cur_tab: u32, on_body_tab: bool) {
             Some(PendingOp::StripAll { retries, label, .. }) => {
                 let targets = target_peds_for_player();
                 let mut busy = false;
+                let mut waiting_stream = false;
                 let mut applied_peds = 0usize;
                 let mut total_steps = 0usize;
                 for (ped, slot) in targets {
-                    let steps = build_strip_steps(ped, slot);
+                    let (steps, need_stream) = build_strip_steps(ped, slot);
+                    if need_stream {
+                        waiting_stream = true;
+                        request_preload_for_ped(ped, slot);
+                    }
                     if steps.is_empty() {
                         continue;
                     }
@@ -1156,10 +1344,10 @@ pub fn tick(now_ms: u64, in_wardrobe: bool, cur_tab: u32, on_body_tab: bool) {
                         "vi_body [naked]: {label} stripped {total_steps} piece step(s) across {applied_peds} ped(s)"
                     );
                 }
-                if busy && retries < 14 {
+                if (busy || waiting_stream) && retries < 16 {
                     requeue = Some(PendingOp::StripAll {
                         retries: retries + 1,
-                        run_after_ms: now_ms.saturating_add(75),
+                        run_after_ms: now_ms.saturating_add(if busy { 75 } else { 180 }),
                         label,
                     });
                 }
@@ -1224,7 +1412,13 @@ pub fn tick(now_ms: u64, in_wardrobe: bool, cur_tab: u32, on_body_tab: bool) {
                 st.pre_preview_worn.clear();
             }
             if let Some(op) = requeue {
-                st.queue.push_front(op);
+                let allow = match op {
+                    PendingOp::StripAll { .. } => st.previewing_naked || st.committed_naked,
+                    PendingOp::RestoreSnapshot { .. } => true,
+                };
+                if allow {
+                    st.queue.push_front(op);
+                }
             }
         }
     }
