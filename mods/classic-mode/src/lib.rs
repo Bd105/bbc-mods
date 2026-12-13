@@ -16,6 +16,7 @@
 //!   Also allows shooting `REL_PLAYER_ALLY` NPCs (still keeps player, both protagonists,
 //!   and active squad/group companions protected).
 
+use std::cell::Cell;
 use std::collections::HashSet;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -133,11 +134,6 @@ const DISABLE_RELATED_CONTROLS_ENTRY: [u8; 9] = [
 const CANNOT_FIRE_AT_PED_RVA: usize = 0x027f_e400;
 const CANNOT_FIRE_AT_PED_ENTRY: [u8; 10] = [
     0x41, 0x56, 0x56, 0x57, 0x55, 0x53, 0x48, 0x83, 0xec, 0x30,
-];
-
-const IS_FRIENDLY_TARGET_RVA: usize = 0x027f_c8c0;
-const IS_FRIENDLY_TARGET_ENTRY: [u8; 10] = [
-    0x41, 0x56, 0x56, 0x57, 0x55, 0x53, 0x48, 0x83, 0xec, 0x20,
 ];
 
 const IS_ENTITY_IMMUNE_RVA: usize = 0x0462_6d50;
@@ -363,34 +359,208 @@ const HEALTH_DATA_SET_INVINCIBLE_ENTRY: [u8; 6] = [0x38, 0x91, 0x89, 0x00, 0x00,
 const HEALTH_SET_COMPANION_INVINCIBLE_RVA: usize = 0x04bb_c750;
 const HEALTH_SET_COMPANION_INVINCIBLE_ENTRY: [u8; 7] = [0x56, 0x57, 0x53, 0x48, 0x83, 0xec, 0x20];
 
-/// `0x1427fc790` (vtable slot `+0x1a0`) and `0x1427fca00` (vtable slot `+0x1b8`):
-/// sibling `CPlayerPedTargeting` friendly/protected target predicates adjacent to
-/// `IS_FRIENDLY_TARGET` (`0x1427fc8c0`, slot `+0x1a8`). Both return 1 for peds in the
-/// player's group (`0x1439a4d80`) or protagonists (`0x140e8d610`).
-const IS_PROTECTED_TARGET_RVA: usize = 0x027f_c790;
-const IS_PROTECTED_TARGET_ENTRY: [u8; 10] = [
-    0x41, 0x56, 0x56, 0x57, 0x55, 0x53, 0x48, 0x83, 0xec, 0x20,
+/// `0x144bdfc80`: `SetCompanionInvincible(slot: u32, vulnerable: u8)` — script/companion toggle
+/// that applies all 3 locks together when `vulnerable == 0`: damage proofs `0x702` (`0x1457638a0`),
+/// health anti-death locks (`0x144bbc750`), and ped config flag `0x1cf` (`0x141267370`).
+const SET_COMPANION_INVINCIBLE_RVA: usize = 0x04bd_fc80;
+const SET_COMPANION_INVINCIBLE_ENTRY: [u8; 9] = [
+    0x56, 0x57, 0x53, 0x48, 0x83, 0xec, 0x20, 0x89, 0xd3,
 ];
-const IS_ALLY_TARGET_RVA: usize = 0x027f_ca00;
-const IS_ALLY_TARGET_ENTRY: [u8; 9] = [
-    0x41, 0x56, 0x56, 0x57, 0x53, 0x48, 0x83, 0xec, 0x58,
-];
+const COMPANION_STATE_LOOKUP_RVA: usize = 0x04fc_d1c0; // fn(u32 slot) -> *const u8 (+0xcb == 1 active)
+const COMPANION_SLOT_LOOKUP_RVA: usize = 0x0516_8730; // fn(u32 slot) -> *const u8 ([+0x38] -> ref)
+const COMPANION_ENTRY_TO_PED_RVA: usize = 0x04fd_ec90; // fn(usize ref) -> CPed*
 
-/// `0x1427fe580`: `CPlayerPedTargeting::LockOnScore(targeting, target, flags_ptr) -> f32`
-/// (single caller `0x1427fc2d0`). Rejects targets with `CPedFlags` flag `0x34c` (`+0x79` /
-/// `+0x105` bit 4) and crushes score for protagonists / squad companions to `2.04e-41`.
+/// Three compiled copies of `CPlayerPedTargeting::LockOnScore(targeting, target, rec) -> f32`:
+/// - `0x1427fe580` (vtbl `+0x188` `0x1427fc2d0`, script-registered target list)
+/// - `0x142802490` (called by `0x142800e50`, primary nearby-ped targeting loop)
+/// - `0x1428016a0` (called by `0x142801270`, secondary targeting loop)
+/// All three reject targets carrying `CPedFlags` flag `0x34c` (`+0x79` / `+0x105` bit 4) with
+/// score `0.0`, and share an identical 19-byte prologue. Their `74 4c` companion/protagonist
+/// branch applies a `0.5f` (`0x145fc6edc`) floor/boost (`score > 0 ? min(score, 0.5f) : 0.5f`)
+/// that keeps on-foot protagonists/squad members in the candidate list, so it is left intact.
+/// Note: `rec` (arg3) is a pool record in copies #2/#3 and must never be dereferenced.
 const LOCK_ON_SCORE_RVA: usize = 0x027f_e580;
+const LOCK_ON_SCORE_POOL_RVA: usize = 0x0280_2490;
+const LOCK_ON_SCORE_SEC_RVA: usize = 0x0280_16a0;
 const LOCK_ON_SCORE_ENTRY: [u8; 19] = [
     0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53,
     0x48, 0x81, 0xec, 0xa8, 0x00, 0x00, 0x00,
 ];
-/// `0x1427fe97e` inside `LockOnScore`: `je 0x1427fe9cc` -> `jmp 0x1427fe9cc` when
-/// `BBC_MOD_KILL_ESSENTIAL=1` so protagonists / squad companions are scored normally.
-const LOCK_ON_SCORE_PROTAG_CAP_RVA: usize = 0x027f_e97e;
-const LOCK_ON_SCORE_PROTAG_CAP_OLD: [u8; 2] = [0x74, 0x4c];
-const LOCK_ON_SCORE_PROTAG_CAP_NEW: [u8; 2] = [0xeb, 0x4c];
+
+/// `0x1427fea40`: `LockOnIsThreat(consider: u8, target: CEntity*, player: CPed*) -> u8`
+/// (5 callers, all inside targeting: `0x1427fe60c`, `0x142800f40`, `0x14280132a`, `0x14280172b`,
+/// `0x142802510`). Calls threat grader `0x1416b2240`, which checks `0x144fe0120` (`IsFriendly`)
+/// at call site `0x1416b23b3` and `0x140c60f00` at `0x1416b23d0`.
+const LOCK_ON_IS_THREAT_RVA: usize = 0x027f_ea40;
+const LOCK_ON_IS_THREAT_ENTRY: [u8; 12] = [
+    0x41, 0x57, 0x41, 0x56, 0x56, 0x57, 0x55, 0x53, 0x48, 0x83, 0xec, 0x38,
+];
+const GRADER_IS_FRIENDLY_CALLSITE_RVA: usize = 0x016b_23b3;
+const GRADER_IS_FRIENDLY_CALLSITE_OLD: [u8; 5] = [0xe8, 0x68, 0xdd, 0x92, 0x03];
+const IS_FRIENDLY_REL_RVA: usize = 0x04fe_0120;
+const GRADER_SAME_GROUP_RVA: usize = 0x00c6_0f00;
+
+/// `0x14103b570`: `FindWeaponSafetyBlockedTarget(targeting) -> CPed*`, called by
+/// `CPlayerTargeting::UpdateWeaponSafetyLock` (`0x14103b2f0` at `0x14103b0ac`, immediately after
+/// `UpdateLocks` `0x14103cd40`) and by `0x1440f7920` (crosshair `0x140bbb2f5` & auto-aim
+/// `0x142528445`). Checks `CPedFlags` flag `0x347` (`+0x78`/`+0x104` bit 7), `CanFireAtEntity`
+/// (`0x140d1c240` == 1), and `0x1401e7170(target, player) == 0`; when non-null, `0x14103b2f0`
+/// sets `[targeting+0x15f3]=1`, `[weapon+0x11cc]=1`, and `[weapon+0x11cd]=1`, blocking
+/// `IsTargetingBlocked` (`0x140d1bb00`), `CanFireWeapon` (`0x1403497a0` cases `0x0d`/`0x19`),
+/// and `CTaskAimGunOnFoot::FireWeapon` (`0x141370470` -> dry-fire `0x14254b050`).
+const FIND_WEAPON_SAFETY_BLOCKED_TARGET_RVA: usize = 0x0103_b570;
+const FIND_WEAPON_SAFETY_BLOCKED_TARGET_ENTRY: [u8; 9] = [
+    0x56, 0x57, 0x48, 0x83, 0xec, 0x28, 0x48, 0x89, 0xce,
+];
+
+/// `0x142813110`: `LockOnFriendlyFilter(target) -> u8`, called by `0x142812990` (vtable `+0x180`
+/// on `CPlayerPedTargeting` `0x1462f8c80`, right before `LockOnScore`). Rejects any ped where
+/// `target == player || IsPedInGroup(player, target) || IsFriendly(player, target, 0, 0, 0, 1)`.
+/// 6-byte prologue stops before RIP-relative `mov rdi, [rip + 0x8343d1b]` at `+6`.
+const LOCK_ON_FRIENDLY_FILTER_RVA: usize = 0x0281_3110;
+const LOCK_ON_FRIENDLY_FILTER_ENTRY: [u8; 6] = [0x56, 0x57, 0x48, 0x83, 0xec, 0x38];
+
+/// `0x1436f9a80`: `GunTaskFriendlyGate(task, ped) -> u8`, called by gun-action vtable
+/// `0x1464c4330` methods `0x1436f8300` and `0x1436f8800` (action `0xd8f68cc`). Reads
+/// `[targeting+0xf80]` / `[+0x4e0]` and returns `1` (blocked / `0x139`) on `IsFriendly`,
+/// bypassing `CanFireAtEntity`.
+const GUN_TASK_FRIENDLY_GATE_RVA: usize = 0x036f_9a80;
+const GUN_TASK_FRIENDLY_GATE_ENTRY: [u8; 9] = [
+    0x41, 0x56, 0x56, 0x57, 0x53, 0x48, 0x83, 0xec, 0x38,
+];
+
+/// `0x140d1b470`: `CanFireFriendlyGate(ped) -> u8`, called at `0x140d1af63` inside `0x140d1ac80`.
+/// Checks VolumeLock bit 5 (`0x144f68bd0`), directly calls `IsFriendly(ped, [targeting+0x4e0])`
+/// -> returns `0` (blocked), then calls `0x140d1b500` -> `0x140d1bb00` (`IsTargetingBlocked`).
+const CAN_FIRE_FRIENDLY_GATE_RVA: usize = 0x00d1_b470;
+const CAN_FIRE_FRIENDLY_GATE_ENTRY: [u8; 10] = [
+    0x56, 0x48, 0x83, 0xec, 0x40, 0xc5, 0xf8, 0x28, 0x41, 0x70,
+];
+const IS_TARGETING_BLOCKED_WRAPPER_RVA: usize = 0x00d1_b500; // fn(CPed*) -> u8
+
+/// `0x142528432`: direct `call 0x144fe0120` (`IsFriendly(player, target, 1, 1, 1, 1)`) inside
+/// `FireBullet` auto-aim / bullet-snap helper `0x1425281c0` (note: `rcx=player`, `rdx=target`).
+const FIRE_AIM_ASSIST_IS_FRIENDLY_CALLSITE_RVA: usize = 0x0252_8432;
+const FIRE_AIM_ASSIST_IS_FRIENDLY_CALLSITE_OLD: [u8; 5] = [0xe8, 0xe9, 0x7c, 0xab, 0x02];
+
+/// `0x1457638a0`: `SetCompanionProofs(dmg_comp, u8 enable)` — sets/clears damage-proof bits
+/// 1, 8, 9, 10 (`0x702`, including bullet-proof bit 1). Tail-called directly by
+/// `DamageProofsComp::Attach` (`0x141490900` -> `0x141490967`) and `SetCompanionInvincible`.
+const SET_COMPANION_PROOFS_ENTRY: [u8; 8] = [0x56, 0x53, 0x48, 0x83, 0xec, 0x28, 0x89, 0xd3];
+
+/// `0x141ba2310`: `CanBulletCollideWithEntity(entity) -> u8` — only 3 callers in the entire
+/// executable, all 3 are the gun-bullet hit gates (`0x1425668c0`, `0x142566100`, `0x145893c80`).
+/// Checks `CDamageProofsComponent` (`comp_0x4f` via `0x1452f71a0`/`0x1403ddb40`) bit 11 (`0x800`)
+/// in permanent `+0x10` or transient `+0x14`. If set, returns `0` so bullets pass straight through.
+const CAN_BULLET_COLLIDE_RVA: usize = 0x01ba_2310;
+const CAN_BULLET_COLLIDE_ENTRY: [u8; 8] = [0x56, 0x48, 0x83, 0xec, 0x20, 0x40, 0xb6, 0x01];
+
+/// `0x1425668c0`: `BulletHitPredicate1(target, shooter, bullet_info, radius_f32, pos, bound, mat, ammo) -> u8`
+/// — called per raycast hit inside `BulletRaycast` (`0x141d5f0d0` at `0x141d5fac6`). Rejects peds
+/// on `0x141ba2310`, entity flag bit `0x28` (`0x144fa4c80`), or `CPedFlags` `0x1d1` (`+0x4a/+0xd6 & 2`).
+const BULLET_HIT_PREDICATE1_RVA: usize = 0x0256_68c0;
+const BULLET_HIT_PREDICATE1_ENTRY: [u8; 16] = [
+    0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53,
+    0x48, 0x83, 0xec, 0x68,
+];
+
+/// `0x145893c80`: `CanBulletDamageEntity(bullet, hit, check_ignore) -> u8` — called at the top of
+/// `ProcessBulletHit` (`0x143b054bb`); if `0`, aborts before `ProcessBulletImpact`. Checks the
+/// shooter's ignore-entity array (`[comp_0x1e + 0xb8]` via `0x141ba22d0`), `[comp_0x1e + 0x280]`,
+/// `0x141ba2310`, bullet flag bit 24 (`[bullet+0x20]`), and bullet damage (`[bullet+0x210] > 0`).
+const CAN_BULLET_DAMAGE_ENTITY_RVA: usize = 0x0589_3c80;
+const CAN_BULLET_DAMAGE_ENTITY_ENTRY: [u8; 12] = [
+    0x41, 0x57, 0x41, 0x56, 0x56, 0x57, 0x55, 0x53, 0x48, 0x83, 0xec, 0x28,
+];
+
+/// `0x140540b00`: `CanEntityTakeDamage(entity, attacker, dmg_id, a4, a5, a6) -> u8` — calls
+/// `0x1405419a0` (`CanEntityTakeDamageFromWeapon`), invoked by `0x140540a40` in `ProcessBulletImpact`
+/// (`0x14251e08e`, with `attacker = NULL`) and 8 other callers. Rejects on `comp_0x4f` bit 0 (bullet
+/// proof), bit 4 (`0x10` invincible), and `+0x18` (`1`/`2` damage-source restriction).
+const CAN_ENTITY_TAKE_DAMAGE_RVA: usize = 0x0054_0b00;
+const CAN_ENTITY_TAKE_DAMAGE_ENTRY: [u8; 12] = [
+    0x41, 0x57, 0x41, 0x56, 0x56, 0x57, 0x55, 0x53, 0x48, 0x83, 0xec, 0x38,
+];
+
+/// `0x1414046b0`: `CWeaponDamageEvent::Apply(dmg_info, a2, a3)` — consumes bullet damage events
+/// queued by `ProcessBulletImpact` (`0x14251d901 -> 0x1414036e0`). Aborts before
+/// `ShouldIgnoreBulletHit` (`0x141f86400`) if `CPedFlags` `[+0x6a/+0xf6] & 4` is set.
+const WEAPON_DAMAGE_EVENT_APPLY_RVA: usize = 0x0140_46b0;
+const WEAPON_DAMAGE_EVENT_APPLY_ENTRY: [u8; 19] = [
+    0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53,
+    0x48, 0x81, 0xec, 0x68, 0x05, 0x00, 0x00,
+];
+
+/// `0x140d1bb00`: `IsTargetingBlocked(ped, weapon_slot) -> u8` — checks `[targeting + 0x15f0]`,
+/// `+0x15f2`, `+0x15f3` (weapon safety lock), and `CanFireAtEntity` (`0x140d1c240`).
+const IS_TARGETING_BLOCKED_RVA: usize = 0x00d1_bb00;
+const IS_TARGETING_BLOCKED_ENTRY: [u8; 14] = [
+    0x41, 0x57, 0x41, 0x56, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53, 0x48, 0x83, 0xec, 0x20,
+];
+
+/// `0x1403497a0`: `CanFireWeapon(ctx, case_id) -> u8` (`1` = blocked, `0` = allowed) — 36-case
+/// (`0x00..=0x23`) trigger-pull gate evaluated and cached per frame by `0x145202190 -> 0x1452025c0`.
+/// `[ctx+0x00]` = shooter ped, `[ctx+0x50]` = weapon, `[ctx+0x68]` = aim target entity.
+const CAN_FIRE_WEAPON_RVA: usize = 0x0034_97a0;
+const CAN_FIRE_WEAPON_ENTRY: [u8; 14] = [
+    0x41, 0x57, 0x41, 0x56, 0x56, 0x57, 0x53, 0x48, 0x81, 0xec, 0x60, 0x01, 0x00, 0x00,
+];
+
+/// `0x140d1cc80`: `CanFireAtVehicle(attacker, vehicle, weapon_info) -> u8` — called by
+/// `CanFireAtEntity` (`0x140d1c240`) for vehicle targets; rejects on vehicle flags (`+0x18 & 0x100001 == 1`)
+/// or friendly occupants (`0x140d1cd50`).
+const CAN_FIRE_AT_VEHICLE_RVA: usize = 0x00d1_cc80;
+const CAN_FIRE_AT_VEHICLE_ENTRY: [u8; 13] = [
+    0x41, 0x56, 0x56, 0x57, 0x55, 0x53, 0x48, 0x83, 0xec, 0x20, 0x48, 0x89, 0xcf,
+];
+
+/// `0x14151a630`: `ApplyHealthConfig(entity, health_cfg, reset)` — called lazily by
+/// `CHealthData::Init` (`0x14151a330`), including mid-fight inside `CWeaponDamageEvent::Apply`;
+/// can re-apply `SetEntityProofBit(comp_0x4f, 4, true)` (`0x10` invincible), `[hdata+0x89]`,
+/// and `[hdata+0x124] = 0`.
+const APPLY_HEALTH_CONFIG_RVA: usize = 0x0151_a630;
+const APPLY_HEALTH_CONFIG_ENTRY: [u8; 13] = [
+    0x41, 0x56, 0x56, 0x57, 0x55, 0x53, 0x48, 0x83, 0xec, 0x30, 0x48, 0x89, 0xcf,
+];
+
+/// `0x1403dd960`: `SetEntityProofBit(dmg_comp, bit_index, enable)` — sets or clears a single
+/// proof bit in `[comp_0x4f + 0x10]` (e.g. bit 0 bullet-proof, bit 4 `0x10` invincible, bit 11 `0x800`).
+const SET_ENTITY_PROOF_BIT_RVA: usize = 0x003d_d960;
+const SET_ENTITY_PROOF_BIT_ENTRY: [u8; 14] = [
+    0x44, 0x8b, 0x51, 0x10, 0x41, 0x0f, 0xb6, 0xc0, 0x41, 0xb9, 0x01, 0x00, 0x00, 0x00,
+];
+
+/// Nine player-aiming / gun-pose / aim-assist / targeting `call 0x144fe0120` (`IsFriendly`)
+/// call sites (all verified `rcx = player`, `rdx = target`):
+/// - `0x1404e952a` (in `0x1404e94b0`, 5 callers): weapon-aim-at-friendly hold/avoidance
+/// - `0x141240ff1` (in `0x141240c80`): gun-aim task FSM full-aim check on `[targeting+0x4e0]`
+/// - `0x14351f331` (in `0x14351f190`): aim-assist target picker discarding `[targeting+0x4e0]`
+/// - `0x140dd5e68` (in `0x140dd5de0`): `CPlayerTargeting` reticle/aim-assist target validator
+/// - `0x1443ffd80` (in `0x1443ffc40`): motion-tree anim condition ("IsAimingAtFriendly")
+/// - `0x1436edcf4` (in `0x1436edb70`): gun-action friendly gate (sibling of `0x1436f9a80`, error `0x139`)
+/// - `0x14103d139` & `0x14103d32f` (in `0x14103cd40`): `TargetingUpdateLocks` mid-frame friendly locks
+/// - `0x1428054e0` (in `0x142805450`): `CPlayerPedTargeting` vehicle lock-on occupant check
+const AIM_FRIENDLY_CALLSITES: &[(usize, [u8; 5], &str)] = &[
+    (0x004e_952a, [0xe8, 0xf1, 0x6b, 0xaf, 0x04], "AimFriendlyCheck_04e952a"),
+    (0x0124_0ff1, [0xe8, 0x2a, 0xf1, 0xd9, 0x03], "AimTaskFriendly_1240ff1"),
+    (0x0351_f331, [0xe8, 0xea, 0x0d, 0xac, 0x01], "AimTargetPick_351f331"),
+    (0x00dd_5e68, [0xe8, 0xb3, 0xa2, 0x20, 0x04], "ReticleAimFriendly_0dd5e68"),
+    (0x043f_fd80, [0xe8, 0x9b, 0x03, 0xbe, 0x00], "AnimCondFriendly_43ffd80"),
+    (0x036e_dcf4, [0xe8, 0x27, 0x24, 0x8f, 0x01], "GunActionFriendly_36edcf4"),
+    (0x0103_d139, [0xe8, 0xe2, 0x2f, 0xfa, 0x03], "TgtLocksFriendly1_103d139"),
+    (0x0103_d32f, [0xe8, 0xec, 0x2d, 0xfa, 0x03], "TgtLocksFriendly2_103d32f"),
+    (0x0280_54e0, [0xe8, 0x3b, 0xac, 0x7d, 0x02], "LockOnVehFriendly_28054e0"),
+];
 
 // Game helper RVAs (read-only / state helpers)
+const RESOLVE_ENTITY_HANDLE_RVA: usize = 0x0041_e240; // fn(u32 handle) -> CEntity*
+const ENTITY_HAS_FLAG_BIT_RVA: usize = 0x04fa_4c80; // fn(CEntity*, u32 bit) -> u8
+const GET_SHOOTER_BALLISTICS_COMP_RVA: usize = 0x0171_f960; // fn(u32 entityId) -> *const u8 (comp_0x1e)
+const IN_ENTITY_PTR_ARRAY_RVA: usize = 0x01ba_22d0; // fn(arr: usize, count: u16, entity: usize) -> u8
+/// Combat/bullet/invincible/pass-through proof bits on `CDamageProofsComponent` (`comp_0x4f` +0x10/+0x14):
+/// bit 0 (bullet), 1 (fire), 2 (explosion), 3 (collision), 4 (invincible 0x10), 5 (melee 0x20),
+/// 8..10 (companion proofs), 11 (bullet pass-through 0x800 in `0x141ba2310`).
+const CLEARABLE_PROOF_BITS: u32 = 0x0f3f;
 const IS_PROTAGONIST_PED_RVA: usize = 0x00e8_d610; // fn(CEntity*) -> u8 (both protagonists)
 const IS_LOCAL_PLAYER_PED_RVA: usize = 0x04da_28f0; // fn(u32 entityId) -> u8
 const IS_DEAD_OR_DYING_RVA: usize = 0x04e2_3920; // fn(u32 entityId) -> u8
@@ -540,7 +710,6 @@ static ORIG_DISABLE_FIRING: AtomicUsize = AtomicUsize::new(0);
 static ORIG_DISABLE_CTRL: AtomicUsize = AtomicUsize::new(0);
 static ORIG_DISABLE_RELATED: AtomicUsize = AtomicUsize::new(0);
 static ORIG_CANNOT_FIRE: AtomicUsize = AtomicUsize::new(0);
-static ORIG_IS_FRIENDLY: AtomicUsize = AtomicUsize::new(0);
 static ORIG_IS_IMMUNE: AtomicUsize = AtomicUsize::new(0);
 static ORIG_SET_INVINCIBLE: AtomicUsize = AtomicUsize::new(0);
 static ORIG_SET_RESERVE_LOCK: AtomicUsize = AtomicUsize::new(0);
@@ -568,14 +737,50 @@ static ORIG_GUN_FSM_BLOCKED_ENTER: AtomicUsize = AtomicUsize::new(0);
 static ORIG_SHOULD_IGNORE_BULLET_HIT: AtomicUsize = AtomicUsize::new(0);
 static ORIG_HEALTH_DATA_SET_INVINCIBLE: AtomicUsize = AtomicUsize::new(0);
 static ORIG_HEALTH_SET_COMPANION_INVINCIBLE: AtomicUsize = AtomicUsize::new(0);
-static ORIG_IS_PROTECTED_TARGET: AtomicUsize = AtomicUsize::new(0);
-static ORIG_IS_ALLY_TARGET: AtomicUsize = AtomicUsize::new(0);
+static ORIG_SET_COMPANION_INVINCIBLE: AtomicUsize = AtomicUsize::new(0);
 static ORIG_LOCK_ON_SCORE: AtomicUsize = AtomicUsize::new(0);
+static ORIG_LOCK_ON_SCORE_POOL: AtomicUsize = AtomicUsize::new(0);
+static ORIG_LOCK_ON_SCORE_SEC: AtomicUsize = AtomicUsize::new(0);
+static ORIG_LOCK_ON_IS_THREAT: AtomicUsize = AtomicUsize::new(0);
+static ORIG_FIND_WEAPON_SAFETY_BLOCKED_TARGET: AtomicUsize = AtomicUsize::new(0);
+static ORIG_LOCK_ON_FRIENDLY_FILTER: AtomicUsize = AtomicUsize::new(0);
+static ORIG_GUN_TASK_FRIENDLY_GATE: AtomicUsize = AtomicUsize::new(0);
+static ORIG_CAN_FIRE_FRIENDLY_GATE: AtomicUsize = AtomicUsize::new(0);
+static ORIG_SET_COMPANION_PROOFS: AtomicUsize = AtomicUsize::new(0);
+static ORIG_CAN_BULLET_COLLIDE: AtomicUsize = AtomicUsize::new(0);
+static ORIG_BULLET_HIT_PREDICATE1: AtomicUsize = AtomicUsize::new(0);
+static ORIG_CAN_BULLET_DAMAGE_ENTITY: AtomicUsize = AtomicUsize::new(0);
+static ORIG_CAN_ENTITY_TAKE_DAMAGE: AtomicUsize = AtomicUsize::new(0);
+static ORIG_WEAPON_DAMAGE_EVENT_APPLY: AtomicUsize = AtomicUsize::new(0);
+static ORIG_IS_TARGETING_BLOCKED: AtomicUsize = AtomicUsize::new(0);
+static ORIG_CAN_FIRE_WEAPON: AtomicUsize = AtomicUsize::new(0);
+static ORIG_CAN_FIRE_AT_VEHICLE: AtomicUsize = AtomicUsize::new(0);
+static ORIG_APPLY_HEALTH_CONFIG: AtomicUsize = AtomicUsize::new(0);
+static ORIG_SET_ENTITY_PROOF_BIT: AtomicUsize = AtomicUsize::new(0);
 static UNLOCKED_RESERVE_IDS: Mutex<Option<HashSet<u32>>> = Mutex::new(None);
+
+thread_local! {
+    static IN_LOCK_GRADE: Cell<bool> = const { Cell::new(false) };
+}
+
+struct LockGradeGuard(bool);
+
+impl LockGradeGuard {
+    fn enter() -> Self {
+        let prev = IN_LOCK_GRADE.with(|f| f.replace(true));
+        Self(prev)
+    }
+}
+
+impl Drop for LockGradeGuard {
+    fn drop(&mut self) {
+        IN_LOCK_GRADE.with(|f| f.set(self.0));
+    }
+}
 
 static LOGGED_KEYS: Mutex<Option<HashSet<(u8, u32)>>> = Mutex::new(None);
 static LOG_COUNT: AtomicUsize = AtomicUsize::new(0);
-const MAX_LOGS: usize = 200;
+const MAX_LOGS: usize = 400;
 
 fn log_once(tag: u8, key: u32, msg: std::fmt::Arguments) {
     if LOG_COUNT.load(Ordering::Relaxed) >= MAX_LOGS {
@@ -610,10 +815,9 @@ fn env_on(name: &str) -> bool {
 static PATCHES_READY: AtomicBool = AtomicBool::new(false);
 static PATCH_LOCK: Mutex<()> = Mutex::new(());
 
-/// Puts the two byte patches in or takes them out to match the switches: the no-combat condition check
-/// (free combat) and LockOnScore's protagonist cap (free combat + kill essential). Each patch lies inside
-/// one aligned 8-byte (resp. 2-byte) word and is swapped with a single atomic store, so a thread running
-/// the code sees either the old or the new instruction, never half of each. Safe to call any time.
+/// Puts the no-combat condition check byte patch in or takes it out to match Free combat.
+/// The patch lies inside one aligned 8-byte word and is swapped with a single atomic store, so a
+/// thread running the code sees either the old or the new instruction, never half of each.
 pub fn apply_patches() {
     if !PATCHES_READY.load(Ordering::Acquire) {
         return;
@@ -621,16 +825,14 @@ pub fn apply_patches() {
     let _g = PATCH_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let base = BASE.load(Ordering::Acquire);
     let combat = FREE_COMBAT_ON.load(Ordering::Acquire);
-    let essential = combat && KILL_ESSENTIAL.load(Ordering::Acquire);
-    // SAFETY: both RVAs are checked game code (old or new bytes compared before any store).
+    // SAFETY: verified game code RVA (old or new bytes compared before any store).
     unsafe {
-        swap_code(base + NO_COMBAT_TAG_CHECK_RVA, &NO_COMBAT_TAG_CHECK_OLD, &NO_COMBAT_TAG_CHECK_NEW, combat, "no-combat condition check");
         swap_code(
-            base + LOCK_ON_SCORE_PROTAG_CAP_RVA,
-            &LOCK_ON_SCORE_PROTAG_CAP_OLD,
-            &LOCK_ON_SCORE_PROTAG_CAP_NEW,
-            essential,
-            "LockOnScore protagonist cap",
+            base + NO_COMBAT_TAG_CHECK_RVA,
+            &NO_COMBAT_TAG_CHECK_OLD,
+            &NO_COMBAT_TAG_CHECK_NEW,
+            combat,
+            "no-combat condition check",
         );
     }
 }
@@ -698,6 +900,23 @@ fn place(
         Ok(()) => true,
         Err(e) => {
             tracing::warn!("mod: freeroam: failed to hook {name} (+{rva:#x}): {e}");
+            false
+        }
+    }
+}
+
+fn place_call_site(
+    base: usize,
+    name: &str,
+    rva: usize,
+    old: &[u8; 5],
+    hook: usize,
+) -> bool {
+    // SAFETY: `rva` is a verified 5-byte `E8 rel32` call site, patched before title threads start.
+    match bbc_mods::host::call_site(base + rva, old, hook) {
+        Ok(()) => true,
+        Err(e) => {
+            tracing::warn!("mod: freeroam: failed to redirect call site {name} (+{rva:#x}): {e}");
             false
         }
     }
@@ -827,14 +1046,6 @@ pub fn install(base: usize) {
             &CANNOT_FIRE_AT_PED_ENTRY,
             hook_cannot_fire_at_ped as *const () as usize,
             &ORIG_CANNOT_FIRE,
-        ));
-        ok += u32::from(place(
-            base,
-            "IsFriendlyTarget",
-            IS_FRIENDLY_TARGET_RVA,
-            &IS_FRIENDLY_TARGET_ENTRY,
-            hook_is_friendly_target as *const () as usize,
-            &ORIG_IS_FRIENDLY,
         ));
         ok += u32::from(place(
             base,
@@ -1094,19 +1305,11 @@ pub fn install(base: usize) {
         ));
         ok += u32::from(place(
             base,
-            "IsProtectedTarget",
-            IS_PROTECTED_TARGET_RVA,
-            &IS_PROTECTED_TARGET_ENTRY,
-            hook_is_protected_target as *const () as usize,
-            &ORIG_IS_PROTECTED_TARGET,
-        ));
-        ok += u32::from(place(
-            base,
-            "IsAllyTarget",
-            IS_ALLY_TARGET_RVA,
-            &IS_ALLY_TARGET_ENTRY,
-            hook_is_ally_target as *const () as usize,
-            &ORIG_IS_ALLY_TARGET,
+            "SetCompanionInvincible",
+            SET_COMPANION_INVINCIBLE_RVA,
+            &SET_COMPANION_INVINCIBLE_ENTRY,
+            hook_set_companion_invincible as *const () as usize,
+            &ORIG_SET_COMPANION_INVINCIBLE,
         ));
         ok += u32::from(place(
             base,
@@ -1116,10 +1319,182 @@ pub fn install(base: usize) {
             hook_lock_on_score as *const () as usize,
             &ORIG_LOCK_ON_SCORE,
         ));
+        ok += u32::from(place(
+            base,
+            "LockOnScore_Pool",
+            LOCK_ON_SCORE_POOL_RVA,
+            &LOCK_ON_SCORE_ENTRY,
+            hook_lock_on_score_pool as *const () as usize,
+            &ORIG_LOCK_ON_SCORE_POOL,
+        ));
+        ok += u32::from(place(
+            base,
+            "LockOnScore_Sec",
+            LOCK_ON_SCORE_SEC_RVA,
+            &LOCK_ON_SCORE_ENTRY,
+            hook_lock_on_score_sec as *const () as usize,
+            &ORIG_LOCK_ON_SCORE_SEC,
+        ));
+        ok += u32::from(place(
+            base,
+            "LockOnIsThreat",
+            LOCK_ON_IS_THREAT_RVA,
+            &LOCK_ON_IS_THREAT_ENTRY,
+            hook_lock_on_is_threat as *const () as usize,
+            &ORIG_LOCK_ON_IS_THREAT,
+        ));
+        ok += u32::from(place_call_site(
+            base,
+            "GraderIsFriendly",
+            GRADER_IS_FRIENDLY_CALLSITE_RVA,
+            &GRADER_IS_FRIENDLY_CALLSITE_OLD,
+            hook_grader_is_friendly_site as *const () as usize,
+        ));
+        ok += u32::from(place(
+            base,
+            "FindWeaponSafetyBlockedTarget",
+            FIND_WEAPON_SAFETY_BLOCKED_TARGET_RVA,
+            &FIND_WEAPON_SAFETY_BLOCKED_TARGET_ENTRY,
+            hook_find_weapon_safety_blocked_target as *const () as usize,
+            &ORIG_FIND_WEAPON_SAFETY_BLOCKED_TARGET,
+        ));
+        ok += u32::from(place(
+            base,
+            "LockOnFriendlyFilter",
+            LOCK_ON_FRIENDLY_FILTER_RVA,
+            &LOCK_ON_FRIENDLY_FILTER_ENTRY,
+            hook_lock_on_friendly_filter as *const () as usize,
+            &ORIG_LOCK_ON_FRIENDLY_FILTER,
+        ));
+        ok += u32::from(place(
+            base,
+            "GunTaskFriendlyGate",
+            GUN_TASK_FRIENDLY_GATE_RVA,
+            &GUN_TASK_FRIENDLY_GATE_ENTRY,
+            hook_gun_task_friendly_gate as *const () as usize,
+            &ORIG_GUN_TASK_FRIENDLY_GATE,
+        ));
+        ok += u32::from(place(
+            base,
+            "CanFireFriendlyGate",
+            CAN_FIRE_FRIENDLY_GATE_RVA,
+            &CAN_FIRE_FRIENDLY_GATE_ENTRY,
+            hook_can_fire_friendly_gate as *const () as usize,
+            &ORIG_CAN_FIRE_FRIENDLY_GATE,
+        ));
+        ok += u32::from(place_call_site(
+            base,
+            "FireAimAssistIsFriendly",
+            FIRE_AIM_ASSIST_IS_FRIENDLY_CALLSITE_RVA,
+            &FIRE_AIM_ASSIST_IS_FRIENDLY_CALLSITE_OLD,
+            hook_fire_aim_assist_is_friendly_site as *const () as usize,
+        ));
+        ok += u32::from(place(
+            base,
+            "SetCompanionProofs",
+            SET_COMPANION_PROOFS_RVA,
+            &SET_COMPANION_PROOFS_ENTRY,
+            hook_set_companion_proofs as *const () as usize,
+            &ORIG_SET_COMPANION_PROOFS,
+        ));
+        ok += u32::from(place(
+            base,
+            "CanBulletCollideWithEntity",
+            CAN_BULLET_COLLIDE_RVA,
+            &CAN_BULLET_COLLIDE_ENTRY,
+            hook_can_bullet_collide as *const () as usize,
+            &ORIG_CAN_BULLET_COLLIDE,
+        ));
+        ok += u32::from(place(
+            base,
+            "BulletHitPredicate1",
+            BULLET_HIT_PREDICATE1_RVA,
+            &BULLET_HIT_PREDICATE1_ENTRY,
+            hook_bullet_hit_predicate1 as *const () as usize,
+            &ORIG_BULLET_HIT_PREDICATE1,
+        ));
+        ok += u32::from(place(
+            base,
+            "CanBulletDamageEntity",
+            CAN_BULLET_DAMAGE_ENTITY_RVA,
+            &CAN_BULLET_DAMAGE_ENTITY_ENTRY,
+            hook_can_bullet_damage_entity as *const () as usize,
+            &ORIG_CAN_BULLET_DAMAGE_ENTITY,
+        ));
+        ok += u32::from(place(
+            base,
+            "CanEntityTakeDamage",
+            CAN_ENTITY_TAKE_DAMAGE_RVA,
+            &CAN_ENTITY_TAKE_DAMAGE_ENTRY,
+            hook_can_entity_take_damage as *const () as usize,
+            &ORIG_CAN_ENTITY_TAKE_DAMAGE,
+        ));
+        ok += u32::from(place(
+            base,
+            "CWeaponDamageEvent::Apply",
+            WEAPON_DAMAGE_EVENT_APPLY_RVA,
+            &WEAPON_DAMAGE_EVENT_APPLY_ENTRY,
+            hook_weapon_damage_event_apply as *const () as usize,
+            &ORIG_WEAPON_DAMAGE_EVENT_APPLY,
+        ));
+        ok += u32::from(place(
+            base,
+            "IsTargetingBlocked",
+            IS_TARGETING_BLOCKED_RVA,
+            &IS_TARGETING_BLOCKED_ENTRY,
+            hook_is_targeting_blocked as *const () as usize,
+            &ORIG_IS_TARGETING_BLOCKED,
+        ));
+        ok += u32::from(place(
+            base,
+            "CanFireWeapon",
+            CAN_FIRE_WEAPON_RVA,
+            &CAN_FIRE_WEAPON_ENTRY,
+            hook_can_fire_weapon as *const () as usize,
+            &ORIG_CAN_FIRE_WEAPON,
+        ));
+        ok += u32::from(place(
+            base,
+            "CanFireAtVehicle",
+            CAN_FIRE_AT_VEHICLE_RVA,
+            &CAN_FIRE_AT_VEHICLE_ENTRY,
+            hook_can_fire_at_vehicle as *const () as usize,
+            &ORIG_CAN_FIRE_AT_VEHICLE,
+        ));
+        ok += u32::from(place(
+            base,
+            "ApplyHealthConfig",
+            APPLY_HEALTH_CONFIG_RVA,
+            &APPLY_HEALTH_CONFIG_ENTRY,
+            hook_apply_health_config as *const () as usize,
+            &ORIG_APPLY_HEALTH_CONFIG,
+        ));
+        ok += u32::from(place(
+            base,
+            "SetEntityProofBit",
+            SET_ENTITY_PROOF_BIT_RVA,
+            &SET_ENTITY_PROOF_BIT_ENTRY,
+            hook_set_entity_proof_bit as *const () as usize,
+            &ORIG_SET_ENTITY_PROOF_BIT,
+        ));
+        let aim_friendly_hooks: [usize; 9] = [
+            hook_aim_friendly_site_0 as *const () as usize,
+            hook_aim_friendly_site_1 as *const () as usize,
+            hook_aim_friendly_site_2 as *const () as usize,
+            hook_aim_friendly_site_3 as *const () as usize,
+            hook_aim_friendly_site_4 as *const () as usize,
+            hook_aim_friendly_site_5 as *const () as usize,
+            hook_aim_friendly_site_6 as *const () as usize,
+            hook_aim_friendly_site_7 as *const () as usize,
+            hook_aim_friendly_site_8 as *const () as usize,
+        ];
+        for (i, (rva, old, name)) in AIM_FRIENDLY_CALLSITES.iter().enumerate() {
+            ok += u32::from(place_call_site(base, name, *rva, old, aim_friendly_hooks[i]));
+        }
         PATCHES_READY.store(true, Ordering::Release);
         apply_patches();
         tracing::info!(
-            "mod: freeroam: FREE_COMBAT hooks placed ({ok}/43) + 2 live patches, on={free_combat}, steal_any_car={steal_any_car}, kill_allies={kill_allies}, kill_essential={kill_essential}"
+            "mod: freeroam: FREE_COMBAT hooks placed ({ok}/70) + 1 live patch, on={free_combat}, steal_any_car={steal_any_car}, kill_allies={kill_allies}, kill_essential={kill_essential}"
         );
     }
 }
@@ -1674,16 +2049,94 @@ unsafe fn is_essential_ped(base: usize, player_hint: usize, target: usize) -> bo
     false
 }
 
+/// Strips combat/bullet/invincible/pass-through proofs on `CDamageProofsComponent` (`comp_0x4f`:
+/// `+0x10`, `+0x14`, `+0x18`) and bullet-ignore / damage-abort `CPedFlags` (`+0x4a/+0xd6 & 2`,
+/// `+0x6a/+0xf6 & 4`) on a live non-essential ped. Returns `(old_f10, old_f14, old_f18)`.
+unsafe fn clear_ped_proofs_and_bullet_flags(base: usize, entity_id: u32) -> (u32, u32, u32) {
+    if unsafe { is_local_player_id(base, entity_id) } {
+        return (0, 0, 0);
+    }
+    let get_proofs: extern "C" fn(u32) -> usize =
+        unsafe { std::mem::transmute(base + GET_DAMAGE_PROOFS_COMP_RVA) };
+    let dmg_comp = get_proofs(entity_id);
+    let mut old_f10 = 0u32;
+    let mut old_f14 = 0u32;
+    let mut old_f18 = 0u32;
+    if dmg_comp != 0 {
+        unsafe {
+            old_f10 = rd::<u32>(dmg_comp + 0x10);
+            old_f14 = rd::<u32>(dmg_comp + 0x14);
+            old_f18 = rd::<u32>(dmg_comp + 0x18);
+            if (old_f10 & CLEARABLE_PROOF_BITS) != 0 {
+                wr::<u32>(dmg_comp + 0x10, old_f10 & !CLEARABLE_PROOF_BITS);
+            }
+            if (old_f14 & CLEARABLE_PROOF_BITS) != 0 {
+                wr::<u32>(dmg_comp + 0x14, old_f14 & !CLEARABLE_PROOF_BITS);
+            }
+            if old_f18 == 1 || old_f18 == 2 {
+                wr::<u32>(dmg_comp + 0x18, 0);
+            }
+            if ((old_f10 | old_f14) & CLEARABLE_PROOF_BITS) != 0 || old_f18 == 1 || old_f18 == 2 {
+                log_once(
+                    81,
+                    entity_id & 0x1ffff,
+                    format_args!(
+                        "cleared comp_0x4f proofs on NPC (entity_id={entity_id:#x}, f10={old_f10:#x}, f14={old_f14:#x}, f18={old_f18})"
+                    ),
+                );
+            }
+        }
+    }
+    let get_pf: extern "C" fn(u32) -> usize =
+        unsafe { std::mem::transmute(base + GET_PED_FLAGS_COMP_RVA) };
+    let pf = get_pf(entity_id);
+    if pf != 0 {
+        unsafe {
+            let b4a: u8 = rd(pf + 0x4a);
+            let bd6: u8 = rd(pf + 0xd6);
+            let b6a: u8 = rd(pf + 0x6a);
+            let bf6: u8 = rd(pf + 0xf6);
+            if ((b4a | bd6) & 2) != 0 || ((b6a | bf6) & 4) != 0 {
+                if (b4a & 2) != 0 {
+                    wr::<u8>(pf + 0x4a, b4a & !2);
+                }
+                if (bd6 & 2) != 0 {
+                    wr::<u8>(pf + 0xd6, bd6 & !2);
+                }
+                if (b6a & 4) != 0 {
+                    wr::<u8>(pf + 0x6a, b6a & !4);
+                }
+                if (bf6 & 4) != 0 {
+                    wr::<u8>(pf + 0xf6, bf6 & !4);
+                }
+                log_once(
+                    82,
+                    entity_id & 0x1ffff,
+                    format_args!(
+                        "cleared bullet-ignore CPedFlags on NPC (entity_id={entity_id:#x}, b4a={b4a:#x}, bd6={bd6:#x}, b6a={b6a:#x}, bf6={bf6:#x})"
+                    ),
+                );
+            }
+        }
+    }
+    (old_f10, old_f14, old_f18)
+}
+
 /// Clears `CHealthData::m_bInvincible` (`+0x89`/`+0x88`), unlocks all encrypted health
-/// reserve masks via `0x14597ffa0`, and (under `KILL_ESSENTIAL`) strips companion anti-death
-/// locks (`0x144bbc750(hd, hc, 0)`, damage proofs `0x1457638a0(comp, 0)`, and ped flag `0x1cf`).
-unsafe fn clear_npc_invincibility(base: usize, entity: usize) {
+/// reserve masks via `0x14597ffa0`, clears `comp_0x4f` proofs and bullet-ignore `CPedFlags`,
+/// and (under `KILL_ESSENTIAL`/`KILL_ALLIES`) strips companion anti-death locks
+/// (`0x144bbc750(hd, hc, 0)`, damage proofs `0x1457638a0(comp, 0)`, and ped flag `0x1cf`).
+unsafe fn clear_npc_invincibility(base: usize, entity: usize) -> (u32, u32, u32) {
     let entity_id: u32 = unsafe { rd(entity + ENTITY_ID_OFF) };
+    if unsafe { is_local_player_id(base, entity_id) } {
+        return (0, 0, 0);
+    }
+    let old_proofs @ (old_f10, _, _) = unsafe { clear_ped_proofs_and_bullet_flags(base, entity_id) };
     let get_health: extern "C" fn(u32) -> usize =
         unsafe { std::mem::transmute(base + GET_HEALTH_COMP_RVA) };
     let hc = get_health(entity_id);
     if hc == 0 {
-        return;
+        return old_proofs;
     }
     unsafe {
         let f17: u8 = rd(hc + 0x17);
@@ -1701,8 +2154,9 @@ unsafe fn clear_npc_invincibility(base: usize, entity: usize) {
                     format_args!("cleared invincibility on NPC (entity_id={entity_id:#x})"),
                 );
             }
-            let kill_essential = KILL_ESSENTIAL.load(Ordering::Relaxed);
-            let first_unlock = if kill_essential {
+            let strip_companion_locks =
+                KILL_ESSENTIAL.load(Ordering::Relaxed) || KILL_ALLIES.load(Ordering::Relaxed);
+            let first_unlock = if strip_companion_locks {
                 let mut g = UNLOCKED_RESERVE_IDS.lock().unwrap_or_else(|e| e.into_inner());
                 let set = g.get_or_insert_with(HashSet::new);
                 if set.len() >= 4096 {
@@ -1714,53 +2168,54 @@ unsafe fn clear_npc_invincibility(base: usize, entity: usize) {
             };
             let has_owner = rd::<usize>(hdata + 0xd20) != 0;
             let mut had_death_lock = false;
-            if kill_essential && has_owner {
-                let hc14: u32 = rd(hc + 0x14);
-                let can_die: u8 = rd(hdata + 0x124);
-                let h_b0: i32 = rd(hdata + 0xb0);
-                let h_b4: i32 = rd(hdata + 0xb4);
-                had_death_lock = (hc14 & 0x0200_0000) != 0 || can_die == 0 || h_b4 < 6;
-                let get_proofs: extern "C" fn(u32) -> usize =
-                    std::mem::transmute(base + GET_DAMAGE_PROOFS_COMP_RVA);
-                let dmg_comp = get_proofs(entity_id);
-                let dmg_flags: u32 = if dmg_comp != 0 { rd(dmg_comp + 0x10) } else { 0 };
-                let has_companion_proofs = (dmg_flags & 0x702) != 0;
-                if had_death_lock || has_companion_proofs || first_unlock {
-                    if has_companion_proofs {
-                        let set_proofs: extern "C" fn(usize, u8) =
-                            std::mem::transmute(base + SET_COMPANION_PROOFS_RVA);
-                        set_proofs(dmg_comp, 0);
-                    }
-                    let orig_addr = ORIG_HEALTH_SET_COMPANION_INVINCIBLE.load(Ordering::Acquire);
-                    let set_comp_inv: extern "C" fn(usize, usize, u8) = std::mem::transmute(
-                        if orig_addr != 0 {
-                            orig_addr
-                        } else {
-                            base + HEALTH_SET_COMPANION_INVINCIBLE_RVA
-                        },
-                    );
-                    set_comp_inv(hdata, hc, 0);
-                    let forced_can_die = if rd::<u8>(hdata + 0x124) == 0
-                        && !is_local_player_id(base, entity_id)
-                    {
-                        wr::<u8>(hdata + 0x124, 1);
-                        true
-                    } else {
-                        false
-                    };
-                    let set_ped_flag: extern "C" fn(usize, u32, u8) =
-                        std::mem::transmute(base + SET_PED_CONFIG_FLAG_RVA);
-                    set_ped_flag(entity, 0x1cf, 0);
-                    if had_death_lock || has_companion_proofs || forced_can_die {
-                        log_once(
-                            72,
-                            entity_id & 0x1ffff,
-                            format_args!(
-                                "cleared companion anti-death locks on NPC (entity_id={entity_id:#x}, hc14_bit25={}, can_die={can_die}, forced_can_die={forced_can_die}, h_b0={h_b0}, h_b4={h_b4}, dmg_flags={dmg_flags:#x})",
-                                (hc14 & 0x0200_0000) != 0,
-                            ),
+            if has_owner {
+                let has_companion_proofs = (old_f10 & 0x702) != 0;
+                if strip_companion_locks {
+                    let hc14: u32 = rd(hc + 0x14);
+                    let can_die: u8 = rd(hdata + 0x124);
+                    let h_b0: i32 = rd(hdata + 0xb0);
+                    let h_b4: i32 = rd(hdata + 0xb4);
+                    had_death_lock = (hc14 & 0x0200_0000) != 0 || can_die == 0 || h_b4 < 6;
+                    if had_death_lock || has_companion_proofs || first_unlock {
+                        let orig_addr = ORIG_HEALTH_SET_COMPANION_INVINCIBLE.load(Ordering::Acquire);
+                        let set_comp_inv: extern "C" fn(usize, usize, u8) = std::mem::transmute(
+                            if orig_addr != 0 {
+                                orig_addr
+                            } else {
+                                base + HEALTH_SET_COMPANION_INVINCIBLE_RVA
+                            },
                         );
+                        set_comp_inv(hdata, hc, 0);
+                        let forced_can_die = if rd::<u8>(hdata + 0x124) == 0
+                            && !is_local_player_id(base, entity_id)
+                        {
+                            wr::<u8>(hdata + 0x124, 1);
+                            true
+                        } else {
+                            false
+                        };
+                        let set_ped_flag: extern "C" fn(usize, u32, u8) =
+                            std::mem::transmute(base + SET_PED_CONFIG_FLAG_RVA);
+                        set_ped_flag(entity, 0x1cf, 0);
+                        if had_death_lock || has_companion_proofs || forced_can_die {
+                            log_once(
+                                72,
+                                entity_id & 0x1ffff,
+                                format_args!(
+                                    "cleared companion anti-death locks on NPC (entity_id={entity_id:#x}, hc14_bit25={}, can_die={can_die}, forced_can_die={forced_can_die}, h_b0={h_b0}, h_b4={h_b4}, dmg_flags={old_f10:#x})",
+                                    (hc14 & 0x0200_0000) != 0,
+                                ),
+                            );
+                        }
                     }
+                } else if has_companion_proofs {
+                    log_once(
+                        72,
+                        entity_id & 0x1ffff,
+                        format_args!(
+                            "cleared companion damage proofs on NPC (entity_id={entity_id:#x}, dmg_flags={old_f10:#x})"
+                        ),
+                    );
                 }
             }
             if (was_invinc || had_death_lock || first_unlock) && has_owner {
@@ -1770,6 +2225,7 @@ unsafe fn clear_npc_invincibility(base: usize, entity: usize) {
             }
         }
     }
+    old_proofs
 }
 
 extern "C" fn hook_get_weapon_block_reason(ped: usize) -> u32 {
@@ -1904,38 +2360,6 @@ extern "C" fn hook_cannot_fire_at_ped(player: usize, target: usize, check_trait:
     0
 }
 
-extern "C" fn hook_is_friendly_target(targeting: usize, target: usize) -> u8 {
-    // Live switch (Mod Settings): off = the game's own function, untouched.
-    if !FREE_COMBAT_ON.load(Ordering::Relaxed) {
-        let o: extern "C" fn(usize, usize) -> u8 = unsafe { std::mem::transmute(ORIG_IS_FRIENDLY.load(Ordering::Acquire)) };
-        return o(targeting, target);
-    }
-    let orig: extern "C" fn(usize, usize) -> u8 =
-        unsafe { std::mem::transmute(ORIG_IS_FRIENDLY.load(Ordering::Acquire)) };
-    let res = orig(targeting, target);
-    if res == 0 || target == 0 {
-        return res;
-    }
-    if unsafe { rd::<u8>(target + ENTITY_TYPE_OFF) } != ENTITY_TYPE_PED {
-        return res;
-    }
-    let base = BASE.load(Ordering::Acquire);
-    let player = if targeting != 0 {
-        unsafe { rd::<usize>(targeting + 0x108) }
-    } else {
-        0
-    };
-    if unsafe { is_essential_ped(base, player, target) } {
-        return res;
-    }
-    log_once(
-        17,
-        unsafe { rd::<u32>(target + ENTITY_ID_OFF) } & 0x1ffff,
-        format_args!("unblocked friendly-target reticle guard for non-essential NPC"),
-    );
-    0
-}
-
 extern "C" fn hook_is_entity_immune(entity: usize, dmg_event: usize) -> u8 {
     // Live switch (Mod Settings): off = the game's own function, untouched.
     if !FREE_COMBAT_ON.load(Ordering::Relaxed) {
@@ -1944,9 +2368,12 @@ extern "C" fn hook_is_entity_immune(entity: usize, dmg_event: usize) -> u8 {
     }
     let base = BASE.load(Ordering::Acquire);
     if entity != 0 && unsafe { rd::<u8>(entity + ENTITY_TYPE_OFF) } == ENTITY_TYPE_PED {
-        if !unsafe { is_essential_ped(base, 0, entity) } {
+        let entity_id: u32 = unsafe { rd(entity + ENTITY_ID_OFF) };
+        let is_dead: extern "C" fn(u32) -> u8 =
+            unsafe { std::mem::transmute(base + IS_DEAD_OR_DYING_RVA) };
+        // Corpse parity: let dead/dying peds pass through the game's original IsEntityImmune.
+        if is_dead(entity_id) == 0 && !unsafe { is_essential_ped(base, 0, entity) } {
             if KILL_ESSENTIAL.load(Ordering::Relaxed) {
-                let entity_id: u32 = unsafe { rd(entity + ENTITY_ID_OFF) };
                 let protag = unsafe { is_protagonist_ped(base, entity) };
                 let player = unsafe { local_player_ped(base) };
                 let in_grp = unsafe { is_in_player_group(base, player, entity) };
@@ -2035,9 +2462,7 @@ extern "C" fn hook_can_be_damaged(entity: usize) -> u8 {
         let is_dead: extern "C" fn(u32) -> u8 =
             unsafe { std::mem::transmute(base + IS_DEAD_OR_DYING_RVA) };
         if is_dead(entity_id) == 0 && !unsafe { is_essential_ped(base, 0, entity) } {
-            if KILL_ESSENTIAL.load(Ordering::Relaxed) {
-                unsafe { clear_npc_invincibility(base, entity) };
-            }
+            unsafe { clear_npc_invincibility(base, entity) };
             log_once(
                 20,
                 entity_id & 0x1ffff,
@@ -3360,21 +3785,22 @@ unsafe fn local_player_targeting_10b0(base: usize) -> (usize, usize) {
     (player, unsafe { rd(pi + 0x10b0) })
 }
 
-/// Returns true if the current aim/lock target on `[CPlayerInfo + 0x10b0]` (`+0xf80`, else
-/// `+0x4e0`) is an essential ped that must remain protected.
+/// Returns true if the current aim/lock target on `[CPlayerInfo + 0x10b0]` (`+0xf70`, `+0xf80`,
+/// or `+0x4e0`) is an essential ped that must remain protected.
 unsafe fn targeting_aims_at_essential_ped(base: usize, player: usize, targeting: usize) -> bool {
-    if targeting == 0 {
+    if targeting == 0 || KILL_ESSENTIAL.load(Ordering::Relaxed) {
         return false;
     }
-    let t_f80: usize = unsafe { rd(targeting + 0xf80) };
-    let target = if t_f80 != 0 {
-        t_f80
-    } else {
-        unsafe { rd(targeting + 0x4e0) }
-    };
-    target != 0
-        && unsafe { rd::<u8>(target + ENTITY_TYPE_OFF) } == ENTITY_TYPE_PED
-        && unsafe { is_essential_ped(base, player, target) }
+    for off in [0xf70usize, 0xf80usize, 0x4e0usize] {
+        let target: usize = unsafe { rd(targeting + off) };
+        if target != 0
+            && unsafe { rd::<u8>(target + ENTITY_TYPE_OFF) } == ENTITY_TYPE_PED
+            && unsafe { is_essential_ped(base, player, target) }
+        {
+            return true;
+        }
+    }
+    false
 }
 
 extern "C" fn hook_targeting_update_locks(this: usize, pos_a: usize, pos_b: usize) {
@@ -3399,21 +3825,27 @@ extern "C" fn hook_targeting_update_locks(this: usize, pos_a: usize, pos_b: usiz
         let f0: u8 = rd(this + 0x15f0);
         let f1: u8 = rd(this + 0x15f1);
         let f2: u8 = rd(this + 0x15f2);
-        let keep_f2 = f2 != 0 && targeting_aims_at_essential_ped(base, player, this);
-        if (f0 | f1 | f2) != 0 {
-            let key = (f0 as u32) | ((f1 as u32) << 8) | ((f2 as u32) << 16) | ((keep_f2 as u32) << 24);
+        let f3: u8 = rd(this + 0x15f3);
+        let keep_essential = (f2 | f3) != 0 && targeting_aims_at_essential_ped(base, player, this);
+        if (f0 | f1 | f2 | f3) != 0 {
+            let key = (f0 as u32)
+                | ((f1 as u32) << 8)
+                | ((f2 as u32) << 16)
+                | ((f3 as u32) << 24)
+                | if keep_essential { 0x8000_0000 } else { 0 };
             log_once(
                 58,
                 key,
                 format_args!(
-                    "cleared player targeting zone locks (+0x15f0..+0x15f2 = [{f0}, {f1}, {f2}], keep_f2_essential={keep_f2})"
+                    "cleared player targeting zone/safety locks (+0x15f0..+0x15f3 = [{f0}, {f1}, {f2}, {f3}], keep_essential={keep_essential})"
                 ),
             );
         }
         wr::<u8>(this + 0x15f0, 0);
         wr::<u8>(this + 0x15f1, 0);
-        if !keep_f2 {
+        if !keep_essential {
             wr::<u8>(this + 0x15f2, 0);
+            wr::<u8>(this + 0x15f3, 0);
         }
     }
 }
@@ -3471,29 +3903,44 @@ extern "C" fn hook_can_fire_at_entity(attacker: usize, weapon_info: usize, targe
     if !unsafe { is_local_player_id(base, attacker_id) } {
         return res;
     }
-    if unsafe { rd::<u8>(target + ENTITY_TYPE_OFF) } != ENTITY_TYPE_PED {
+    let target_type = unsafe { rd::<u8>(target + ENTITY_TYPE_OFF) };
+    if target_type != ENTITY_TYPE_PED {
+        if res == 0 && target_type != ENTITY_TYPE_VEHICLE {
+            let target_id: u32 = unsafe { rd(target + ENTITY_ID_OFF) };
+            log_once(
+                60,
+                (target_type as u32) << 24 | (target_id & 0x1ffff),
+                format_args!(
+                    "allowed CanFireAtEntity for non-ped entity (type={target_type}, entity_id={target_id:#x})"
+                ),
+            );
+            return 1;
+        }
         return res;
     }
     let target_id: u32 = unsafe { rd(target + ENTITY_ID_OFF) };
-    let is_dead: extern "C" fn(u32) -> u8 =
-        unsafe { std::mem::transmute(base + IS_DEAD_OR_DYING_RVA) };
-    if is_dead(target_id) != 0 || unsafe { is_essential_ped(base, attacker, target) } {
+    if unsafe { is_essential_ped(base, attacker, target) } {
         return res;
     }
-    if KILL_ESSENTIAL.load(Ordering::Relaxed) {
-        // Eagerly clear script invincibility and pre-locked health reserves as soon as the
-        // player aims at a live target (throttled inside clear_npc_invincibility).
+    let is_dead: extern "C" fn(u32) -> u8 =
+        unsafe { std::mem::transmute(base + IS_DEAD_OR_DYING_RVA) };
+    let dead = is_dead(target_id) != 0;
+    if !dead {
+        // Eagerly clear script invincibility, bullet/damage proofs (`CLEARABLE_PROOF_BITS`), and
+        // companion anti-death locks / reserves as soon as the player aims at a live unlocked target.
         unsafe { clear_npc_invincibility(base, target) };
-        let protag = unsafe { is_protagonist_ped(base, target) };
-        let in_grp = unsafe { is_in_player_group(base, attacker, target) };
-        if protag || in_grp {
-            log_once(
-                65,
-                (target_id & 0x1ffff) | ((res as u32) << 20),
-                format_args!(
-                    "aiming at essential NPC under KILL_ESSENTIAL (entity_id={target_id:#x}, protag={protag}, in_grp={in_grp}, orig_can_fire={res})"
-                ),
-            );
+        if KILL_ESSENTIAL.load(Ordering::Relaxed) {
+            let protag = unsafe { is_protagonist_ped(base, target) };
+            let in_grp = unsafe { is_in_player_group(base, attacker, target) };
+            if protag || in_grp {
+                log_once(
+                    65,
+                    (target_id & 0x1ffff) | ((res as u32) << 20),
+                    format_args!(
+                        "aiming at essential NPC under KILL_ESSENTIAL (entity_id={target_id:#x}, protag={protag}, in_grp={in_grp}, orig_can_fire={res})"
+                    ),
+                );
+            }
         }
     }
     if res != 0 {
@@ -3501,8 +3948,10 @@ extern "C" fn hook_can_fire_at_entity(attacker: usize, weapon_info: usize, targe
     }
     log_once(
         60,
-        target_id & 0x1ffff,
-        format_args!("allowed CanFireAtEntity for live non-essential NPC (entity_id={target_id:#x})"),
+        (target_id & 0x1ffff) | ((dead as u32) << 20),
+        format_args!(
+            "allowed CanFireAtEntity for non-essential NPC (entity_id={target_id:#x}, dead={dead})"
+        ),
     );
     1
 }
@@ -3738,113 +4187,974 @@ extern "C" fn hook_health_set_companion_invincible(hdata: usize, hc: usize, invi
     orig(hdata, hc, invincible);
 }
 
-fn targeting_ped_guard(
-    orig_slot: &AtomicUsize,
-    targeting: usize,
-    target: usize,
-    tag: u8,
-    label: &str,
-) -> u8 {
-    let orig: extern "C" fn(usize, usize) -> u8 =
-        unsafe { std::mem::transmute(orig_slot.load(Ordering::Acquire)) };
-    let res = orig(targeting, target);
-    if res == 0 || target == 0 {
-        return res;
-    }
-    if unsafe { rd::<u8>(target + ENTITY_TYPE_OFF) } != ENTITY_TYPE_PED {
-        return res;
-    }
-    let base = BASE.load(Ordering::Acquire);
-    let player = if targeting != 0 {
-        unsafe { rd::<usize>(targeting + 0x108) }
-    } else {
-        0
-    };
-    if unsafe { is_essential_ped(base, player, target) } {
-        return res;
-    }
-    let entity_id: u32 = unsafe { rd(target + ENTITY_ID_OFF) };
-    log_once(
-        tag,
-        entity_id & 0x1ffff,
-        format_args!("unblocked {label} for NPC (entity_id={entity_id:#x})"),
-    );
-    0
-}
-
-extern "C" fn hook_is_protected_target(targeting: usize, target: usize) -> u8 {
+extern "C" fn hook_set_companion_invincible(slot: u32, vulnerable: u8) {
+    let orig: extern "C" fn(u32, u8) =
+        unsafe { std::mem::transmute(ORIG_SET_COMPANION_INVINCIBLE.load(Ordering::Acquire)) };
     // Live switch (Mod Settings): off = the game's own function, untouched.
     if !FREE_COMBAT_ON.load(Ordering::Relaxed) {
-        let o: extern "C" fn(usize, usize) -> u8 = unsafe { std::mem::transmute(ORIG_IS_PROTECTED_TARGET.load(Ordering::Acquire)) };
-        return o(targeting, target);
+        return orig(slot, vulnerable);
     }
-    targeting_ped_guard(
-        &ORIG_IS_PROTECTED_TARGET,
-        targeting,
-        target,
-        70,
-        "IsProtectedTarget (0x1427fc790)",
-    )
-}
-
-extern "C" fn hook_is_ally_target(targeting: usize, target: usize) -> u8 {
-    // Live switch (Mod Settings): off = the game's own function, untouched.
-    if !FREE_COMBAT_ON.load(Ordering::Relaxed) {
-        let o: extern "C" fn(usize, usize) -> u8 = unsafe { std::mem::transmute(ORIG_IS_ALLY_TARGET.load(Ordering::Acquire)) };
-        return o(targeting, target);
-    }
-    targeting_ped_guard(
-        &ORIG_IS_ALLY_TARGET,
-        targeting,
-        target,
-        71,
-        "IsAllyTarget (0x1427fca00)",
-    )
-}
-
-extern "C" fn hook_lock_on_score(targeting: usize, target: usize, flags_ptr: usize) -> f32 {
-    // Live switch (Mod Settings): off = the game's own function, untouched.
-    if !FREE_COMBAT_ON.load(Ordering::Relaxed) {
-        let o: extern "C" fn(usize, usize, usize) -> f32 = unsafe { std::mem::transmute(ORIG_LOCK_ON_SCORE.load(Ordering::Acquire)) };
-        return o(targeting, target, flags_ptr);
-    }
-    if KILL_ESSENTIAL.load(Ordering::Relaxed)
-        && target != 0
-        && unsafe { rd::<u8>(target + ENTITY_TYPE_OFF) } == ENTITY_TYPE_PED
-    {
+    if (vulnerable & 1) == 0 {
         let base = BASE.load(Ordering::Acquire);
-        let player = if targeting != 0 {
-            unsafe { rd::<usize>(targeting + 0x108) }
-        } else {
-            0
-        };
-        if !unsafe { is_essential_ped(base, player, target) } {
-            let target_id: u32 = unsafe { rd(target + ENTITY_ID_OFF) };
-            let get_pf: extern "C" fn(u32) -> usize =
-                unsafe { std::mem::transmute(base + GET_PED_FLAGS_COMP_RVA) };
-            let pf = get_pf(target_id);
-            if pf != 0 {
-                unsafe {
-                    let b79: u8 = rd(pf + 0x79);
-                    let b105: u8 = rd(pf + 0x105);
-                    if ((b79 | b105) & 0x10) != 0 {
-                        wr::<u8>(pf + 0x79, b79 & !0x10);
-                        wr::<u8>(pf + 0x105, b105 & !0x10);
-                        log_once(
-                            68,
-                            target_id & 0x1ffff,
-                            format_args!(
-                                "cleared untargetable CPedFlags bit 0x34c on NPC (entity_id={target_id:#x})"
-                            ),
-                        );
-                    }
+        let state_lookup: extern "C" fn(u32) -> usize =
+            unsafe { std::mem::transmute(base + COMPANION_STATE_LOOKUP_RVA) };
+        let state = state_lookup(slot);
+        if state != 0 && unsafe { rd::<u8>(state + 0xcb) } == 1 {
+            let slot_lookup: extern "C" fn(u32) -> usize =
+                unsafe { std::mem::transmute(base + COMPANION_SLOT_LOOKUP_RVA) };
+            let entry = slot_lookup(slot);
+            if entry != 0 {
+                let ped_ref: usize = unsafe { rd(entry + 0x38) };
+                let to_ped: extern "C" fn(usize) -> usize =
+                    unsafe { std::mem::transmute(base + COMPANION_ENTRY_TO_PED_RVA) };
+                let ped = to_ped(ped_ref);
+                if ped != 0
+                    && unsafe { rd::<u8>(ped + ENTITY_TYPE_OFF) } == ENTITY_TYPE_PED
+                    && !unsafe { is_essential_ped(base, 0, ped) }
+                {
+                    let entity_id: u32 = unsafe { rd(ped + ENTITY_ID_OFF) };
+                    log_once(
+                        73,
+                        entity_id & 0x1ffff,
+                        format_args!(
+                            "redirected SetCompanionInvincible 0x144bdfc80(slot={slot}, 0 -> 1) on NPC (entity_id={entity_id:#x})"
+                        ),
+                    );
+                    return orig(slot, 1);
                 }
             }
         }
     }
+    orig(slot, vulnerable);
+}
+
+/// Shared body for all three `LockOnScore` copies (`0x1427fe580`, `0x142802490`, `0x1428016a0`).
+/// Clears `CPedFlags` flag `0x34c` (`+0x79` / `+0x105` bit 4) on live non-essential peds in both
+/// `KILL_ESSENTIAL=0` and `=1` modes whenever `FREE_COMBAT_ON` is enabled. Reads the two flag
+/// bytes first before calling `is_essential_ped`, because copy #2 runs for every nearby ped per
+/// frame. `rec` is a pool record in copies #2/#3 and is NEVER dereferenced.
+fn lock_on_score_impl(
+    orig_slot: &AtomicUsize,
+    copy_idx: u8,
+    targeting: usize,
+    target: usize,
+    rec: usize,
+) -> f32 {
     let orig: extern "C" fn(usize, usize, usize) -> f32 =
-        unsafe { std::mem::transmute(ORIG_LOCK_ON_SCORE.load(Ordering::Acquire)) };
-    orig(targeting, target, flags_ptr)
+        unsafe { std::mem::transmute(orig_slot.load(Ordering::Acquire)) };
+    // Live switch (Mod Settings): off = the game's own function, untouched.
+    if !FREE_COMBAT_ON.load(Ordering::Relaxed) {
+        return orig(targeting, target, rec);
+    }
+    if target != 0 && unsafe { rd::<u8>(target + ENTITY_TYPE_OFF) } == ENTITY_TYPE_PED {
+        let base = BASE.load(Ordering::Acquire);
+        let target_id: u32 = unsafe { rd(target + ENTITY_ID_OFF) };
+        let get_pf: extern "C" fn(u32) -> usize =
+            unsafe { std::mem::transmute(base + GET_PED_FLAGS_COMP_RVA) };
+        let pf = get_pf(target_id);
+        if pf != 0 {
+            let b79: u8 = unsafe { rd(pf + 0x79) };
+            let b105: u8 = unsafe { rd(pf + 0x105) };
+            if ((b79 | b105) & 0x10) != 0 {
+                let is_dead: extern "C" fn(u32) -> u8 =
+                    unsafe { std::mem::transmute(base + IS_DEAD_OR_DYING_RVA) };
+                let player = if targeting != 0 {
+                    unsafe { rd::<usize>(targeting + 0x108) }
+                } else {
+                    0
+                };
+                if is_dead(target_id) == 0 && !unsafe { is_essential_ped(base, player, target) } {
+                    unsafe {
+                        wr::<u8>(pf + 0x79, b79 & !0x10);
+                        wr::<u8>(pf + 0x105, b105 & !0x10);
+                    }
+                    log_once(
+                        68,
+                        target_id & 0x1ffff,
+                        format_args!(
+                            "cleared untargetable CPedFlags bit 0x34c on NPC (copy={copy_idx}, entity_id={target_id:#x})"
+                        ),
+                    );
+                }
+            }
+        }
+    }
+    orig(targeting, target, rec)
+}
+
+extern "C" fn hook_lock_on_score(targeting: usize, target: usize, rec: usize) -> f32 {
+    lock_on_score_impl(&ORIG_LOCK_ON_SCORE, 1, targeting, target, rec)
+}
+
+extern "C" fn hook_lock_on_score_pool(targeting: usize, target: usize, rec: usize) -> f32 {
+    lock_on_score_impl(&ORIG_LOCK_ON_SCORE_POOL, 2, targeting, target, rec)
+}
+
+extern "C" fn hook_lock_on_score_sec(targeting: usize, target: usize, rec: usize) -> f32 {
+    lock_on_score_impl(&ORIG_LOCK_ON_SCORE_SEC, 3, targeting, target, rec)
+}
+
+/// Marks the current thread as inside lock-on threat grading (`0x1427fea40`) so the call-site
+/// redirect at `0x1416b23b3` affects only lock-on targeting and never AI threat grading.
+extern "C" fn hook_lock_on_is_threat(consider: u8, target: usize, player: usize) -> u8 {
+    let orig: extern "C" fn(u8, usize, usize) -> u8 =
+        unsafe { std::mem::transmute(ORIG_LOCK_ON_IS_THREAT.load(Ordering::Acquire)) };
+    if !FREE_COMBAT_ON.load(Ordering::Relaxed) {
+        return orig(consider, target, player);
+    }
+    let _guard = LockGradeGuard::enter();
+    orig(consider, target, player)
+}
+
+/// Call-site redirect at `0x1416b23b3` (inside threat grader `0x1416b2240` -> `0x144fe0120`).
+/// Returns `0` (not friendly) for live non-essential peds ONLY while `FREE_COMBAT_ON` and
+/// `IN_LOCK_GRADE` are active and the viewer is the local player, leaving all 258 other call
+/// sites of `0x144fe0120` untouched.
+extern "C" fn hook_grader_is_friendly_site(
+    target: usize,
+    viewer: usize,
+    a3: u8,
+    a4: u8,
+    a5: u8,
+    a6: u8,
+) -> u8 {
+    let base = BASE.load(Ordering::Acquire);
+    let real_fn: extern "C" fn(usize, usize, u8, u8, u8, u8) -> u8 =
+        unsafe { std::mem::transmute(base + IS_FRIENDLY_REL_RVA) };
+    let res = real_fn(target, viewer, a3, a4, a5, a6);
+    if !FREE_COMBAT_ON.load(Ordering::Relaxed) {
+        return res;
+    }
+    if res != 0
+        && IN_LOCK_GRADE.with(Cell::get)
+        && viewer != 0
+        && target != 0
+        && unsafe { rd::<u8>(target + ENTITY_TYPE_OFF) } == ENTITY_TYPE_PED
+    {
+        let viewer_id: u32 = unsafe { rd(viewer + ENTITY_ID_OFF) };
+        let target_id: u32 = unsafe { rd(target + ENTITY_ID_OFF) };
+        let is_dead: extern "C" fn(u32) -> u8 =
+            unsafe { std::mem::transmute(base + IS_DEAD_OR_DYING_RVA) };
+        if unsafe { is_local_player_id(base, viewer_id) }
+            && is_dead(target_id) == 0
+            && !unsafe { is_essential_ped(base, viewer, target) }
+        {
+            let same_grp_fn: extern "C" fn(u32, u32) -> u8 =
+                unsafe { std::mem::transmute(base + GRADER_SAME_GROUP_RVA) };
+            let same_grp = same_grp_fn(viewer_id, target_id);
+            log_once(
+                74,
+                target_id & 0x1ffff,
+                format_args!(
+                    "overrode threat-grader IsFriendly(1 -> 0) during lock-on (entity_id={target_id:#x}, same_group_0c60f00={same_grp})"
+                ),
+            );
+            return 0;
+        }
+    }
+    res
+}
+
+/// `0x14103b570`: `FindWeaponSafetyBlockedTarget(targeting) -> CPed*`.
+/// Returning `0` for unlocked non-essential peds lets `CPlayerTargeting::UpdateWeaponSafetyLock`
+/// (`0x14103b2f0`) cleanly clear `[targeting+0x15f3]`, `[weapon+0x11cc]`, and `[weapon+0x11cd]`
+/// via the game's own locked weapon path, and unblocks `0x1440f7920` (crosshair & auto-aim).
+extern "C" fn hook_find_weapon_safety_blocked_target(targeting: usize) -> usize {
+    let orig: extern "C" fn(usize) -> usize = unsafe {
+        std::mem::transmute(ORIG_FIND_WEAPON_SAFETY_BLOCKED_TARGET.load(Ordering::Acquire))
+    };
+    if !FREE_COMBAT_ON.load(Ordering::Relaxed) {
+        return orig(targeting);
+    }
+    let target = orig(targeting);
+    if target == 0 || targeting == 0 {
+        return target;
+    }
+    let base = BASE.load(Ordering::Acquire);
+    let player: usize = unsafe { rd(targeting + 8) };
+    if player == 0 || !unsafe { is_local_player_id(base, rd::<u32>(player + ENTITY_ID_OFF)) } {
+        return target;
+    }
+    let target_type = unsafe { rd::<u8>(target + ENTITY_TYPE_OFF) };
+    let target_id: u32 = unsafe { rd(target + ENTITY_ID_OFF) };
+    if target_type != ENTITY_TYPE_PED {
+        if KILL_ESSENTIAL.load(Ordering::Relaxed) || target_type != ENTITY_TYPE_VEHICLE {
+            log_once(
+                75,
+                (target_type as u32) << 24 | (target_id & 0x1ffff),
+                format_args!(
+                    "bypassed weapon safety lock 0x14103b570 on non-ped entity (type={target_type}, entity_id={target_id:#x})"
+                ),
+            );
+            return 0;
+        }
+        return target;
+    }
+    if !unsafe { is_essential_ped(base, player, target) } {
+        let protag = unsafe { is_protagonist_ped(base, target) };
+        let in_grp = unsafe { is_in_player_group(base, player, target) };
+        log_once(
+            75,
+            target_id & 0x1ffff,
+            format_args!(
+                "bypassed weapon safety lock 0x14103b570 on NPC (entity_id={target_id:#x}, protag={protag}, in_grp={in_grp})"
+            ),
+        );
+        return 0;
+    }
+    target
+}
+
+/// `0x142813110`: `LockOnFriendlyFilter(target) -> u8` (called by `0x142812990`, vtable `+0x180`
+/// on `CPlayerPedTargeting`). Allows live non-essential friendly/in-group peds to pass lock-on.
+extern "C" fn hook_lock_on_friendly_filter(target: usize) -> u8 {
+    let orig: extern "C" fn(usize) -> u8 =
+        unsafe { std::mem::transmute(ORIG_LOCK_ON_FRIENDLY_FILTER.load(Ordering::Acquire)) };
+    let res = orig(target);
+    if !FREE_COMBAT_ON.load(Ordering::Relaxed) || res != 0 || target == 0 {
+        return res;
+    }
+    let base = BASE.load(Ordering::Acquire);
+    if unsafe { rd::<u8>(target + ENTITY_TYPE_OFF) } != ENTITY_TYPE_PED {
+        return res;
+    }
+    let player = unsafe { local_player_ped(base) };
+    let target_id: u32 = unsafe { rd(target + ENTITY_ID_OFF) };
+    let is_dead: extern "C" fn(u32) -> u8 =
+        unsafe { std::mem::transmute(base + IS_DEAD_OR_DYING_RVA) };
+    if target != player
+        && is_dead(target_id) == 0
+        && !unsafe { is_essential_ped(base, player, target) }
+    {
+        let protag = unsafe { is_protagonist_ped(base, target) };
+        let in_grp = unsafe { is_in_player_group(base, player, target) };
+        log_once(
+            76,
+            target_id & 0x1ffff,
+            format_args!(
+                "unblocked lock-on friendly/group filter 0x142813110 for NPC (entity_id={target_id:#x}, protag={protag}, in_grp={in_grp})"
+            ),
+        );
+        return 1;
+    }
+    res
+}
+
+/// `0x1436f9a80`: `GunTaskFriendlyGate(task, ped) -> u8` (called by `0x1436f8300` & `0x1436f8800`
+/// for gun action `0xd8f68cc`). Bypasses the direct `IsFriendly` block (`0x139`) for live
+/// non-essential peds when `[targeting+0x15f0]` is clear.
+extern "C" fn hook_gun_task_friendly_gate(task: usize, ped: usize) -> u8 {
+    let orig: extern "C" fn(usize, usize) -> u8 =
+        unsafe { std::mem::transmute(ORIG_GUN_TASK_FRIENDLY_GATE.load(Ordering::Acquire)) };
+    let res = orig(task, ped);
+    if !FREE_COMBAT_ON.load(Ordering::Relaxed) || res == 0 || ped == 0 {
+        return res;
+    }
+    let base = BASE.load(Ordering::Acquire);
+    if !unsafe { is_local_player_id(base, rd::<u32>(ped + ENTITY_ID_OFF)) } {
+        return res;
+    }
+    let (_, targeting) = unsafe { local_player_targeting_10b0(base) };
+    if targeting == 0 || unsafe { rd::<u8>(targeting + 0x15f0) } != 0 {
+        return res;
+    }
+    let t_f80: usize = unsafe { rd(targeting + 0xf80) };
+    let target = if t_f80 != 0 {
+        t_f80
+    } else {
+        unsafe { rd(targeting + 0x4e0) }
+    };
+    if target != 0 && unsafe { rd::<u8>(target + ENTITY_TYPE_OFF) } == ENTITY_TYPE_PED {
+        let target_id: u32 = unsafe { rd(target + ENTITY_ID_OFF) };
+        let is_dead: extern "C" fn(u32) -> u8 =
+            unsafe { std::mem::transmute(base + IS_DEAD_OR_DYING_RVA) };
+        if is_dead(target_id) == 0 && !unsafe { is_essential_ped(base, ped, target) } {
+            let protag = unsafe { is_protagonist_ped(base, target) };
+            let in_grp = unsafe { is_in_player_group(base, ped, target) };
+            log_once(
+                77,
+                target_id & 0x1ffff,
+                format_args!(
+                    "bypassed gun-task IsFriendly gate 0x1436f9a80 for NPC (entity_id={target_id:#x}, protag={protag}, in_grp={in_grp})"
+                ),
+            );
+            return 0;
+        }
+    }
+    res
+}
+
+/// `0x140d1b470`: `CanFireFriendlyGate(ped) -> u8` (called at `0x140d1af63`).
+/// Bypasses only the direct `IsFriendly(ped, [targeting+0x4e0])` reject for live non-essential
+/// peds while still honoring VolumeLock bit 5 (`0x144f68bd0`) and `IsTargetingBlocked` (`0x140d1b500`).
+extern "C" fn hook_can_fire_friendly_gate(ped: usize) -> u8 {
+    let orig: extern "C" fn(usize) -> u8 =
+        unsafe { std::mem::transmute(ORIG_CAN_FIRE_FRIENDLY_GATE.load(Ordering::Acquire)) };
+    let res = orig(ped);
+    if !FREE_COMBAT_ON.load(Ordering::Relaxed) || res != 0 || ped == 0 {
+        return res;
+    }
+    let base = BASE.load(Ordering::Acquire);
+    let ped_id: u32 = unsafe { rd(ped + ENTITY_ID_OFF) };
+    if !unsafe { is_local_player_id(base, ped_id) } {
+        return res;
+    }
+    let (_, targeting) = unsafe { local_player_targeting_10b0(base) };
+    if targeting == 0 {
+        return res;
+    }
+    let target: usize = unsafe { rd(targeting + 0x4e0) };
+    if target != 0 && unsafe { rd::<u8>(target + ENTITY_TYPE_OFF) } == ENTITY_TYPE_PED {
+        let target_id: u32 = unsafe { rd(target + ENTITY_ID_OFF) };
+        let is_dead: extern "C" fn(u32) -> u8 =
+            unsafe { std::mem::transmute(base + IS_DEAD_OR_DYING_RVA) };
+        if is_dead(target_id) == 0 && !unsafe { is_essential_ped(base, ped, target) } {
+            let pos = Aligned16(unsafe { rd::<[u8; 16]>(ped + 0x70) });
+            let check_vl: extern "C" fn(*const [u8; 16], u32, u32) -> u8 =
+                unsafe { std::mem::transmute(base + VOLUMELOCK_CHECK_BIT_RVA) };
+            let is_tgt_blocked: extern "C" fn(usize) -> u8 =
+                unsafe { std::mem::transmute(base + IS_TARGETING_BLOCKED_WRAPPER_RVA) };
+            if check_vl(&pos.0, ped_id, 5) == 0 && is_tgt_blocked(ped) == 0 {
+                let protag = unsafe { is_protagonist_ped(base, target) };
+                let in_grp = unsafe { is_in_player_group(base, ped, target) };
+                log_once(
+                    78,
+                    target_id & 0x1ffff,
+                    format_args!(
+                        "bypassed CanFireFriendlyGate 0x140d1b470 for NPC (entity_id={target_id:#x}, protag={protag}, in_grp={in_grp})"
+                    ),
+                );
+                return 1;
+            }
+        }
+    }
+    res
+}
+
+/// Call-site redirect at `0x142528432` (inside `FireBullet` auto-aim helper `0x1425281c0` ->
+/// `0x144fe0120`, args `rcx=player`, `rdx=target`). Returns `0` (not friendly) for live
+/// non-essential peds when `FREE_COMBAT_ON` is active and the shooter is the local player.
+extern "C" fn hook_fire_aim_assist_is_friendly_site(
+    player: usize,
+    target: usize,
+    a3: u8,
+    a4: u8,
+    a5: u8,
+    a6: u8,
+) -> u8 {
+    let base = BASE.load(Ordering::Acquire);
+    let real_fn: extern "C" fn(usize, usize, u8, u8, u8, u8) -> u8 =
+        unsafe { std::mem::transmute(base + IS_FRIENDLY_REL_RVA) };
+    let res = real_fn(player, target, a3, a4, a5, a6);
+    if !FREE_COMBAT_ON.load(Ordering::Relaxed) || res == 0 || player == 0 || target == 0 {
+        return res;
+    }
+    if unsafe { rd::<u8>(target + ENTITY_TYPE_OFF) } == ENTITY_TYPE_PED {
+        let player_id: u32 = unsafe { rd(player + ENTITY_ID_OFF) };
+        let target_id: u32 = unsafe { rd(target + ENTITY_ID_OFF) };
+        let is_dead: extern "C" fn(u32) -> u8 =
+            unsafe { std::mem::transmute(base + IS_DEAD_OR_DYING_RVA) };
+        if unsafe { is_local_player_id(base, player_id) }
+            && is_dead(target_id) == 0
+            && !unsafe { is_essential_ped(base, player, target) }
+        {
+            let protag = unsafe { is_protagonist_ped(base, target) };
+            let in_grp = unsafe { is_in_player_group(base, player, target) };
+            log_once(
+                79,
+                target_id & 0x1ffff,
+                format_args!(
+                    "overrode FireBullet aim-assist IsFriendly(1 -> 0) for NPC (entity_id={target_id:#x}, protag={protag}, in_grp={in_grp})"
+                ),
+            );
+            return 0;
+        }
+    }
+    res
+}
+
+/// `0x1457638a0`: `SetCompanionProofs(dmg_comp, u8 enable)` — also tail-called directly by
+/// `DamageProofsComp::Attach` (`0x141490900`). Redirects `enable: 1 -> 0` for unlocked
+/// non-essential peds so companion damage proofs (`0x702`) are never applied on attach.
+extern "C" fn hook_set_companion_proofs(dmg_comp: usize, enable: u8) {
+    let orig: extern "C" fn(usize, u8) =
+        unsafe { std::mem::transmute(ORIG_SET_COMPANION_PROOFS.load(Ordering::Acquire)) };
+    if !FREE_COMBAT_ON.load(Ordering::Relaxed) {
+        return orig(dmg_comp, enable);
+    }
+    if enable != 0 && dmg_comp != 0 {
+        let base = BASE.load(Ordering::Acquire);
+        let owner: usize = unsafe { rd::<usize>(dmg_comp + 0x8) & !0xf };
+        if owner != 0
+            && unsafe { rd::<u8>(owner + ENTITY_TYPE_OFF) } == ENTITY_TYPE_PED
+            && !unsafe { is_essential_ped(base, 0, owner) }
+        {
+            let entity_id: u32 = unsafe { rd(owner + ENTITY_ID_OFF) };
+            log_once(
+                80,
+                entity_id & 0x1ffff,
+                format_args!(
+                    "redirected SetCompanionProofs 0x1457638a0(1 -> 0) on NPC (entity_id={entity_id:#x})"
+                ),
+            );
+            return orig(dmg_comp, 0);
+        }
+    }
+    orig(dmg_comp, enable);
+}
+
+/// `0x141ba2310`: `CanBulletCollideWithEntity(entity) -> u8`. Only 3 callers in the entire exe,
+/// all 3 are the gun-bullet hit gates (`0x1425668c0`, `0x142566100`, `0x145893c80`). Overrides
+/// `comp_0x4f` bit 11 (`0x800` bullet pass-through) for live non-essential peds.
+extern "C" fn hook_can_bullet_collide(entity: usize) -> u8 {
+    let orig: extern "C" fn(usize) -> u8 =
+        unsafe { std::mem::transmute(ORIG_CAN_BULLET_COLLIDE.load(Ordering::Acquire)) };
+    let res = orig(entity);
+    if !FREE_COMBAT_ON.load(Ordering::Relaxed) || res != 0 || entity == 0 {
+        return res;
+    }
+    let base = BASE.load(Ordering::Acquire);
+    if unsafe { rd::<u8>(entity + ENTITY_TYPE_OFF) } == ENTITY_TYPE_PED {
+        let entity_id: u32 = unsafe { rd(entity + ENTITY_ID_OFF) };
+        let is_dead: extern "C" fn(u32) -> u8 =
+            unsafe { std::mem::transmute(base + IS_DEAD_OR_DYING_RVA) };
+        if is_dead(entity_id) == 0 && !unsafe { is_essential_ped(base, 0, entity) } {
+            let (f10, f14, f18) = unsafe { clear_ped_proofs_and_bullet_flags(base, entity_id) };
+            log_once(
+                83,
+                entity_id & 0x1ffff,
+                format_args!(
+                    "overrode CanBulletCollideWithEntity 0x141ba2310(0 -> 1) on NPC (entity_id={entity_id:#x}, f10={f10:#x}, f14={f14:#x}, f18={f18})"
+                ),
+            );
+            return 1;
+        }
+    }
+    res
+}
+
+/// `0x1425668c0`: `BulletHitPredicate1(target, shooter, bullet_info, radius, pos, bound, mat, ammo) -> u8`
+/// inside `BulletRaycast` (`0x141d5f0d0`). Strips `comp_0x4f` proofs and `CPedFlags` `0x1d1` before
+/// calling `orig` for live non-essential peds shot by the local player, and logs hit outcomes.
+extern "C" fn hook_bullet_hit_predicate1(
+    target: usize,
+    shooter: usize,
+    bullet_info: usize,
+    radius: f32,
+    pos_ptr: usize,
+    bound_handle: usize,
+    material: usize,
+    ammo_info: usize,
+) -> u8 {
+    let orig: extern "C" fn(usize, usize, usize, f32, usize, usize, usize, usize) -> u8 =
+        unsafe { std::mem::transmute(ORIG_BULLET_HIT_PREDICATE1.load(Ordering::Acquire)) };
+    if !FREE_COMBAT_ON.load(Ordering::Relaxed) || target == 0 || shooter == 0 {
+        return orig(target, shooter, bullet_info, radius, pos_ptr, bound_handle, material, ammo_info);
+    }
+    let base = BASE.load(Ordering::Acquire);
+    let shooter_id: u32 = unsafe { rd(shooter + ENTITY_ID_OFF) };
+    if unsafe { rd::<u8>(target + ENTITY_TYPE_OFF) } == ENTITY_TYPE_PED
+        && unsafe { is_local_player_id(base, shooter_id) }
+    {
+        let target_id: u32 = unsafe { rd(target + ENTITY_ID_OFF) };
+        let is_dead: extern "C" fn(u32) -> u8 =
+            unsafe { std::mem::transmute(base + IS_DEAD_OR_DYING_RVA) };
+        if is_dead(target_id) == 0 && !unsafe { is_essential_ped(base, shooter, target) } {
+            let (f10, f14, f18) = unsafe { clear_ped_proofs_and_bullet_flags(base, target_id) };
+            let res = orig(target, shooter, bullet_info, radius, pos_ptr, bound_handle, material, ammo_info);
+            let has_bit: extern "C" fn(usize, u32) -> u8 =
+                unsafe { std::mem::transmute(base + ENTITY_HAS_FLAG_BIT_RVA) };
+            let bit28 = has_bit(target, 0x28);
+            log_once(
+                84,
+                (target_id & 0x1ffff) | ((res as u32) << 20) | ((bit28 as u32) << 21),
+                format_args!(
+                    "BulletHitPredicate1 0x1425668c0 on NPC (entity_id={target_id:#x}, res={res}, bit28={bit28}, f10={f10:#x}, f14={f14:#x}, f18={f18})"
+                ),
+            );
+            return res;
+        }
+    }
+    orig(target, shooter, bullet_info, radius, pos_ptr, bound_handle, material, ammo_info)
+}
+
+/// `0x145893c80`: `CanBulletDamageEntity(bullet, hit, check_ignore) -> u8` at the top of
+/// `ProcessBulletHit` (`0x143b054bb`). Overrides ignore-list / `comp_0x1e` / `comp_0x4f`
+/// rejection for live non-essential peds shot by the local player when `bullet_damage > 0`.
+extern "C" fn hook_can_bullet_damage_entity(bullet: usize, hit: usize, check_ignore: u8) -> u8 {
+    let orig: extern "C" fn(usize, usize, u8) -> u8 =
+        unsafe { std::mem::transmute(ORIG_CAN_BULLET_DAMAGE_ENTITY.load(Ordering::Acquire)) };
+    let res = orig(bullet, hit, check_ignore);
+    if !FREE_COMBAT_ON.load(Ordering::Relaxed) || bullet == 0 || hit == 0 {
+        return res;
+    }
+    let base = BASE.load(Ordering::Acquire);
+    let resolve: extern "C" fn(u32) -> usize =
+        unsafe { std::mem::transmute(base + RESOLVE_ENTITY_HANDLE_RVA) };
+    let target = resolve(unsafe { rd::<u32>(hit + 0x10) });
+    if target == 0 || unsafe { rd::<u8>(target + ENTITY_TYPE_OFF) } != ENTITY_TYPE_PED {
+        return res;
+    }
+    let shooter = resolve(unsafe { rd::<u32>(bullet + 0x2c) });
+    if shooter == 0 || !unsafe { is_local_player_id(base, rd::<u32>(shooter + ENTITY_ID_OFF)) } {
+        return res;
+    }
+    let target_id: u32 = unsafe { rd(target + ENTITY_ID_OFF) };
+    let is_dead: extern "C" fn(u32) -> u8 =
+        unsafe { std::mem::transmute(base + IS_DEAD_OR_DYING_RVA) };
+    if is_dead(target_id) != 0 || unsafe { is_essential_ped(base, shooter, target) } {
+        return res;
+    }
+    let dmg: f32 = unsafe { rd(bullet + 0x210) };
+    let flags20: u32 = unsafe { rd(bullet + 0x20) };
+    let (f10, f14, f18) = unsafe { clear_ped_proofs_and_bullet_flags(base, target_id) };
+    if res == 0 && dmg > 0.0 {
+        let mut in_ignore: u8 = 0;
+        let mut comp1e_280: u8 = 0xff;
+        let owner: usize = unsafe { rd::<usize>(bullet + 0x8) & !0xf };
+        if owner != 0 {
+            let get_c1e: extern "C" fn(u32) -> usize =
+                unsafe { std::mem::transmute(base + GET_SHOOTER_BALLISTICS_COMP_RVA) };
+            let c1e = get_c1e(unsafe { rd(owner + ENTITY_ID_OFF) });
+            if c1e != 0 {
+                comp1e_280 = unsafe { rd(c1e + 0x280) };
+                let arr: usize = unsafe { rd(c1e + 0xb8) };
+                let cnt: u16 = unsafe { rd(c1e + 0xc0) };
+                if arr != 0 && cnt != 0 {
+                    let in_arr: extern "C" fn(usize, u16, usize) -> u8 =
+                        unsafe { std::mem::transmute(base + IN_ENTITY_PTR_ARRAY_RVA) };
+                    in_ignore = in_arr(arr, cnt, target);
+                }
+            }
+        }
+        log_once(
+            85,
+            (target_id & 0x1ffff) | (1 << 20),
+            format_args!(
+                "overrode CanBulletDamageEntity 0x145893c80(0 -> 1) on NPC (entity_id={target_id:#x}, dmg={dmg:.1}, flags20={flags20:#x}, in_ignore={in_ignore}, c1e_280={comp1e_280:#x}, f10={f10:#x}, f14={f14:#x}, f18={f18})"
+            ),
+        );
+        return 1;
+    }
+    log_once(
+        85,
+        target_id & 0x1ffff,
+        format_args!(
+            "CanBulletDamageEntity 0x145893c80 on NPC (entity_id={target_id:#x}, res={res}, dmg={dmg:.1}, flags20={flags20:#x}, f10={f10:#x}, f14={f14:#x}, f18={f18})"
+        ),
+    );
+    res
+}
+
+/// `0x140540b00`: `CanEntityTakeDamage(entity, attacker, dmg_id, a4, a5, a6) -> u8` (calls
+/// `0x1405419a0` `CanEntityTakeDamageFromWeapon`). Overrides `comp_0x4f` bullet/invincible/source
+/// proofs for live non-essential peds (including `attacker == 0` from `ProcessBulletImpact`).
+extern "C" fn hook_can_entity_take_damage(
+    entity: usize,
+    attacker: usize,
+    dmg_id: usize,
+    a4: u8,
+    a5: u8,
+    a6: usize,
+) -> u8 {
+    let orig: extern "C" fn(usize, usize, usize, u8, u8, usize) -> u8 =
+        unsafe { std::mem::transmute(ORIG_CAN_ENTITY_TAKE_DAMAGE.load(Ordering::Acquire)) };
+    let res = orig(entity, attacker, dmg_id, a4, a5, a6);
+    if !FREE_COMBAT_ON.load(Ordering::Relaxed) || res != 0 || entity == 0 || attacker == entity {
+        return res;
+    }
+    let base = BASE.load(Ordering::Acquire);
+    if unsafe { rd::<u8>(entity + ENTITY_TYPE_OFF) } == ENTITY_TYPE_PED {
+        let attacker_ok = attacker == 0
+            || unsafe { is_local_player_id(base, rd::<u32>(attacker + ENTITY_ID_OFF)) };
+        if attacker_ok {
+            let entity_id: u32 = unsafe { rd(entity + ENTITY_ID_OFF) };
+            let is_dead: extern "C" fn(u32) -> u8 =
+                unsafe { std::mem::transmute(base + IS_DEAD_OR_DYING_RVA) };
+            if is_dead(entity_id) == 0 && !unsafe { is_essential_ped(base, attacker, entity) } {
+                let (f10, f14, f18) = unsafe { clear_npc_invincibility(base, entity) };
+                log_once(
+                    86,
+                    entity_id & 0x1ffff,
+                    format_args!(
+                        "overrode CanEntityTakeDamage 0x140540b00(0 -> 1) on NPC (entity_id={entity_id:#x}, attacker={attacker:#x}, f10={f10:#x}, f14={f14:#x}, f18={f18})"
+                    ),
+                );
+                return 1;
+            }
+        }
+    }
+    res
+}
+
+/// `0x1414046b0`: `CWeaponDamageEvent::Apply(dmg_info, a2, a3)`. Clears `comp_0x4f` proofs,
+/// `CPedFlags` `[+0x6a/+0xf6] & 4`, and health locks before damage delivery on live non-essential
+/// peds shot by the local player, and verifies post-`orig` that lazy init did not re-arm proofs.
+extern "C" fn hook_weapon_damage_event_apply(dmg_info: usize, a2: usize, a3: usize) {
+    let orig: extern "C" fn(usize, usize, usize) =
+        unsafe { std::mem::transmute(ORIG_WEAPON_DAMAGE_EVENT_APPLY.load(Ordering::Acquire)) };
+    let mut tracked: Option<(usize, usize, u32)> = None;
+    if FREE_COMBAT_ON.load(Ordering::Relaxed) && dmg_info != 0 {
+        let target: usize = unsafe { rd(dmg_info + 0x228) };
+        let att_48: usize = unsafe { rd(dmg_info + 0x48) };
+        let attacker: usize = if att_48 != 0 {
+            att_48
+        } else {
+            unsafe { rd(dmg_info + 0x40) }
+        };
+        if target != 0
+            && attacker != 0
+            && unsafe { rd::<u8>(target + ENTITY_TYPE_OFF) } == ENTITY_TYPE_PED
+        {
+            let base = BASE.load(Ordering::Acquire);
+            let attacker_id: u32 = unsafe { rd(attacker + ENTITY_ID_OFF) };
+            let target_id: u32 = unsafe { rd(target + ENTITY_ID_OFF) };
+            let is_dead: extern "C" fn(u32) -> u8 =
+                unsafe { std::mem::transmute(base + IS_DEAD_OR_DYING_RVA) };
+            if unsafe { is_local_player_id(base, attacker_id) }
+                && is_dead(target_id) == 0
+                && !unsafe { is_essential_ped(base, attacker, target) }
+            {
+                let (f10, f14, f18) = unsafe { clear_npc_invincibility(base, target) };
+                log_once(
+                    87,
+                    target_id & 0x1ffff,
+                    format_args!(
+                        "CWeaponDamageEvent::Apply 0x1414046b0 reached NPC (entity_id={target_id:#x}, f10={f10:#x}, f14={f14:#x}, f18={f18})"
+                    ),
+                );
+                tracked = Some((base, target, target_id));
+            }
+        }
+    }
+    orig(dmg_info, a2, a3);
+    if let Some((base, target, target_id)) = tracked {
+        let get_health: extern "C" fn(u32) -> usize =
+            unsafe { std::mem::transmute(base + GET_HEALTH_COMP_RVA) };
+        let hc = get_health(target_id);
+        let (hc14, invinc89, invinc88, can_die) = if hc != 0 {
+            let hc14: u32 = unsafe { rd(hc + 0x14) };
+            let hdata: usize = unsafe { rd(hc + 0x20) };
+            if hdata != 0 {
+                unsafe {
+                    (
+                        hc14,
+                        rd::<u8>(hdata + 0x89),
+                        rd::<u8>(hdata + 0x88),
+                        rd::<u8>(hdata + 0x124),
+                    )
+                }
+            } else {
+                (hc14, 0xff, 0xff, 0xff)
+            }
+        } else {
+            (0, 0xff, 0xff, 0xff)
+        };
+        let get_dmg: extern "C" fn(u32) -> usize =
+            unsafe { std::mem::transmute(base + GET_DAMAGE_PROOFS_COMP_RVA) };
+        let dmg_comp = get_dmg(target_id);
+        let post_f10: u32 = if dmg_comp != 0 {
+            unsafe { rd(dmg_comp + 0x10) }
+        } else {
+            0
+        };
+        if (post_f10 & CLEARABLE_PROOF_BITS) != 0
+            || invinc89 == 1
+            || invinc88 == 1
+            || can_die == 0
+        {
+            unsafe { clear_npc_invincibility(base, target) };
+            log_once(
+                92,
+                target_id & 0x1ffff,
+                format_args!(
+                    "post-CWeaponDamageEvent::Apply re-cleared NPC locks (entity_id={target_id:#x}, post_f10={post_f10:#x}, hc14={hc14:#x}, inv89={invinc89}, inv88={invinc88}, can_die={can_die})"
+                ),
+            );
+        }
+    }
+}
+
+/// `0x140d1bb00`: `IsTargetingBlocked(ped, weapon_slot) -> u8` (`1` = blocked, `0` = allowed).
+/// Directly unblocks `[targeting + 0x15f0/+0x15f2/+0x15f3]` and `CanFireAtEntity` rejections for
+/// the local player unless the current aim target is a protected essential ped.
+extern "C" fn hook_is_targeting_blocked(ped: usize, weapon_slot: u32) -> u8 {
+    let orig: extern "C" fn(usize, u32) -> u8 =
+        unsafe { std::mem::transmute(ORIG_IS_TARGETING_BLOCKED.load(Ordering::Acquire)) };
+    let res = orig(ped, weapon_slot);
+    if !FREE_COMBAT_ON.load(Ordering::Relaxed) || res == 0 || ped == 0 {
+        return res;
+    }
+    let base = BASE.load(Ordering::Acquire);
+    let ped_id: u32 = unsafe { rd(ped + ENTITY_ID_OFF) };
+    if !unsafe { is_local_player_id(base, ped_id) } {
+        return res;
+    }
+    let (_, targeting) = unsafe { local_player_targeting_10b0(base) };
+    if unsafe { targeting_aims_at_essential_ped(base, ped, targeting) } {
+        return res;
+    }
+    let (f0, f2, f3) = if targeting != 0 {
+        unsafe {
+            let f0: u8 = rd(targeting + 0x15f0);
+            let f2: u8 = rd(targeting + 0x15f2);
+            let f3: u8 = rd(targeting + 0x15f3);
+            if f0 != 0 {
+                wr::<u8>(targeting + 0x15f0, 0);
+            }
+            if f2 != 0 {
+                wr::<u8>(targeting + 0x15f2, 0);
+            }
+            if f3 != 0 {
+                wr::<u8>(targeting + 0x15f3, 0);
+            }
+            (f0, f2, f3)
+        }
+    } else {
+        (0, 0, 0)
+    };
+    let key = (weapon_slot & 0xff)
+        | ((f0 as u32) << 8)
+        | ((f2 as u32) << 16)
+        | ((f3 as u32) << 24);
+    log_once(
+        88,
+        key,
+        format_args!(
+            "bypassed IsTargetingBlocked 0x140d1bb00 (slot={weapon_slot}, locks=[{f0}, {f2}, {f3}])"
+        ),
+    );
+    0
+}
+
+/// `0x1403497a0`: `CanFireWeapon(ctx, case_id) -> u8` (`1` = blocked, `0` = allowed).
+/// Bypasses friendly/protected target-ped checks (`0x04..=0x07`) and `IsTargetingBlocked` (`0x0d`)
+/// for the local player when not aiming at a protected essential ped, and logs any other case
+/// returning `1` while aiming at an entity.
+extern "C" fn hook_can_fire_weapon(ctx: usize, case_id: u32) -> u8 {
+    let orig: extern "C" fn(usize, u32) -> u8 =
+        unsafe { std::mem::transmute(ORIG_CAN_FIRE_WEAPON.load(Ordering::Acquire)) };
+    let res = orig(ctx, case_id);
+    if !FREE_COMBAT_ON.load(Ordering::Relaxed) || res == 0 || ctx == 0 {
+        return res;
+    }
+    let base = BASE.load(Ordering::Acquire);
+    let shooter: usize = unsafe { rd(ctx) };
+    if shooter == 0 || !unsafe { is_local_player_id(base, rd::<u32>(shooter + ENTITY_ID_OFF)) } {
+        return res;
+    }
+    let target: usize = unsafe { rd(ctx + 0x68) };
+    let target_is_essential = if target != 0
+        && unsafe { rd::<u8>(target + ENTITY_TYPE_OFF) } == ENTITY_TYPE_PED
+    {
+        unsafe { is_essential_ped(base, shooter, target) }
+    } else {
+        let (_, targeting) = unsafe { local_player_targeting_10b0(base) };
+        unsafe { targeting_aims_at_essential_ped(base, shooter, targeting) }
+    };
+    if target_is_essential {
+        return res;
+    }
+    match case_id {
+        0x04 | 0x05 | 0x06 | 0x07 | 0x0d => {
+            let tid = if target != 0 {
+                unsafe { rd::<u32>(target + ENTITY_ID_OFF) }
+            } else {
+                0
+            };
+            log_once(
+                89,
+                (case_id << 20) | (tid & 0x1ffff),
+                format_args!(
+                    "bypassed CanFireWeapon 0x1403497a0 case {case_id:#x} for player (target_id={tid:#x})"
+                ),
+            );
+            0
+        }
+        _ => {
+            if target != 0 {
+                let ttype = unsafe { rd::<u8>(target + ENTITY_TYPE_OFF) };
+                log_once(
+                    89,
+                    0x8000_0000 | (case_id << 8) | (ttype as u32),
+                    format_args!(
+                        "CanFireWeapon 0x1403497a0 preserved block case {case_id:#x} while aiming at entity (type={ttype})"
+                    ),
+                );
+            }
+            res
+        }
+    }
+}
+
+/// `0x140d1cc80`: `CanFireAtVehicle(attacker, vehicle, weapon_info) -> u8` (`1` = allowed).
+/// Allows the local player to fire at vehicles (including neighborhood/ally vehicles) under
+/// `FREE_COMBAT_ON` when `KILL_ESSENTIAL` or `KILL_ALLIES` is enabled.
+extern "C" fn hook_can_fire_at_vehicle(attacker: usize, vehicle: usize, weapon_info: usize) -> u8 {
+    let orig: extern "C" fn(usize, usize, usize) -> u8 =
+        unsafe { std::mem::transmute(ORIG_CAN_FIRE_AT_VEHICLE.load(Ordering::Acquire)) };
+    let res = orig(attacker, vehicle, weapon_info);
+    if !FREE_COMBAT_ON.load(Ordering::Relaxed) || res != 0 || attacker == 0 || vehicle == 0 {
+        return res;
+    }
+    let base = BASE.load(Ordering::Acquire);
+    if !unsafe { is_local_player_id(base, rd::<u32>(attacker + ENTITY_ID_OFF)) } {
+        return res;
+    }
+    let veh_id: u32 = unsafe { rd(vehicle + ENTITY_ID_OFF) };
+    if KILL_ESSENTIAL.load(Ordering::Relaxed) || KILL_ALLIES.load(Ordering::Relaxed) {
+        log_once(
+            90,
+            veh_id & 0x1ffff,
+            format_args!(
+                "allowed CanFireAtVehicle 0x140d1cc80 for player (veh_id={veh_id:#x})"
+            ),
+        );
+        return 1;
+    }
+    res
+}
+
+/// `0x14151a630`: `ApplyHealthConfig(entity, health_cfg, reset)`.
+/// Immediately strips re-applied invincibility, `comp_0x4f` proofs, and encrypted reserve locks
+/// whenever lazy `CHealthData::Init` configures an unlocked non-essential NPC (including mid-fight).
+extern "C" fn hook_apply_health_config(entity: usize, health_cfg: usize, reset: u8) {
+    let orig: extern "C" fn(usize, usize, u8) =
+        unsafe { std::mem::transmute(ORIG_APPLY_HEALTH_CONFIG.load(Ordering::Acquire)) };
+    orig(entity, health_cfg, reset);
+    if !FREE_COMBAT_ON.load(Ordering::Relaxed) || entity == 0 {
+        return;
+    }
+    if unsafe { rd::<u8>(entity + ENTITY_TYPE_OFF) } != ENTITY_TYPE_PED {
+        return;
+    }
+    let base = BASE.load(Ordering::Acquire);
+    let entity_id: u32 = unsafe { rd(entity + ENTITY_ID_OFF) };
+    if unsafe { is_local_player_id(base, entity_id) }
+        || unsafe { is_essential_ped(base, 0, entity) }
+    {
+        return;
+    }
+    let (f10, f14, f18) = unsafe { clear_npc_invincibility(base, entity) };
+    if ((f10 | f14) & CLEARABLE_PROOF_BITS) != 0 || f18 == 1 || f18 == 2 {
+        log_once(
+            91,
+            entity_id & 0x1ffff,
+            format_args!(
+                "stripped proofs after ApplyHealthConfig 0x14151a630 on NPC (entity_id={entity_id:#x}, f10={f10:#x}, f14={f14:#x}, f18={f18})"
+            ),
+        );
+    }
+}
+
+/// `0x1403dd960`: `SetEntityProofBit(dmg_comp, bit_index, enable)`.
+/// Prevents scripts and `ApplyHealthConfig` from setting `CLEARABLE_PROOF_BITS` (`0x0f3f`,
+/// notably bit 0 bullet-proof, bit 4 `0x10` invincible, bit 11 `0x800` bullet pass-through)
+/// on unlocked non-essential NPCs.
+extern "C" fn hook_set_entity_proof_bit(dmg_comp: usize, bit_index: u32, enable: u8) {
+    let orig: extern "C" fn(usize, u32, u8) =
+        unsafe { std::mem::transmute(ORIG_SET_ENTITY_PROOF_BIT.load(Ordering::Acquire)) };
+    if !FREE_COMBAT_ON.load(Ordering::Relaxed)
+        || enable == 0
+        || dmg_comp == 0
+        || bit_index >= 32
+        || ((1u32 << bit_index) & CLEARABLE_PROOF_BITS) == 0
+    {
+        return orig(dmg_comp, bit_index, enable);
+    }
+    let owner: usize = unsafe { rd::<usize>(dmg_comp + 0x8) & !0xf };
+    if owner != 0 && unsafe { rd::<u8>(owner + ENTITY_TYPE_OFF) } == ENTITY_TYPE_PED {
+        let base = BASE.load(Ordering::Acquire);
+        let entity_id: u32 = unsafe { rd(owner + ENTITY_ID_OFF) };
+        if !unsafe { is_local_player_id(base, entity_id) }
+            && !unsafe { is_essential_ped(base, 0, owner) }
+        {
+            log_once(
+                93,
+                (bit_index << 20) | (entity_id & 0x1ffff),
+                format_args!(
+                    "blocked SetEntityProofBit 0x1403dd960(bit={bit_index}, 1 -> 0) on NPC (entity_id={entity_id:#x})"
+                ),
+            );
+            return orig(dmg_comp, bit_index, 0);
+        }
+    }
+    orig(dmg_comp, bit_index, enable);
+}
+
+/// Shared implementation for the 9 player-aiming `IsFriendly(player, target, a3..a6)` call-site
+/// redirects (`AIM_FRIENDLY_CALLSITES`). Returns `0` (not friendly) only when `FREE_COMBAT_ON`
+/// is active, `rcx` is the local player, and `rdx` is a non-essential NPC — leaving all other
+/// ~250 AI/social/dialogue callers of `0x144fe0120` untouched.
+fn player_aim_is_friendly_impl(
+    site_idx: usize,
+    player: usize,
+    target: usize,
+    a3: u8,
+    a4: u8,
+    a5: u8,
+    a6: u8,
+) -> u8 {
+    let base = BASE.load(Ordering::Acquire);
+    let real_fn: extern "C" fn(usize, usize, u8, u8, u8, u8) -> u8 =
+        unsafe { std::mem::transmute(base + IS_FRIENDLY_REL_RVA) };
+    let res = real_fn(player, target, a3, a4, a5, a6);
+    if !FREE_COMBAT_ON.load(Ordering::Relaxed)
+        || res == 0
+        || player == 0
+        || target == 0
+        || target == player
+    {
+        return res;
+    }
+    if unsafe { rd::<u8>(target + ENTITY_TYPE_OFF) } == ENTITY_TYPE_PED {
+        let player_id: u32 = unsafe { rd(player + ENTITY_ID_OFF) };
+        if unsafe { is_local_player_id(base, player_id) }
+            && !unsafe { is_essential_ped(base, player, target) }
+        {
+            let target_id: u32 = unsafe { rd(target + ENTITY_ID_OFF) };
+            let name = AIM_FRIENDLY_CALLSITES[site_idx].2;
+            let protag = unsafe { is_protagonist_ped(base, target) };
+            let in_grp = unsafe { is_in_player_group(base, player, target) };
+            log_once(
+                94,
+                ((site_idx as u32) << 20) | (target_id & 0x1ffff),
+                format_args!(
+                    "overrode {name} IsFriendly(1 -> 0) for NPC (entity_id={target_id:#x}, protag={protag}, in_grp={in_grp})"
+                ),
+            );
+            return 0;
+        }
+    }
+    res
+}
+
+extern "C" fn hook_aim_friendly_site_0(p: usize, t: usize, a3: u8, a4: u8, a5: u8, a6: u8) -> u8 {
+    player_aim_is_friendly_impl(0, p, t, a3, a4, a5, a6)
+}
+extern "C" fn hook_aim_friendly_site_1(p: usize, t: usize, a3: u8, a4: u8, a5: u8, a6: u8) -> u8 {
+    player_aim_is_friendly_impl(1, p, t, a3, a4, a5, a6)
+}
+extern "C" fn hook_aim_friendly_site_2(p: usize, t: usize, a3: u8, a4: u8, a5: u8, a6: u8) -> u8 {
+    player_aim_is_friendly_impl(2, p, t, a3, a4, a5, a6)
+}
+extern "C" fn hook_aim_friendly_site_3(p: usize, t: usize, a3: u8, a4: u8, a5: u8, a6: u8) -> u8 {
+    player_aim_is_friendly_impl(3, p, t, a3, a4, a5, a6)
+}
+extern "C" fn hook_aim_friendly_site_4(p: usize, t: usize, a3: u8, a4: u8, a5: u8, a6: u8) -> u8 {
+    player_aim_is_friendly_impl(4, p, t, a3, a4, a5, a6)
+}
+extern "C" fn hook_aim_friendly_site_5(p: usize, t: usize, a3: u8, a4: u8, a5: u8, a6: u8) -> u8 {
+    player_aim_is_friendly_impl(5, p, t, a3, a4, a5, a6)
+}
+extern "C" fn hook_aim_friendly_site_6(p: usize, t: usize, a3: u8, a4: u8, a5: u8, a6: u8) -> u8 {
+    player_aim_is_friendly_impl(6, p, t, a3, a4, a5, a6)
+}
+extern "C" fn hook_aim_friendly_site_7(p: usize, t: usize, a3: u8, a4: u8, a5: u8, a6: u8) -> u8 {
+    player_aim_is_friendly_impl(7, p, t, a3, a4, a5, a6)
+}
+extern "C" fn hook_aim_friendly_site_8(p: usize, t: usize, a3: u8, a4: u8, a5: u8, a6: u8) -> u8 {
+    player_aim_is_friendly_impl(8, p, t, a3, a4, a5, a6)
 }
 
 /// The Classic Mode switches & actions in Pause Menu > Mod Settings (choices kept in mods.ini).
@@ -3876,10 +5186,7 @@ fn register_switches() {
         label: "Kill essential characters",
         help: "With Free combat: the other protagonist, companions and story characters can be hurt and killed.",
         get: || KILL_ESSENTIAL.load(Ordering::Acquire),
-        set: |on| {
-            KILL_ESSENTIAL.store(on, Ordering::Release);
-            apply_patches();
-        },
+        set: |on| KILL_ESSENTIAL.store(on, Ordering::Release),
     });
     register(Switch {
         group,

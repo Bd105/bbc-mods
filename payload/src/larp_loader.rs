@@ -166,6 +166,63 @@ pub unsafe fn detour(
     Ok(())
 }
 
+/// Redirects a single 5-byte `E8 rel32` call instruction at `target` (verifying `old` first) to
+/// `hook` via a 14-byte near `jmp [rip+0]` relay allocated within ±1.5 GiB of `target`, so `hook`
+/// may reside anywhere in the 64-bit address space (including a relocated `bbc_mods.dll`).
+///
+/// # Safety
+/// Same contract as `detour`: `target` is a direct `call rel32` in mapped code, called before
+/// title threads execute.
+pub unsafe fn call_site(target: usize, old: &[u8; 5], hook: usize) -> Result<(), String> {
+    if old[0] != 0xE8 {
+        return Err(format!("call_site expected E8 opcode at {target:#x}"));
+    }
+    if unsafe { std::slice::from_raw_parts(target as *const u8, 5) } != old {
+        return Err(format!("call_site bytes differ at {target:#x}"));
+    }
+
+    let mut pages = PAGES.lock().unwrap_or_else(|e| e.into_inner());
+    let serves = |&(page, used): &(usize, usize)| page.abs_diff(target) <= REACH && used + SLOT <= PAGE;
+    let index = match pages.iter().position(serves) {
+        Some(i) => i,
+        None => {
+            let page = alloc_near(target)?;
+            pages.push((page, 0));
+            pages.len() - 1
+        }
+    };
+    let (page, used) = pages[index];
+    let relay = page + used;
+
+    let mut code = Vec::with_capacity(JUMP_LEN);
+    code.extend_from_slice(&JUMP);
+    code.extend_from_slice(&(hook as u64).to_le_bytes());
+
+    let rel = i32::try_from(relay as i64 - (target + 5) as i64)
+        .map_err(|_| format!("call_site relay {relay:#x} out of rel32 reach"))?;
+
+    unsafe {
+        let mut prev = 0u32;
+        if VirtualProtect(page as *const _, PAGE, PAGE_EXECUTE_READWRITE, &mut prev) == 0 {
+            return Err(format!("VirtualProtect(call_site relay {page:#x}) failed"));
+        }
+        std::ptr::copy_nonoverlapping(code.as_ptr(), relay as *mut u8, code.len());
+        VirtualProtect(page as *const _, PAGE, PAGE_EXECUTE_READ, &mut prev);
+        FlushInstructionCache(GetCurrentProcess(), relay as *const _, code.len());
+        pages[index].1 = used + SLOT;
+
+        if VirtualProtect(target as *const _, 5, PAGE_EXECUTE_READWRITE, &mut prev) == 0 {
+            return Err(format!("VirtualProtect(call_site target {target:#x}) failed"));
+        }
+        let slot = std::slice::from_raw_parts_mut(target as *mut u8, 5);
+        slot[0] = 0xE8;
+        slot[1..5].copy_from_slice(&rel.to_le_bytes());
+        VirtualProtect(target as *const _, 5, prev, &mut prev);
+        FlushInstructionCache(GetCurrentProcess(), target as *const _, 5);
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -189,6 +246,10 @@ mod tests {
         unsafe { orig(x * 2) }
     }
 
+    unsafe extern "win64" fn call_site_hook(a: i32, b: i32, c: i32, d: i32, e: i32, f: i32) -> i32 {
+        a + b * 2 + c * 3 + d * 4 + e * 5 + f * 6
+    }
+
     #[test]
     fn chained_detours_run_both_hooks_and_original() {
         // Synthetic target function on an executable page:
@@ -208,5 +269,42 @@ mod tests {
             assert_eq!(f(3), 12);
         }
         assert_eq!(TRACE.load(Ordering::Relaxed), 110);
+    }
+
+    #[test]
+    fn call_site_redirects_six_arg_call_via_near_relay() {
+        // Synthetic caller:
+        //   sub rsp, 0x38
+        //   mov dword ptr [rsp+0x20], 5
+        //   mov dword ptr [rsp+0x28], 6
+        //   mov ecx, 1; mov edx, 2; mov r8d, 3; mov r9d, 4
+        //   call +0x00000005  (E8 05 00 00 00 -> jumps to dummy ret at +5)
+        //   add rsp, 0x38
+        //   ret
+        //   xor eax, eax; ret
+        let full: [u8; 55] = [
+            0x48, 0x83, 0xEC, 0x38,                         // sub rsp, 0x38
+            0xC7, 0x44, 0x24, 0x20, 0x05, 0x00, 0x00, 0x00, // mov [rsp+0x20], 5
+            0xC7, 0x44, 0x24, 0x28, 0x06, 0x00, 0x00, 0x00, // mov [rsp+0x28], 6
+            0xB9, 0x01, 0x00, 0x00, 0x00,                   // mov ecx, 1
+            0xBA, 0x02, 0x00, 0x00, 0x00,                   // mov edx, 2
+            0x41, 0xB8, 0x03, 0x00, 0x00, 0x00,             // mov r8d, 3
+            0x41, 0xB9, 0x04, 0x00, 0x00, 0x00,             // mov r9d, 4
+            0xE8, 0x05, 0x00, 0x00, 0x00,                   // call dummy (+5 -> off 52)
+            0x48, 0x83, 0xC4, 0x38,                         // add rsp, 0x38
+            0xC3,                                           // ret
+            0x31, 0xC0, 0xC3,                               // dummy: xor eax, eax; ret
+        ];
+        let page = unsafe { VirtualAlloc(std::ptr::null(), PAGE, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE) };
+        assert!(!page.is_null());
+        unsafe {
+            std::ptr::copy_nonoverlapping(full.as_ptr(), page as *mut u8, full.len());
+            FlushInstructionCache(GetCurrentProcess(), page, full.len());
+            let f: unsafe extern "win64" fn() -> i32 = std::mem::transmute(page);
+            assert_eq!(f(), 0);
+            call_site(page as usize + 42, &[0xE8, 0x05, 0x00, 0x00, 0x00], call_site_hook as *const () as usize).unwrap();
+            // 1 + 4 + 9 + 16 + 25 + 36 = 91
+            assert_eq!(f(), 91);
+        }
     }
 }

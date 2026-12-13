@@ -10,12 +10,22 @@ use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
 /// trampoline to the original in `original`.
 pub type DetourFn = fn(target: usize, entry: &[u8], rip_rel: &[usize], hook: usize, original: &AtomicUsize) -> Result<(), String>;
 
+/// The host's single call-site redirect: patch a 5-byte `E8 rel32` `call` at `target` (whose
+/// original bytes must equal `old`) to invoke `hook` through a near executable relay.
+pub type CallSiteFn = fn(target: usize, old: &[u8; 5], hook: usize) -> Result<(), String>;
+
 static DETOUR: OnceLock<DetourFn> = OnceLock::new();
+static CALL_SITE: OnceLock<CallSiteFn> = OnceLock::new();
 static TITLE_TLS_INDEX: AtomicU32 = AtomicU32::new(u32::MAX);
 
 /// Stores the host's detour helper (once; later calls keep the first).
 pub fn set_detour(detour: DetourFn) {
     let _ = DETOUR.set(detour);
+}
+
+/// Stores the host's call-site redirect helper (once; later calls keep the first).
+pub fn set_call_site(call_site: CallSiteFn) {
+    let _ = CALL_SITE.set(call_site);
 }
 
 /// Stores the mapped title's TLS slot index (provided by `xinput1_4.dll` or `larp-loader`).
@@ -45,6 +55,14 @@ pub fn detour_rip(
     match DETOUR.get() {
         Some(d) => d(target, entry, rip_rel, hook, original),
         None => Err("no detour helper was given (bbc_mods::host::set_detour)".to_owned()),
+    }
+}
+
+/// Redirects a single 5-byte `E8 rel32` call site at `target` to `hook` via a near relay.
+pub fn call_site(target: usize, old: &[u8; 5], hook: usize) -> Result<(), String> {
+    match CALL_SITE.get() {
+        Some(f) => f(target, old, hook),
+        None => Err("no call_site helper was given (bbc_mods::host::set_call_site)".to_owned()),
     }
 }
 

@@ -1,6 +1,6 @@
 [package]
 name = "classic-mode"
-version = "0.2.2"
+version = "0.2.3"
 edition = "2024"
 license = "GPL-3.0-or-later"
 description = "Classic Mode gameplay mod: free combat, steal any car (vanilla break-in), kill essential characters, kill mission allies, free karma & positive/max relationship/reputation reset"

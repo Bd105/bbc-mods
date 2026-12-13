@@ -190,7 +190,7 @@ python tools/make-release.py `
   --patch-notes PATCH-NOTES.md `
   --manager manager/target/release/bbc-mod-manager.exe `
   --manager-version 0.3.17 `
-  --version 0.7.15 `
+  --version 0.7.16 `
   --out dist
 ```
 

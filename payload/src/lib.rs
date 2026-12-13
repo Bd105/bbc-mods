@@ -27,6 +27,11 @@ fn detour_bridge(
     unsafe { larp_loader::detour(target, entry, rip_rel, hook, original) }
 }
 
+fn call_site_bridge(target: usize, old: &[u8; 5], hook: usize) -> Result<(), String> {
+    // SAFETY: called before the title starts executing.
+    unsafe { larp_loader::call_site(target, old, hook) }
+}
+
 // ---------------------------------------------------------------------------------------------
 // Stable C-ABI Plugin SDK exported by `bbc_mods.dll` for drop-in `mods/*.dll` plugins
 
@@ -176,6 +181,7 @@ pub extern "C" fn bbc_mod_init(base: usize, tls_index: u32) {
             env!("CARGO_PKG_VERSION")
         );
         bbc_mods::host::set_detour(detour_bridge);
+        bbc_mods::host::set_call_site(call_site_bridge);
         bbc_mods::host::set_title_tls_index(tls_index);
         undress_wardrobe::install(base);
         classic_mode::install(base);

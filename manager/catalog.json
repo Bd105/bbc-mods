@@ -1,5 +1,5 @@
 {
-  "version": "0.7.15",
+  "version": "0.7.16",
   "base": "LARP & VODKA (Universal)",
   "package": null,
   "previous": [],
@@ -57,7 +57,7 @@
     {
       "id": "classic-mode",
       "name": "Classic Mode",
-      "version": "0.2.2",
+      "version": "0.2.3",
       "tag": "GAMEPLAY",
       "always_on": false,
       "description": "Play it the old-school way. Guns work everywhere, steal any car (including neighborhood and locked cars) using vanilla GTA 6 break-in/minigame mechanics with full police alerts, nobody is protected by the story, your choices don't cost reputation, and you can reset bad Lucia/general reputation & relationship back to positive/max live in Pause Menu > Mod Settings > Classic Mode.",

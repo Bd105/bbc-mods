@@ -1,4 +1,11 @@
-## BBC Mods v0.7.15 + BBC Mod Manager v0.3.17 — Patch Notes
+## BBC Mods v0.7.16 + BBC Mod Manager v0.3.17 — Patch Notes
+
+### Classic Mode v0.2.3 (`bbc_mods.dll`) — Kill Allies, Partner & Neighbor Combat Fix (#12)
+- **Fixed aiming, shooting, and killing partner (Lucia), neighbors, companions, and mission allies:**
+  - **Clean aiming (identical to regular NPCs):** Redirected all 9 player-aiming `IsFriendly` call sites across the gun-aim task FSM (`0x141240ff1`), lowered-muzzle animation condition (`0x1443ffd80`), weapon-aim hold (`0x1404e952a`), aim-assist target picker (`0x14351f331`), `CPlayerTargeting` reticle/aim-assist validator (`0x140dd5e68`), gun-action friendly gate (`0x1436edcf4`), `TargetingUpdateLocks` (`0x14103d139`/`0x14103d32f`), and vehicle lock-on (`0x1428054e0`), plus `FindWeaponSafetyBlockedTarget`, `LockOnFriendlyFilter`, `GunTaskFriendlyGate`, `CanFireFriendlyGate`, and `FireBullet` aim-assist — leaving all AI/social/dialogue callers untouched.
+  - **Consistent trigger pulls & reticle:** Hooked `IsTargetingBlocked` (`0x140d1bb00`), `CanFireWeapon` (`0x1403497a0`), and `CanFireAtVehicle` (`0x140d1cc80`), cleared `[CPlayerTargeting + 0x15f3]`, and fixed `CanFireAtEntity` / `FindWeaponSafetyBlockedTarget` so vehicles, props, and downed non-essential NPCs no longer flip the reticle defensive or re-arm dry-fire locks.
+  - **Full bullet impact & lethal damage:** Expanded `CDamageProofsComponent` (`comp_0x4f`) and `CPedFlags` stripping, hooked `SetCompanionProofs`, `SetEntityProofBit` (`0x1403dd960`), `ApplyHealthConfig` (`0x14151a630`, stopping lazy mid-fight invincibility re-locks), `CanBulletCollideWithEntity`, `BulletHitPredicate1`, `CanBulletDamageEntity`, `CanEntityTakeDamage`, and `CWeaponDamageEvent::Apply`.
+- **Live-verified in-game** on **VODKA** (`70/70` Classic Mode hooks + 1 live patch, smooth aiming and trigger pulls matching normal NPCs, full bullet hits & kills on neighbors/allies/partner).
 
 ### First Person v0.1.1 (`bbc_mods.dll`) — VODKA v0.7.0+ Compatibility Fix (#14)
 - **Fixed First Person not loading on VODKA v0.7.0+:** VODKA v0.7.0's new First-Person FOV feature redirects `call PropagateFrame` (`title+0x00c6_cb20`) before title startup, which previously tripped First Person's exact-bytes check on the `call` displacement and prevented the mod (and its Mod Settings tab) from installing.
@@ -30,7 +37,7 @@
 - **Mod Settings** v0.2.0 (`Pause Menu → Mod Settings`)
 - **Custom Radio & Free Spotify** v0.2.4 (`custom_radio.dll`)
 - **Undress, Character Swap & Wardrobe** v1.0.2 (`bbc_mods.dll`) + **Mandy Skin & Areola Texture Patcher**
-- **Classic Mode** v0.2.2 (`bbc_mods.dll`)
+- **Classic Mode** v0.2.3 (`bbc_mods.dll`)
 - **First Person** v0.1.1 (`bbc_mods.dll`)
 - **VISF — VI Sex Framework (WIP)** v0.1.6 (`bbc_mods.dll` + Pester + Fappages + Mandy + 19 bundled `.panim` animations, opt-in)
 
@@ -38,6 +45,6 @@
 - **`BBC-Mod-Manager.exe`** (v0.3.17) — 1-click installer, mod switcher, **Pester & Fappages UI Art Patcher** (with clickable unpatched warnings & direct Apply Now), **Mandy Skin & Areola Texture Patcher**, VODKA & LARP support & 1-click switcher, LARP updater & auto-updater (recommended).
 - **`Pester-UI-Patcher.exe`** — Standalone 1-click Pester & Fappages UI Art Patcher (20 AI portraits + custom Pester & Fappages phone icons).
 - **`Mandy-Areola-Patcher.exe`** — Standalone 1-click Mandy Skin & Areola Texture Patcher.
-- **`bbc-mods-universal-0.7.15.zip`** — Universal DLL package (`bin/xinput1_4.dll`, `bin/bbc_mods.dll`, `bin/mods/custom_radio.dll`, `mods/intimacy/packs/*`, Custom Radio tools, and `PATCH-NOTES.txt`) for VODKA v0.6.3–v0.7.0+ and LARP v1.2.2+.
+- **`bbc-mods-universal-0.7.16.zip`** — Universal DLL package (`bin/xinput1_4.dll`, `bin/bbc_mods.dll`, `bin/mods/custom_radio.dll`, `mods/intimacy/packs/*`, Custom Radio tools, and `PATCH-NOTES.txt`) for VODKA v0.6.3–v0.7.0+ and LARP v1.2.2+.
 - **`PATCH-NOTES.txt`** — Full patch notes for this release.
 - **`catalog.json`** — Update manifest used automatically by BBC Mod Manager.
