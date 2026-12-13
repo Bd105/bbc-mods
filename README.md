@@ -11,6 +11,7 @@ In-game pause-menu **Mod Settings**, gameplay mods, a universal DLL mod loader, 
 | **Undress, Character Swap & Wardrobe** (`mods/undress-wardrobe`) | Adds a dedicated **CLOTHES** tab to the loadout wheel (`WEAPONS \| ITEMS \| CLOTHES`, cycled with `RB` / `Q`, toggle live with `A`/`Cross`/`Enter` or `D-pad Down`; works in both Hold and Hold & Release loadout modes); lets Lucia play as **Lucia**, **Mandy**, or **Vicki** via **Mod Settings → Undress** while keeping each character's own body shape, skin, nipples/areolas, and exact skin-tone-matched genitals intact; and adds a **Mandy and Vicki** mix-and-match tab (33 outfits & individual pieces) to Lucia/Mandy/Vicki's safehouse wardrobe. |
 | **Classic Mode** (`mods/classic-mode`) | Play it the old-school way. Independent switches in **Mod Settings** & **BBC Mod Manager**: **Free combat** (guns work everywhere — no-weapon areas, calm zones, and protected targets no longer stop you), **Steal any car** (steal any vehicle including neighborhood and locked cars using vanilla GTA 6 break-in/minigame mechanics with full police alerts), **Kill essential characters**, **Kill mission allies**, **Free karma** (no negative reputation or relationship changes), and **Reset karma & relationship to positive max** (maxes Jason & Lucia's relationship to 100/100 and resets reputation/temperament stats to positive max immediately and on save load). |
 | **First Person** (`mods/first-person`) | First-person camera on foot and in vehicles as camera view 4 of the game's own camera selector (hold D-pad down + X, or keyboard Z / Down arrow + Space), or press **F4** directly. Stays on while aiming, shooting, and entering/exiting vehicles. |
+| **Chainsaw Weapon (WIP)** (`mods/chainsaw`) | **Work In Progress (WIP)** native playable gas Chainsaw (`prop_am_chainsaw_01a`) added directly to GTA 6's Weapon Wheel (**Melee wedge**, coexisting alongside your Hunting Knife with a custom 256×256 icon and `"Chainsaw"` label). Includes embedded Vice City 2-stroke pull-start, idle, and rev audio, two-handed procedural arm IK, pull-start crank, stationary combo swing, forward thrust (**Hold `RT` / `LMB`**), wide horizontal crowd sweep (**Hold `LT + RT` / `RMB + LMB`**), crouch support, and native GTA 6 gore/dismemberment, blood spray, vehicle sparks, and controller rumble. *(WIP note: minor pinching on one arm is still being refined for a future update.)* |
 | **VISF — VI Sex Framework (WIP)** (`mods/intimacy`, standalone repo: **[fxceless/VISF](https://github.com/fxceless/VISF)**) | **Work In Progress (WIP)** native paired-animation & intimacy framework. Features **Real Crib Furniture** (beds, couches, chairs, tables & kitchen counters), **Public & Alley Walls** anywhere in Leonida, **Parked Car Sex & Open Pickup Truck Beds** (Front Seat, Backseat, Truck Bed, Car Hood, Car Trunk & Car Side with non-conflicting `[X/G]` & `[B]` prompts), **Pester** (GTA 6's native Tinder-parody dating app with 20 Vice City Gym & Ocean Beach women, custom AI profile portraits, infinite-loop Dislike swipe deck, Match screen, and free `$0` WhatUp! meetups), **Fappages** (native Backpages-parody smartphone app with 10 bookable Vice City escorts, native portraits, WhatUp! booking chat, real cash wallet deduction, and skin-tone-matched genitals), **Mandy** (*Pipework* sink mission hook + native Contacts & WhatUp! Bootycall with stock `CONTACT_MANDY` portrait, car pickup or crib walk-up, native `CPedGroup` companion AI), custom glossy circular **Pester** (flame) & **Fappages** (`"FP"`) phone home screen icons, and **89 paired positions across 9 bundled `.panim` packs** with breast/booty physics, stabilized hair, safe separated exits, facial expressions, native voice audio, and orbit/POV camera. **⚠️ Compatibility Warning:** Having other mods enabled alongside VISF may potentially cause bugs or conflicts — disable other mods while using VISF if you hit any issues. **1-Click Texture Patchers:** Click **Apply Pester & Fappages UI Patch** inside BBC Mod Manager (or run `Pester-UI-Patcher.exe`) for Pester's 20 AI portraits + custom phone icons, and **Apply Mandy Areola Patch** (or `Mandy-Areola-Patcher.exe`) for Mandy's matching chest areolas. |
 
 This repository contains no game files, assets, or executable code from the game. Every module verifies the target function bytes before patching anything and cleanly skips if bytes do not match.
@@ -21,8 +22,8 @@ This repository contains no game files, assets, or executable code from the game
 
 All BBC Mods and VISF are loaded via a **universal, version-independent DLL loader** (`xinput1_4.dll` + `bbc_mods.dll`):
 
-- **LarpCity (LARP)** (`v1.2.2+` through `v1.3.x`, both **NVIDIA** and **AMD** builds): Installs into `bin\xinput1_4.dll`, `bin\bbc_mods.dll`, `bin\mods\custom_radio.dll`, and `mods\intimacy\packs\*` without ever replacing `bin\larp.exe` — stays intact across upstream **[larpcity/larp](https://github.com/larpcity/larp/releases)** updates.
-- **VODKA** (`v0.6.3–v0.7.0+` flat layout): Installs `xinput1_4.dll` and `bbc_mods.dll` beside `vodka.exe` (with `mods\custom_radio.dll` and `mods\intimacy\packs\*` in the VODKA root) without touching `vodka.exe` or `vodka-launcher.exe`. Works seamlessly with **VODKA Launcher**, preserves all mods across VODKA's built-in updater, and shares raw mouse input non-invasively with VODKA's aiming thread.
+- **LarpCity (LARP)** (`v1.2.2+` through `v1.3.x`, both **NVIDIA** and **AMD** builds): Installs into `bin\xinput1_4.dll`, `bin\bbc_mods.dll`, `bin\mods\custom_radio.dll`, `bin\mods\chainsaw.dll`, and `mods\intimacy\packs\*` without ever replacing `bin\larp.exe` — stays intact across upstream **[larpcity/larp](https://github.com/larpcity/larp/releases)** updates.
+- **VODKA** (`v0.6.3–v0.7.0+` flat layout): Installs `xinput1_4.dll` and `bbc_mods.dll` beside `vodka.exe` (with `mods\custom_radio.dll`, `mods\chainsaw.dll`, and `mods\intimacy\packs\*` in the VODKA root) without touching `vodka.exe` or `vodka-launcher.exe`. Works seamlessly with **VODKA Launcher**, preserves all mods across VODKA's built-in updater, and shares raw mouse input non-invasively with VODKA's aiming thread.
 - **Supports extra drop-in DLL plugins** in `mods\*.dll` exporting `extern "C" fn bbc_mod_init(base: usize, tls_index: u32)`.
 
 ---
@@ -34,11 +35,11 @@ All BBC Mods and VISF are loaded via a **universal, version-independent DLL load
 3. **Install** tab, Step 1: Choose **LARP** or **VODKA** — BBC Mod Manager auto-detects nearby **LARP** (`bin\larp.exe`) and **VODKA** (`vodka.exe`) folders, remembers both separately, and lets you switch between them in 1 click (or click **Browse** to pick any folder). No launcher yet? Click **Get LARP** or **Get VODKA**.
    - On **LARP**, when a newer upstream release is out on **[larpcity/larp](https://github.com/larpcity/larp/releases)**, Step 1 shows an **Update to vX.Y.Z** button that updates LARP in place while keeping your mods, `mods.ini`, `options.ini`, `launch.ps1`, saves (`data\`), and shader cache (`cache\`) intact.
    - On **VODKA**, BBC Mod Manager auto-selects `vodka-launcher.exe` (changing the Play button to **Open VODKA**), auto-detects your GTA 6 `gameDir` from `launcher-config.json` for both the 1-click **Pester & Fappages UI Art Patcher** and **Mandy Areola Patcher**, and lets VODKA Launcher's own updater handle VODKA updates while keeping all BBC mods intact.
-4. Step 2: Click **Install**. The manager downloads the universal mod package (`bbc-mods-universal-*.zip`), verifies its SHA-256 checksum, and installs `xinput1_4.dll`, `bbc_mods.dll`, `custom_radio.dll`, and VISF `.panim` animation packs into the right layout for LARP or VODKA automatically.
+4. Step 2: Click **Install**. The manager downloads the universal mod package (`bbc-mods-universal-*.zip`), verifies its SHA-256 checksum, and installs `xinput1_4.dll`, `bbc_mods.dll`, `custom_radio.dll`, `chainsaw.dll`, and VISF `.panim` animation packs into the right layout for LARP or VODKA automatically.
 5. **Mods** tab: Toggle the mods you want and click **Play** (or **Open VODKA**). You can also toggle them live in-game under **Pause Menu → Mod Settings**.
 
 - **Automatic updates**: On launch, BBC Mod Manager checks `fxceless/bbc-mods` for newer mod packs (toggleable under **Settings → Updates → Auto-update mods**) and notifies you if a newer `BBC-Mod-Manager.exe` is out (1-click self-update).
-- **Undo anytime**: Click **Restore** on Step 4 to cleanly remove installed mod DLLs (`xinput1_4.dll`, `bbc_mods.dll`, `mods\custom_radio.dll`). Your `mods.ini`, `custom-radios\`, and launcher exe stay untouched.
+- **Undo anytime**: Click **Restore** on Step 4 to cleanly remove installed mod DLLs (`xinput1_4.dll`, `bbc_mods.dll`, `mods\custom_radio.dll`, `mods\chainsaw.dll`). Your `mods.ini`, `custom-radios\`, and launcher exe stay untouched.
 - **Controls**: Mouse, keyboard (`↑`/`↓`/`←`/`→`, `Enter`, `Esc`, `Q`/`E` for tabs, `P` to play), or controller (D-pad / stick, `A`/`B`, `LB`/`RB`, `Start`).
 - **Requirements**: Windows 10 or 11 (WebView2 runtime, pre-installed on Windows 11). Needs no administrator rights and modifies nothing outside your launcher folder.
 
@@ -177,13 +178,16 @@ cargo build --release --manifest-path payload/Cargo.toml
 # 3. Custom Radio & Free Spotify plugin -> mods/custom-radio/target/release/custom_radio.dll
 cargo build --release --manifest-path mods/custom-radio/Cargo.toml
 
-# 4. Standalone Mandy Skin/Areola Texture Patcher -> tools/mandy-areola-patcher/target/release/Mandy-Areola-Patcher.exe
+# 4. Chainsaw Weapon (WIP) plugin -> mods/chainsaw/target/release/chainsaw.dll
+cargo build --release --manifest-path mods/chainsaw/Cargo.toml
+
+# 5. Standalone Mandy Skin/Areola Texture Patcher -> tools/mandy-areola-patcher/target/release/Mandy-Areola-Patcher.exe
 cargo build --release --manifest-path tools/mandy-areola-patcher/Cargo.toml
 
-# 5. Standalone Pester & Fappages UI Art Patcher -> tools/pester-ui-patcher/target/release/Pester-UI-Patcher.exe
+# 6. Standalone Pester & Fappages UI Art Patcher -> tools/pester-ui-patcher/target/release/Pester-UI-Patcher.exe
 cargo build --release --manifest-path tools/pester-ui-patcher/Cargo.toml
 
-# 6. BBC Mod Manager -> manager/target/release/bbc-mod-manager.exe
+# 7. BBC Mod Manager -> manager/target/release/bbc-mod-manager.exe
 cargo build --release --manifest-path manager/Cargo.toml
 ```
 
@@ -195,12 +199,13 @@ python tools/make-release.py `
   --loader loader/target/release/xinput1_4.dll `
   --payload payload/target/release/bbc_mods.dll `
   --plugin mods/custom-radio/target/release/custom_radio.dll `
+  --plugin mods/chainsaw/target/release/chainsaw.dll `
   --radio-tools mods/custom-radio/tools `
   --intimacy-packs ../visf/packs `
   --patch-notes PATCH-NOTES.md `
   --manager manager/target/release/bbc-mod-manager.exe `
-  --manager-version 0.3.18 `
-  --version 0.7.18 `
+  --manager-version 0.3.19 `
+  --version 0.7.19 `
   --out dist
 ```
 
@@ -228,6 +233,12 @@ classic_mode.free_karma = 1
 
 ; First Person
 first_person.enabled = 1
+
+; Chainsaw Weapon (WIP)
+chainsaw.on = 1
+chainsaw.auto_grant = 1
+chainsaw.vfx = 1
+chainsaw.rumble = 1
 ```
 
 ### Environment Variables

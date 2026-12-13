@@ -57,6 +57,12 @@ jobs:
           cargo test --lib --manifest-path mods/custom-radio/Cargo.toml
           cargo build --release --manifest-path mods/custom-radio/Cargo.toml
 
+      - name: Test & build Chainsaw plugin (chainsaw.dll)
+        shell: pwsh
+        run: |
+          cargo test --lib --manifest-path mods/chainsaw/Cargo.toml
+          cargo build --release --manifest-path mods/chainsaw/Cargo.toml
+
       - name: Test & build Mandy Skin/Areola Texture Patcher (Mandy-Areola-Patcher.exe)
         shell: pwsh
         run: |
@@ -87,6 +93,7 @@ jobs:
             --loader "loader/target/release/xinput1_4.dll" `
             --payload "payload/target/release/bbc_mods.dll" `
             --plugin "mods/custom-radio/target/release/custom_radio.dll" `
+            --plugin "mods/chainsaw/target/release/chainsaw.dll" `
             --radio-tools "mods/custom-radio/tools" `
             --intimacy-packs "mods/intimacy/packs" `
             --patch-notes "PATCH-NOTES.md" `
@@ -105,6 +112,7 @@ jobs:
             --loader "loader/target/release/xinput1_4.dll" `
             --payload "payload/target/release/bbc_mods.dll" `
             --plugin "mods/custom-radio/target/release/custom_radio.dll" `
+            --plugin "mods/chainsaw/target/release/chainsaw.dll" `
             --radio-tools "mods/custom-radio/tools" `
             --intimacy-packs "mods/intimacy/packs" `
             --patch-notes "PATCH-NOTES.md" `

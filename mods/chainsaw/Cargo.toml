@@ -1,0 +1,33 @@
+[package]
+name = "chainsaw"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+description = "GTA 6 Native Playable Chainsaw Weapon Plugin DLL (universal bbc-mods plugin)"
+
+[lib]
+name = "chainsaw"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+tracing = "0.1.44"
+tracing-subscriber = { version = "0.3.23", default-features = false, features = ["fmt", "ansi"] }
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Media_Audio",
+    "Win32_Media_Multimedia",
+    "Win32_System_Com",
+    "Win32_System_Diagnostics_Debug",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Memory",
+    "Win32_System_Threading",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_Input_XboxController",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+panic = "abort"

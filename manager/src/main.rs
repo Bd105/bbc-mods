@@ -1855,7 +1855,12 @@ fn restore_backup(layout: &Layout) -> Result<(), String> {
     let root = layout.home.as_path();
     let backup = root.join(BACKUP_DIR);
     let mut removed_dlls = false;
-    for dll in [layout.loader_dll(), layout.payload_dll(), layout.dir.join("mods").join("custom_radio.dll")] {
+    for dll in [
+        layout.loader_dll(),
+        layout.payload_dll(),
+        layout.dir.join("mods").join("custom_radio.dll"),
+        layout.dir.join("mods").join("chainsaw.dll"),
+    ] {
         if dll.is_file() {
             fs::remove_file(&dll).map_err(|e| format!("Could not remove {}: {e}", dll.display()))?;
             removed_dlls = true;
@@ -3091,6 +3096,7 @@ mod tests {
         assert!(c.mods.iter().any(|m| m.id == "custom-radio"));
         assert!(c.mods.iter().any(|m| m.id == "classic-mode"));
         assert!(c.mods.iter().any(|m| m.id == "first-person"));
+        assert!(c.mods.iter().any(|m| m.id == "chainsaw"));
     }
 
     #[test]
@@ -3129,6 +3135,8 @@ mod tests {
         z.write_all(payload).unwrap();
         z.start_file("bin/mods/custom_radio.dll", o).unwrap();
         z.write_all(b"CUSTOM_RADIO_PLUGIN").unwrap();
+        z.start_file("bin/mods/chainsaw.dll", o).unwrap();
+        z.write_all(b"CHAINSAW_PLUGIN").unwrap();
         z.start_file("custom-radios/Edit-Radio-Stations.cmd", o).unwrap();
         z.write_all(b"@echo off\r\n").unwrap();
         z.start_file("custom-radios/stations.ini", o).unwrap();
@@ -3174,6 +3182,7 @@ mod tests {
         assert_eq!(fs::read(dir.join("bin").join("xinput1_4.dll")).unwrap(), b"LOADER");
         assert_eq!(fs::read(dir.join("bin").join("bbc_mods.dll")).unwrap(), b"PAYLOAD_V1");
         assert_eq!(fs::read(dir.join("bin").join("mods").join("custom_radio.dll")).unwrap(), b"CUSTOM_RADIO_PLUGIN");
+        assert_eq!(fs::read(dir.join("bin").join("mods").join("chainsaw.dll")).unwrap(), b"CHAINSAW_PLUGIN");
         assert!(dir.join("custom-radios").join("Edit-Radio-Stations.cmd").is_file());
         // Existing user stations.ini must NOT be overwritten on install/update!
         assert_eq!(fs::read_to_string(dir.join("custom-radios").join("stations.ini")).unwrap(), "yeat\n");
@@ -3185,6 +3194,7 @@ mod tests {
         assert_eq!(fs::read(dir.join("bin").join("xinput1_4.dll")).unwrap(), b"LOADER");
         assert_eq!(fs::read(dir.join("bin").join("bbc_mods.dll")).unwrap(), b"PAYLOAD_V1");
         assert_eq!(fs::read(dir.join("bin").join("mods").join("custom_radio.dll")).unwrap(), b"CUSTOM_RADIO_PLUGIN");
+        assert_eq!(fs::read(dir.join("bin").join("mods").join("chainsaw.dll")).unwrap(), b"CHAINSAW_PLUGIN");
         assert_eq!(fs::read_to_string(dir.join("mods.ini")).unwrap(), "custom_radio.on = 1\n");
         assert_eq!(fs::read_to_string(dir.join("custom-radios").join("stations.ini")).unwrap(), "yeat\n");
         assert_eq!(fs::read(dir.join("data").join("save.dat")).unwrap(), b"MY_SAVE");
@@ -3195,6 +3205,7 @@ mod tests {
         assert!(!dir.join("bin").join("xinput1_4.dll").exists());
         assert!(!dir.join("bin").join("bbc_mods.dll").exists());
         assert!(!dir.join("bin").join("mods").join("custom_radio.dll").exists());
+        assert!(!dir.join("bin").join("mods").join("chainsaw.dll").exists());
         assert!(dir.join("custom-radios").join("Edit-Radio-Stations.cmd").is_file());
         assert_eq!(fs::read_to_string(dir.join("custom-radios").join("stations.ini")).unwrap(), "yeat\n");
         fs::remove_dir_all(&dir).unwrap();
@@ -3633,6 +3644,7 @@ mod tests {
         assert_eq!(fs::read(dir.join("xinput1_4.dll")).unwrap(), b"LOADER");
         assert_eq!(fs::read(dir.join("bbc_mods.dll")).unwrap(), b"PAYLOAD_VODKA");
         assert_eq!(fs::read(dir.join("mods").join("custom_radio.dll")).unwrap(), b"CUSTOM_RADIO_PLUGIN");
+        assert_eq!(fs::read(dir.join("mods").join("chainsaw.dll")).unwrap(), b"CHAINSAW_PLUGIN");
 
         write_switch(&l.ini(), "Classic Mode", "classic_mode.free_combat", true).unwrap();
         assert_eq!(read_switches(&l.ini()).get("classic_mode.free_combat"), Some(&true));
@@ -3642,6 +3654,7 @@ mod tests {
         assert!(!dir.join("xinput1_4.dll").exists());
         assert!(!dir.join("bbc_mods.dll").exists());
         assert!(!dir.join("mods").join("custom_radio.dll").exists());
+        assert!(!dir.join("mods").join("chainsaw.dll").exists());
         fs::remove_dir_all(&dir).unwrap();
     }
 

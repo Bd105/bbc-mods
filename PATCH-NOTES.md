@@ -1,3 +1,26 @@
+## BBC Mods v0.7.19 + BBC Mod Manager v0.3.19 — Patch Notes
+
+### NEW — Chainsaw Weapon (WIP) v0.1.0 (`chainsaw.dll`)
+- **Native Playable Gas Chainsaw on the Weapon Wheel:**
+  - Adds a standalone **Chainsaw** (`prop_am_chainsaw_01a`) into GTA 6's native **Weapon Wheel** (**Melee wedge** by default, coexisting right alongside your **Hunting Knife** without replacing it) with a custom **256×256 Weapon Wheel icon** and native **`"Chainsaw"`** text label.
+  - Self-contained single plugin DLL (`mods\chainsaw.dll` on VODKA / `bin\mods\chainsaw.dll` on LARP) with embedded Vice City 2-stroke audio (**pull-start**, **idle**, **rev**) and custom icon — no extra files to extract (optional `.wav` overrides still supported in `mods\chainsaw_sfx\`).
+- **Two-Handed Stance, Pull-Start & Attacks (Controller & KB+M):**
+  - **Pull-Start Crank:** Automatically cranks the starter cord when equipped.
+  - **Hold `RT` / `LMB`:** Revs up and cuts with a stationary combo swing or continuous forward chainsaw thrust while moving.
+  - **Hold `LT + RT` / `RMB + LMB`:** Wide horizontal chainsaw crowd sweep.
+  - **Crouch & Cloth Compatibility:** Tracks crouching cleanly without oscillation, switches player shirt cloth (`CAnimDirectorComponentSecMo`) to pure GPU skinned mode while equipped so sleeves follow the two-handed IK arms instead of hanging down, and suppresses vanilla throw/melee prompts cleanly even with **Classic Mode → Free Combat** enabled.
+- **Native GTA 6 Gore, Dismemberment, VFX & Rumble:**
+  - Probes live victim limb/head bones against the spinning 52.3 cm guide bar, triggering native GTA 6 `APPLY_DAMAGE_TO_PED`, limb dismemberment (`CDismembermentMgr`), head decapitation, arterial blood sprays, metal vehicle sparks, 2-stroke exhaust puffs, and native controller rumble.
+- **Live Mod Settings (`Pause Menu → Mod Settings → Chainsaw`) & BBC Mod Manager:**
+  - Toggle **Chainsaw Weapon**, **Auto-Grant to Weapon Wheel**, **Blood & Spark VFX**, **Controller Rumble**, **2-Stroke Engine Volume**, **Weapon Wheel Slot**, **Weapon Wheel Wedge** (Melee / Longarm), or **Equip Chainsaw Now** live in-game.
+- **Live-verified in-game** on **VODKA v0.7.0** (`75/75` engine RVAs verified, `4/4` core hooks + `2/2` cloth hooks + custom Weapon Wheel icon, clean Melee wedge coexistence with Hunting Knife, pull-start/idle/rev audio, two-handed cutting, and zero `RT Throw` conflicts with Classic Mode).
+- **Honest WIP Note:** Minor pinching on one arm during the two-handed hold is still being refined and will be polished in a follow-up update.
+
+### BBC Mod Manager v0.3.19
+- Added **Chainsaw Weapon (WIP) v0.1.0** (`chainsaw.dll`) to the built-in catalog (`mods.ini` toggles for Chainsaw Weapon, Auto-Grant, Blood & Spark VFX, and Controller Rumble), universal installer verification, and clean **Restore** removal for both **VODKA** and **LARP**.
+
+---
+
 ## BBC Mods v0.7.18 + BBC Mod Manager v0.3.18 — Patch Notes
 
 ### Custom Radio & Free Spotify v0.2.5 (`custom_radio.dll` — PR #17 by @Elenedeath)
@@ -77,12 +100,13 @@
 - **Undress, Character Swap & Wardrobe** v1.0.2 (`bbc_mods.dll`) + **Mandy Skin & Areola Texture Patcher**
 - **Classic Mode** v0.2.3 (`bbc_mods.dll`)
 - **First Person** v0.1.1 (`bbc_mods.dll`)
+- **Chainsaw Weapon (WIP)** v0.1.0 (`chainsaw.dll`)
 - **VISF — VI Sex Framework (WIP)** v0.1.7 (`bbc_mods.dll` + Crib Furniture + Public Walls + Car Sex / Pickup Truck Bed + Pester + Fappages + Mandy + 89 bundled `.panim` animations across 9 packs, opt-in)
 
 ### Downloads
-- **`BBC-Mod-Manager.exe`** (v0.3.18) — 1-click installer (now verifies all 9 bundled VISF animation packs), mod switcher, **Pester & Fappages UI Art Patcher** (with clickable unpatched warnings & direct Apply Now), **Mandy Skin & Areola Texture Patcher**, VODKA & LARP support & 1-click switcher, LARP updater & auto-updater (recommended).
+- **`BBC-Mod-Manager.exe`** (v0.3.19) — 1-click installer (now installs & verifies `chainsaw.dll` plus all 9 bundled VISF animation packs), mod switcher, **Pester & Fappages UI Art Patcher** (with clickable unpatched warnings & direct Apply Now), **Mandy Skin & Areola Texture Patcher**, VODKA & LARP support & 1-click switcher, LARP updater & auto-updater (recommended).
 - **`Pester-UI-Patcher.exe`** — Standalone 1-click Pester & Fappages UI Art Patcher (20 AI portraits + custom Pester & Fappages phone icons).
 - **`Mandy-Areola-Patcher.exe`** — Standalone 1-click Mandy Skin & Areola Texture Patcher.
-- **`bbc-mods-universal-0.7.18.zip`** — Universal DLL package (`bin/xinput1_4.dll`, `bin/bbc_mods.dll`, `bin/mods/custom_radio.dll`, all 9 `mods/intimacy/packs/*`, Custom Radio tools, and `PATCH-NOTES.txt`) for VODKA v0.6.3–v0.7.0+ and LARP v1.2.2+.
+- **`bbc-mods-universal-0.7.19.zip`** — Universal DLL package (`bin/xinput1_4.dll`, `bin/bbc_mods.dll`, `bin/mods/custom_radio.dll`, `bin/mods/chainsaw.dll`, all 9 `mods/intimacy/packs/*`, Custom Radio tools, and `PATCH-NOTES.txt`) for VODKA v0.6.3–v0.7.0+ and LARP v1.2.2+.
 - **`PATCH-NOTES.txt`** — Full patch notes for this release.
 - **`catalog.json`** — Update manifest used automatically by BBC Mod Manager.

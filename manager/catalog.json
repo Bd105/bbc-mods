@@ -1,5 +1,5 @@
 {
-  "version": "0.7.18",
+  "version": "0.7.19",
   "base": "LARP & VODKA (Universal)",
   "package": null,
   "previous": [],
@@ -113,6 +113,44 @@
           "label": "First person view",
           "help": "Adds first person as camera view 4, on foot and in vehicles: hold D-pad down + X to change camera, or F4.",
           "needs": null
+        }
+      ]
+    },
+    {
+      "id": "chainsaw",
+      "name": "Chainsaw Weapon (WIP)",
+      "version": "0.1.0",
+      "tag": "WIP",
+      "always_on": false,
+      "description": "WORK IN PROGRESS (WIP) — Adds a native playable gas Chainsaw weapon to GTA 6's Weapon Wheel (Melee wedge, coexisting alongside your Hunting Knife with a custom 256×256 icon and \"Chainsaw\" label). Features authentic Vice City 2-stroke pull-start, idle, and rev audio, two-handed procedural arm IK with pull-start crank, stationary swing combo, forward thrust (hold RT / LMB), wide horizontal crowd sweep (hold LT+RT / RMB+LMB), crouch stance support, and native GTA 6 gore/dismemberment, arterial blood spray, vehicle sparks, and controller rumble. Configure slot, wedge, audio volume, or Equip Now anytime under Pause Menu > Mod Settings > Chainsaw. WIP note: minor pinching on one arm is still being refined for a follow-up update.",
+      "switches": [
+        {
+          "key": "chainsaw.on",
+          "label": "Chainsaw Weapon",
+          "help": "Enables the playable gas Chainsaw on the native Weapon Wheel (hold RT/LMB to rev & saw; LT+RT / RMB+LMB for wide horizontal sweep).",
+          "needs": null,
+          "default_on": true
+        },
+        {
+          "key": "chainsaw.auto_grant",
+          "label": "Auto-Grant to Weapon Wheel",
+          "help": "Automatically adds the Chainsaw to your Weapon Wheel Melee wedge when loading into freeroam.",
+          "needs": "chainsaw.on",
+          "default_on": true
+        },
+        {
+          "key": "chainsaw.vfx",
+          "label": "Blood & Spark VFX",
+          "help": "Triggers native GTA 6 blood spray, wound decals, vehicle metal sparks, and 2-stroke exhaust smoke.",
+          "needs": "chainsaw.on",
+          "default_on": true
+        },
+        {
+          "key": "chainsaw.rumble",
+          "label": "Controller Rumble",
+          "help": "Triggers native controller vibration when revving and sawing through targets.",
+          "needs": "chainsaw.on",
+          "default_on": true
         }
       ]
     },
