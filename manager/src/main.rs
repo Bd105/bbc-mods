@@ -842,6 +842,7 @@ struct VisfKeybinds {
     keys: BTreeMap<String, String>,
     pad: BTreeMap<String, String>,
     ini_path: String,
+    prompt_keys: Vec<String>,
 }
 
 const VISF_PAD_KEYS: &[&str] = &[
@@ -916,6 +917,7 @@ const VISF_ACTION_KEYS: &[&str] = &[
     "speed_down",
     "cycle_camera",
     "cycle_outfit",
+    "kb_move_mod",
     "cam_yaw_left",
     "cam_yaw_right",
     "cam_pitch_up",
@@ -950,6 +952,7 @@ fn visf_preset_keys(preset: &str) -> BTreeMap<String, String> {
         ("speed_down", "Minus, NumpadSub"),
         ("cycle_camera", "F6"),
         ("cycle_outfit", "F9"),
+        ("kb_move_mod", "None"),
         ("cam_yaw_left", "J"),
         ("cam_yaw_right", "L"),
         ("cam_pitch_up", "I"),
@@ -1015,8 +1018,191 @@ fn detect_visf_preset(keys: &BTreeMap<String, String>) -> &'static str {
     "custom"
 }
 
+fn canonical_prompt_key_name(raw: &str) -> Option<String> {
+    let t = raw.trim();
+    if t.is_empty() {
+        return None;
+    }
+    let low = t.to_ascii_lowercase();
+    let named = match low.as_str() {
+        "mouse1" | "lmb" | "leftclick" => "LMB",
+        "mouse2" | "rmb" | "rightclick" => "RMB",
+        "mouse3" | "mmb" | "middleclick" => "MMB",
+        "mouse4" | "m4" | "xbutton1" => "Mouse4",
+        "mouse5" | "m5" | "xbutton2" => "Mouse5",
+        "backspace" | "bksp" => "Backspace",
+        "tab" => "Tab",
+        "enter" | "return" => "Enter",
+        "shift" | "lshift" | "rshift" | "0x10" | "0xa0" | "0xa1" => "Shift",
+        "ctrl" | "control" | "lctrl" | "rctrl" | "0x11" | "0xa2" | "0xa3" => "Ctrl",
+        "alt" | "menu" | "lalt" | "ralt" | "0x12" | "0xa4" | "0xa5" => "Alt",
+        "space" | "0x20" => "Space",
+        "left" | "arrowleft" => "Left",
+        "up" | "arrowup" => "Up",
+        "right" | "arrowright" => "Right",
+        "down" | "arrowdown" => "Down",
+        _ => "",
+    };
+    if !named.is_empty() {
+        return Some(named.to_owned());
+    }
+    if t.len() == 1 {
+        let ch = t.as_bytes()[0].to_ascii_uppercase();
+        if ch.is_ascii_uppercase() || ch.is_ascii_digit() {
+            return Some((ch as char).to_string());
+        }
+    }
+    None
+}
+
+fn read_native_prompt_keys(layout: &Layout) -> Vec<String> {
+    let vodka = is_vodka_layout(layout);
+    let default_slots: [(&str, &str); 15] = if vodka {
+        [
+            ("y", "F"),
+            ("x", "Space"),
+            ("a", "Shift"),
+            ("b", "R"),
+            ("lb", "Tab"),
+            ("rb", "Q"),
+            ("lt", "RMB"),
+            ("rt", "LMB"),
+            ("ls", "Ctrl"),
+            ("rs", "C"),
+            ("dpadright", "E"),
+            ("dpadup", "Up"),
+            ("dpaddown", "Down"),
+            ("dpadleft", "Left"),
+            ("view", "V"),
+        ]
+    } else {
+        [
+            ("y", "Y"),
+            ("x", "X"),
+            ("a", "Enter"),
+            ("b", "Backspace"),
+            ("lb", "Q"),
+            ("rb", "E"),
+            ("lt", "Z"),
+            ("rt", "C"),
+            ("ls", "F"),
+            ("rs", "H"),
+            ("dpadright", "Right"),
+            ("dpadup", "Up"),
+            ("dpaddown", "Down"),
+            ("dpadleft", "Left"),
+            ("view", "Tab"),
+        ]
+    };
+    let mut slots: Vec<(&str, Option<String>)> = default_slots
+        .iter()
+        .map(|&(k, v)| (k, Some(v.to_owned())))
+        .collect();
+
+    let mut candidates: Vec<PathBuf> = Vec::new();
+    if let Ok(raw) = fs::read_to_string(layout.home.join("launcher-config.json"))
+        && let Ok(val) = serde_json::from_str::<serde_json::Value>(raw.trim_start_matches('\u{feff}'))
+    {
+        if let Some(b) = val
+            .get("paths")
+            .and_then(|p| p.get("bindings"))
+            .or_else(|| val.get("bindings"))
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            candidates.push(PathBuf::from(b));
+        }
+        if let Some(gd) = val
+            .get("paths")
+            .and_then(|p| p.get("gameDir"))
+            .or_else(|| val.get("gameDir"))
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            candidates.push(PathBuf::from(gd).join("bindings.ini"));
+        }
+    }
+    candidates.push(layout.home.join("bindings.ini"));
+    if let Some(path) = candidates.into_iter().find(|p| p.is_file())
+        && let Ok(text) = fs::read_to_string(&path)
+    {
+        for raw in text.lines() {
+            let line = raw.trim();
+            if line.is_empty() || line.starts_with('#') || line.starts_with(';') {
+                continue;
+            }
+            let Some((k, v)) = line.split_once('=') else { continue };
+            let key_low = k.trim().to_ascii_lowercase();
+            let norm_slot = match key_low.as_str() {
+                "a" => "a",
+                "b" => "b",
+                "x" => "x",
+                "y" => "y",
+                "lb" | "leftshoulder" => "lb",
+                "rb" | "rightshoulder" => "rb",
+                "lt" | "lefttrigger" => "lt",
+                "rt" | "righttrigger" => "rt",
+                "ls" | "leftstick" => "ls",
+                "rs" | "rightstick" => "rs",
+                "view" | "back" => "view",
+                "dpadup" | "up" => "dpadup",
+                "dpaddown" | "down" => "dpaddown",
+                "dpadleft" | "left" => "dpadleft",
+                "dpadright" | "right" => "dpadright",
+                _ => continue,
+            };
+            let first = v.split(',').find_map(canonical_prompt_key_name);
+            for (slot_k, slot_v) in &mut slots {
+                if *slot_k == norm_slot {
+                    *slot_v = first;
+                    break;
+                }
+            }
+        }
+    }
+    let mut out = Vec::new();
+    for (_, val) in slots {
+        if let Some(name) = val
+            && !out.iter().any(|e: &String| e.eq_ignore_ascii_case(&name))
+        {
+            out.push(name);
+        }
+    }
+    out
+}
+
+fn validate_native_prompt_keybind(val: &str, allowed: &[String]) -> Result<(), String> {
+    if val.eq_ignore_ascii_case("None") {
+        return Ok(());
+    }
+    let parts: Vec<&str> = val.split('+').map(str::trim).filter(|s| !s.is_empty()).collect();
+    if parts.is_empty() || parts.len() > 2 {
+        return Err(format!(
+            "Invalid prompt bind '{val}'. Use a single key or 2-key combo from your bindings.ini keycaps: {}",
+            allowed.join(", ")
+        ));
+    }
+    if parts.len() == 2 && parts[0].eq_ignore_ascii_case(parts[1]) {
+        return Err("Modifier and key must be two different keys.".to_owned());
+    }
+    for part in parts {
+        let ok = canonical_prompt_key_name(part)
+            .is_some_and(|c| allowed.iter().any(|a| a.eq_ignore_ascii_case(&c)));
+        if !ok {
+            return Err(format!(
+                "'{part}' has no native in-game keycap icon in bindings.ini. Use one of: {}",
+                allowed.join(", ")
+            ));
+        }
+    }
+    Ok(())
+}
+
 fn read_visf_keybinds(layout: &Layout) -> VisfKeybinds {
     let path = layout.intimacy_keys_ini();
+    let prompt_keys = read_native_prompt_keys(layout);
     let default_preset = if is_vodka_layout(layout) { "vodka_safe" } else { "default" };
     let Ok(text) = fs::read_to_string(&path) else {
         return VisfKeybinds {
@@ -1026,6 +1212,7 @@ fn read_visf_keybinds(layout: &Layout) -> VisfKeybinds {
             keys: visf_preset_keys(default_preset),
             pad: visf_pad_defaults(false),
             ini_path: path.display().to_string(),
+            prompt_keys,
         };
     };
 
@@ -1084,16 +1271,19 @@ fn read_visf_keybinds(layout: &Layout) -> VisfKeybinds {
         keys,
         pad,
         ini_path: path.display().to_string(),
+        prompt_keys,
     }
 }
 
 fn write_visf_keybinds(path: &Path, kb: &VisfKeybinds) -> Result<(), String> {
     let mut s = String::from(
-        "; VISF (VI Sex Framework) Keybinds (Keyboard + Controller) — edit here, in Pause Menu > Mod Settings > Intimacy, or in BBC Mod Manager.\r\n\
+        "; VISF (VI Sex Framework) Keybinds (Keyboard + Mouse + Controller) — edit here, in Pause Menu > Mod Settings > Intimacy, or in BBC Mod Manager.\r\n\
          ; Changes hot-reload automatically in-game (~1.5s).\r\n\
-         ; Keyboard names: F1..F12, Backspace, Tab, Enter, Space, Insert, Delete, Home, End, PageUp, PageDown,\r\n\
+         ; Keyboard & Mouse names: F1..F12, Backspace, Tab, Enter, Space, Insert, Delete, Home, End, PageUp, PageDown,\r\n\
          ; Left, Right, Up, Down, A..Z, 0..9, Numpad0..Numpad9, NumpadDiv, NumpadMul, NumpadAdd, NumpadSub,\r\n\
-         ; LeftBracket, RightBracket, Plus, Minus, Semicolon, Quote, Comma, Period, Slash, Backslash, Tilde, None.\r\n\
+         ; LeftBracket, RightBracket, Plus, Minus, Semicolon, Quote, Comma, Period, Slash, Backslash, Tilde,\r\n\
+         ; Shift, Ctrl, Alt, LMB, RMB, MMB, Mouse4, Mouse5, WheelUp, WheelDown, None.\r\n\
+         ; KB+M combos use '+' (e.g. spend_time = Ctrl+E, send_home = Ctrl+R, next_stage = Alt+WheelUp). Comma separates 2 alternates.\r\n\
          ; Controller names: A, B, X, Y, LB, RB, LT, RT, L3, R3, DpadUp, DpadDown, DpadLeft, DpadRight, Start, Back, None.\r\n\
          ; Combos use '+' (e.g. pad_end_scene = LB+B). PlayStation names (L1/R1/L2/R2/Cross/Circle/Square/Triangle) also parse.\r\n\r\n",
     );
@@ -1286,7 +1476,12 @@ fn read_vodka_game_dir(layout: &Layout) -> Option<PathBuf> {
     let raw = fs::read_to_string(layout.home.join("launcher-config.json")).ok()?;
     let trimmed = raw.trim_start_matches('\u{feff}');
     let val: serde_json::Value = serde_json::from_str(trimmed).ok()?;
-    let gd = val.get("gameDir").and_then(|v| v.as_str())?.trim();
+    let gd = val
+        .get("paths")
+        .and_then(|p| p.get("gameDir"))
+        .or_else(|| val.get("gameDir"))
+        .and_then(|v| v.as_str())?
+        .trim();
     if gd.is_empty() {
         return None;
     }
@@ -2925,6 +3120,9 @@ async fn set_visf_keybind(app: State<'_, App>, action: String, value: String) ->
         clean.to_owned()
     };
     let mut kb = read_visf_keybinds(&layout);
+    if matches!(act.as_str(), "spend_time" | "send_home") {
+        validate_native_prompt_keybind(&val, &kb.prompt_keys)?;
+    }
     kb.keys.insert(act, val);
     kb.preset = detect_visf_preset(&kb.keys).to_owned();
     write_visf_keybinds(&layout.intimacy_keys_ini(), &kb)?;

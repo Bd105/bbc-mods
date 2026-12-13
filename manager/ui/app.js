@@ -38,6 +38,7 @@ const VISF_KEYBIND_GROUPS = [
   {
     title: "Positioning & Erection",
     items: [
+      ["kb_move_mod", "Hold to Move / Lift / Rotate Scene (WASD + Mouse)"],
       ["nudge_target", "Cycle Move Target"],
       ["nudge_forward", "Move Forward"],
       ["nudge_back", "Move Back"],
@@ -122,10 +123,60 @@ const PAD_MOD_PREF = new Set(["LB", "RB", "LT", "RT", "L3", "R3", "Back", "Start
 
 let kbDeviceTab = "keyboard";
 let capturingKeyAction = null;
+let kbCapMod = null;
+let kbCapSuppressUntil = 0;
 let capturingPadAction = null;
 let padCapIgnore = new Set();
 let padCapFirstBtn = null;
 let padCapPrevDown = new Set();
+
+function startKeyCapture(act) {
+  capturingPadAction = null;
+  padCapFirstBtn = null;
+  if (capturingKeyAction === act) {
+    capturingKeyAction = null;
+    kbCapMod = null;
+  } else {
+    capturingKeyAction = act;
+    kbCapMod = null;
+  }
+  render();
+}
+
+async function commitKeyBind(act, val) {
+  capturingKeyAction = null;
+  kbCapMod = null;
+  kbCapSuppressUntil = performance.now() + 200;
+  try {
+    S = await call("set_visf_keybind", { action: act, value: val });
+    toast(`KB+M bound ${act} → ${val}`, true);
+  } catch { /* toast shown */ }
+  render();
+}
+
+function domModName(e) {
+  if (e.key === "Alt" || e.code === "AltLeft" || e.code === "AltRight") return "Alt";
+  if (e.key === "Control" || e.code === "ControlLeft" || e.code === "ControlRight") return "Ctrl";
+  if (e.key === "Shift" || e.code === "ShiftLeft" || e.code === "ShiftRight") return "Shift";
+  return null;
+}
+
+function activeEventMod(e) {
+  if (kbCapMod) return kbCapMod;
+  if (e.altKey) return "Alt";
+  if (e.ctrlKey) return "Ctrl";
+  if (e.shiftKey) return "Shift";
+  return null;
+}
+
+function domMouseButtonToVisf(btn) {
+  if (btn === 0) return "LMB";
+  if (btn === 1) return "MMB";
+  if (btn === 2) return "RMB";
+  if (btn === 3) return "Mouse4";
+  if (btn === 4) return "Mouse5";
+  return null;
+}
 
 function snapshotPadButtons() {
   const down = new Set();
@@ -638,6 +689,7 @@ function renderMods() {
       db.onclick = () => {
         kbDeviceTab = did;
         capturingKeyAction = null;
+        kbCapMod = null;
         capturingPadAction = null;
         padCapFirstBtn = null;
         render();
@@ -646,16 +698,22 @@ function renderMods() {
     });
     kbCard.append(devRow);
 
+    const isPromptCapture = capturingKeyAction === "spend_time" || capturingKeyAction === "send_home";
+    const promptKeyList = (kb.prompt_keys && kb.prompt_keys.length)
+      ? kb.prompt_keys.join(", ")
+      : "F, Space, Shift, R, Tab, Q, RMB, LMB, Ctrl, C, E, Up, Down, Left, V";
     kbCard.append(el(
       "div",
       "patch-status",
       capturingKeyAction
-        ? "Press any keyboard key to assign (Esc to cancel)..."
+        ? (isPromptCapture
+            ? `Native prompt keycap bind — press or combine keys from your bindings.ini (${promptKeyList}) (Esc to cancel)...`
+            : "Press a key, hold Alt/Ctrl/Shift + key, click RMB/MMB/Mouse4/Mouse5, or scroll wheel (Esc to cancel)...")
         : capturingPadAction
           ? "Tap any button for a singular bind, or hold any button + press a second for a combo (Esc to cancel)..."
           : kbDeviceTab === "controller"
             ? "Pick a controller preset or click any bind below — tap one button (e.g. Y) or hold one + press another for any combo (e.g. LB+Y, LT+X, L3+Y). Saves to intimacy-keys.ini and applies live in-game."
-            : "Pick a keyboard preset or click any key below to rebind. Saves to intimacy-keys.ini and applies live in-game."
+            : "Pick a KB+M preset or click any bind below — tap a key, hold Ctrl/Shift/Alt + key for a combo (e.g. Ctrl+E, Ctrl+R), click Mouse4/Mouse5/MMB/RMB, or scroll wheel. Spend Time & Send Home use native bindings.ini keycap icons."
     ));
     if (kb.ini_path) {
       kbCard.append(el("div", "patch-path", kb.ini_path));
@@ -673,6 +731,7 @@ function renderMods() {
         pb.disabled = !S.root || busy;
         pb.onclick = async () => {
           capturingKeyAction = null;
+          kbCapMod = null;
           capturingPadAction = null;
           try { S = await call("apply_visf_keybind_preset", { preset: pid }); toast(`Applied ${plbl} keybinds.`, true); } catch { return; }
           render();
@@ -690,19 +749,17 @@ function renderMods() {
           const isCap = capturingKeyAction === act;
           const curVal = (kb.keys && kb.keys[act]) || "None";
           const isPromptDefault = (act === "spend_time" || act === "send_home") && curVal === "None";
-          const displayVal = isCap ? "Press key…" : (isPromptDefault ? "Game Prompt" : curVal);
+          const capText = kbCapMod ? `${kbCapMod}+… (or release)` : "Press key / mouse…";
+          const displayVal = isCap ? capText : (isPromptDefault ? "Game Prompt" : curVal);
           const kbtn = el("button", "kb-btn" + (isCap ? " capturing" : ""), displayVal);
           kbtn.disabled = !S.root || busy;
-          kbtn.onclick = () => {
-            capturingPadAction = null;
-            capturingKeyAction = isCap ? null : act;
-            render();
-          };
+          kbtn.onclick = () => startKeyCapture(act);
           const clr = el("button", "kb-clear", "×");
           clr.title = isPromptDefault ? "Already using Game Prompt" : "Reset to None / Game Prompt";
           clr.disabled = !S.root || busy || curVal === "None";
           clr.onclick = async () => {
             capturingKeyAction = null;
+            kbCapMod = null;
             try { S = await call("set_visf_keybind", { action: act, value: "None" }); } catch { return; }
             render();
           };
@@ -721,6 +778,7 @@ function renderMods() {
         pb.disabled = !S.root || busy;
         pb.onclick = async () => {
           capturingKeyAction = null;
+          kbCapMod = null;
           capturingPadAction = null;
           padCapFirstBtn = null;
           try { S = await call("set_visf_controller_swap", { swap: swapVal }); toast(`Applied ${plbl} controller binds.`, true); } catch { return; }
@@ -1090,10 +1148,23 @@ document.addEventListener("keydown", async (e) => {
     e.stopPropagation();
     if (e.key === "Escape") {
       capturingKeyAction = null;
+      kbCapMod = null;
       render();
       return;
     }
-    if (["Shift", "Control", "Alt", "Meta"].includes(e.key)) {
+    if (e.key === "Meta") {
+      return;
+    }
+    const modName = domModName(e);
+    if (modName) {
+      if (capturingKeyAction === "kb_move_mod") {
+        commitKeyBind(capturingKeyAction, modName);
+        return;
+      }
+      if (!kbCapMod) {
+        kbCapMod = modName;
+        render();
+      }
       return;
     }
     const visfKey = domCodeToVisfKey(e);
@@ -1102,12 +1173,9 @@ document.addEventListener("keydown", async (e) => {
       return;
     }
     const act = capturingKeyAction;
-    capturingKeyAction = null;
-    try {
-      S = await call("set_visf_keybind", { action: act, value: visfKey });
-      toast(`Bound ${act} → ${visfKey}`, true);
-    } catch { /* toast shown */ }
-    render();
+    const mod = act === "kb_move_mod" ? null : activeEventMod(e);
+    const val = mod && mod !== visfKey ? `${mod}+${visfKey}` : visfKey;
+    commitKeyBind(act, val);
     return;
   }
   const map = {
@@ -1118,6 +1186,64 @@ document.addEventListener("keydown", async (e) => {
   const k = map[e.key];
   if (k) { e.preventDefault(); key(k); }
 });
+
+document.addEventListener("keyup", (e) => {
+  if (!capturingKeyAction || !kbCapMod) return;
+  const modName = domModName(e);
+  if (modName && modName === kbCapMod) {
+    e.preventDefault();
+    e.stopPropagation();
+    commitKeyBind(capturingKeyAction, kbCapMod);
+  }
+});
+
+document.addEventListener("mousedown", (e) => {
+  if (!capturingKeyAction) return;
+  const btnName = domMouseButtonToVisf(e.button);
+  if (!btnName) return;
+  const act = capturingKeyAction;
+  const mod = act === "kb_move_mod" ? null : activeEventMod(e);
+  // Let bare left-click interact with buttons (e.g. clicking the capturing button again to cancel);
+  // capture LMB when paired with Alt/Ctrl/Shift, and capture RMB/MMB/Mouse4/Mouse5 anytime!
+  if (btnName === "LMB" && !mod) return;
+  e.preventDefault();
+  e.stopPropagation();
+  const val = mod ? `${mod}+${btnName}` : btnName;
+  commitKeyBind(act, val);
+}, true);
+
+document.addEventListener("contextmenu", (e) => {
+  if (capturingKeyAction || performance.now() < kbCapSuppressUntil) {
+    e.preventDefault();
+    e.stopPropagation();
+  }
+}, true);
+
+document.addEventListener("auxclick", (e) => {
+  if (capturingKeyAction || performance.now() < kbCapSuppressUntil) {
+    e.preventDefault();
+    e.stopPropagation();
+  }
+}, true);
+
+document.addEventListener("click", (e) => {
+  if (performance.now() < kbCapSuppressUntil) {
+    e.preventDefault();
+    e.stopPropagation();
+  }
+}, true);
+
+document.addEventListener("wheel", (e) => {
+  if (!capturingKeyAction) return;
+  if (capturingKeyAction === "kb_move_mod") return;
+  if (e.deltaY === 0) return;
+  e.preventDefault();
+  e.stopPropagation();
+  const wName = e.deltaY < 0 ? "WheelUp" : "WheelDown";
+  const mod = activeEventMod(e);
+  const val = mod ? `${mod}+${wName}` : wName;
+  commitKeyBind(capturingKeyAction, val);
+}, { capture: true, passive: false });
 
 // Controller: D-pad, A / B, LB / RB, Start.
 // Only act when the manager window actually has OS focus so playing the game in the
