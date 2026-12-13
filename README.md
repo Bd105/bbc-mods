@@ -100,9 +100,18 @@ shuffle = 1
 name = Vice Lo-Fi FM
 type = stream
 url = https://streams.ilovemusic.de/iloveradio17.mp3
+icon = https://example.com/lofi-logo.png
 ```
 
+- **Custom station icons**: Add `icon = <image URL or file path>` to any station to replace its Radio Wheel and phone icon. Supported formats are PNG, JPG, WEBP, GIF, BMP and ICO. Images are decoded by the mod itself, so this works on Windows and under Proton/Wine.
+  - **URL**: e.g. `https://example.com/logo.png`. Downloaded icons are cached in `custom-radios\cache\icons\` and still show when you're offline.
+  - **Relative path**: resolved inside `custom-radios\`, e.g. `icons\my-station.png`.
+  - **Absolute path**: either a Windows path such as `C:\Pictures\logo.png` or, under Proton, a Linux path such as `/home/me/Pictures/logo.png` or `~/Pictures/logo.png`.
+  - **Music folders**: an `icon.png` / `icon.jpg` placed inside the folder is picked up automatically.
+  - Non-square images are fitted without cropping. Changes apply with **Reload Stations**.
+
 - **Auto-detected local folders**: You can also simply create any subfolder inside `<launcher folder>\custom-radios\` (for example `custom-radios\My Custom Station\`) and drop `.mp3`, `.wav`, `.flac`, `.m4a`, `.aac`, or `.ogg` files into it — every folder with audio files automatically becomes its own Radio Station even without adding it to `stations.ini`.
+- **Audio decoding (Windows & Proton/Wine)**: Local MP3 / FLAC / WAV / M4A / AAC / ALAC / OGG Vorbis files and MP3 / AAC / OGG web streams are decoded by a built-in decoder, with no Windows codecs or `ffmpeg` needed. This works the same under Proton/Wine, where Windows Media Foundation decoding usually fails. Opus and WMA files, plus YouTube stations, still need `ffmpeg.exe` (put it in `custom-radios\tools\` or set `ffmpeg_path`).
 
 ### In-Game Radio Controls
 

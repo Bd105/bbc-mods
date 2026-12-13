@@ -148,7 +148,7 @@ pub fn refresh_station_labels_and_icons(stations: &[(String, StationKind)]) {
             sdk::set_dynamic_label(label_hash, Some(name));
             crate::text_names::set_name(i, name);
             if custom_icons {
-                SLOTS[i].icon_hash.store(icons::icon_id_for_kind(kind), Ordering::Relaxed);
+                SLOTS[i].icon_hash.store(icons::icon_id_for_station(i, kind), Ordering::Relaxed);
             }
         }
     }
@@ -314,7 +314,7 @@ unsafe extern "win64" fn hook_init_stations(mgr: usize) {
 
         let extra_flags = stock_icons.get(i % stock_icons.len().max(1)).map_or(0, |&(_, f)| f);
         // Never a visible stock station's own tile (shared tile = vanishing icon + streaming crash).
-        let icon_hash = if use_custom_icons { icons::icon_id_for_kind(kind) } else { 0 };
+        let icon_hash = if use_custom_icons { icons::icon_id_for_station(i, kind) } else { 0 };
 
         SLOTS[added].station_hash.store(station_hash, Ordering::Relaxed);
         SLOTS[added].label_hash.store(label_hash, Ordering::Relaxed);

@@ -21,7 +21,7 @@ use crate::sdk::{self, CValuesPush, ms};
 use crate::spotify_api::SpotifyApi;
 use crate::util::find_tool;
 use crate::ytdlp::{YtTrack, fetch_playlist, resolve_audio_stream_url};
-use crate::{game_bridge, icons, native_stations, spotify_smtc, streams, wheel};
+use crate::{game_bridge, icons, native_stations, spotify_smtc, station_icons, streams, wheel};
 
 /// Reference loudness calibration matching GTA 6's built-in car radio.
 /// Now that `game_bridge` reads ONLY live Dynamic Mixer ducking deltas (`+0x70`) rather than
@@ -598,6 +598,7 @@ fn coordinator_thread(rt: Arc<Runtime>) {
                 Cmd::ReloadConfig => {
                     let dir = default_radio_dir();
                     let new_cfg = load_config(&dir);
+                    station_icons::configure(&new_cfg.stations, &dir);
                     let n = new_cfg.stations.len();
                     let summary: Vec<(String, StationKind)> =
                         new_cfg.stations.iter().map(|s| (s.name.clone(), s.kind.clone())).collect();
@@ -1853,6 +1854,7 @@ fn register_mod_settings() {
 pub fn install(base: usize) {
     let dir = default_radio_dir();
     let cfg = load_config(&dir);
+    station_icons::configure(&cfg.stations, &dir);
 
     VOLUME_PCT.store(cfg.volume_pct, Ordering::Relaxed);
     PLAY_ON_FOOT.store(cfg.play_on_foot, Ordering::Relaxed);

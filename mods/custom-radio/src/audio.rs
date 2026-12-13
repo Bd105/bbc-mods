@@ -1,12 +1,12 @@
-﻿//! WASAPI audio output + universal decoder (Windows Media Foundation `IMFSourceReader` + `ffmpeg` fallback)
+﻿//! WASAPI audio output + universal decoder (built-in `symphonia`, `ffmpeg`, Windows Media Foundation)
 //! + local folder Radio Clock playback engine.
 //!
 //! Architecture:
 //! - One lightweight audio thread owns a shared-mode WASAPI `IAudioClient` / `IAudioRenderClient` on the default
 //!   Windows render device, reading 48 kHz stereo `f32` PCM from a lock-free/bounded ring buffer, resampling cleanly
 //!   to the device's native mix format (`nSamplesPerSec`, `nChannels`), and applying smooth per-sample volume ramping.
-//! - A decoder worker thread decodes the active source (local file via Media Foundation `IMFSourceReader` with
-//!   automatic `ffmpeg` fallback for OGG/Opus/WebM, or an HTTP/YouTube stream URL via `ffmpeg` / MF) into the ring
+//! - A decoder worker thread decodes the active source (local file via the built-in `symphonia` decoder with
+//!   `ffmpeg` / Media Foundation fallback for Opus/WMA, or an HTTP/YouTube stream URL via `ffmpeg` / MF) into the ring
 //!   buffer, tracking playback position (`pos_ms`, `dur_ms`) for the in-game Radio Wheel progress bar.
 
 use std::collections::VecDeque;
@@ -18,6 +18,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
+use symphonia::core::io::ReadOnlySource;
 use windows::Win32::Media::Audio::{
     AUDCLNT_SHAREMODE_SHARED, IAudioClient, IAudioRenderClient, IMMDeviceEnumerator, MMDeviceEnumerator,
     WAVEFORMATEX, WAVEFORMATEXTENSIBLE, eConsole, eRender,
@@ -33,6 +34,7 @@ use windows::Win32::System::Com::StructuredStorage::PROPVARIANT;
 use windows::core::PCWSTR;
 
 use crate::config::parse_track_filename;
+use crate::decoder::{AdtsNormalizer, DecodeError, decode_with_symphonia};
 use crate::util::to_wide;
 
 pub const INTERNAL_RATE: u32 = 48_000;
@@ -389,16 +391,7 @@ unsafe fn decode_mf_inner(
     }
 
     // Optional Radio Clock seek — modulo against true duration so short songs never seek past EOF!
-    let clamped_seek = if seek_ms > 500 {
-        if real_dur_ms > 5_000 {
-            let s = seek_ms % real_dur_ms;
-            if real_dur_ms.saturating_sub(s) < 3_000 { 0 } else { s }
-        } else {
-            0
-        }
-    } else {
-        0
-    };
+    let clamped_seek = clamp_radio_seek_ms(seek_ms, real_dur_ms);
     seek_out_ms.store(clamped_seek, Ordering::Relaxed);
     if clamped_seek > 500 {
         let pos_hns = (clamped_seek as i64).saturating_mul(10_000);
@@ -562,8 +555,19 @@ fn probe_ffmpeg_duration_ms(ffmpeg: &Path, input: &str) -> u64 {
     ((h * 3600.0 + m * 60.0 + s) * 1000.0).round() as u64
 }
 
-/// Decodes a local file: prefers Media Foundation (native, zero child processes for MP3/WAV/FLAC/M4A/AAC/WMA)
-/// and automatically falls back to `ffmpeg.exe` for formats like OGG/Opus if MF doesn't have a codec installed.
+/// Radio Clock seek clamp: wraps `seek_ms` into the track length and never seeks into the last 3 seconds
+/// (or into tracks shorter than 5 seconds / of unknown length).
+pub fn clamp_radio_seek_ms(seek_ms: u64, dur_ms: u64) -> u64 {
+    if seek_ms <= 500 || dur_ms <= 5_000 {
+        return 0;
+    }
+    let s = seek_ms % dur_ms;
+    if dur_ms.saturating_sub(s) < 3_000 { 0 } else { s }
+}
+
+/// Decodes a local file. Order: built-in decoder (`symphonia`, MP3/FLAC/WAV/M4A/AAC/ALAC/OGG Vorbis — no OS codecs,
+/// works under Wine/Proton) -> `ffmpeg.exe` (Opus, WMA, anything else) -> Windows Media Foundation as last resort.
+#[allow(clippy::too_many_arguments)]
 pub fn decode_local_file(
     path: &Path,
     seek_ms: u64,
@@ -574,42 +578,36 @@ pub fn decode_local_file(
     dur_out_ms: &AtomicU64,
     seek_out_ms: &AtomicU64,
 ) -> Result<bool, String> {
-    let s = path.to_string_lossy();
-    let is_ogg_opus = path
-        .extension()
-        .and_then(|e| e.to_str())
-        .is_some_and(|e| e.eq_ignore_ascii_case("ogg") || e.eq_ignore_ascii_case("opus"));
+    let open = || std::fs::File::open(path).map_err(|e| format!("open: {e}"));
+    let ext = path.extension().and_then(|e| e.to_str()).map(str::to_ascii_lowercase);
+    let mut res = decode_with_symphonia(Box::new(open()?), ext.as_deref(), None, seek_ms, ring, my_gen, stop, dur_out_ms, seek_out_ms);
+    if matches!(res, Err(DecodeError::Unsupported(_))) && ext.as_deref() == Some("aac") {
+        // Raw ADTS with MPEG-2 / CRC headers: retry through the header normalizer (not seekable -> plays from start).
+        let src = ReadOnlySource::new(AdtsNormalizer::new(open()?));
+        res = decode_with_symphonia(Box::new(src), ext.as_deref(), None, seek_ms, ring, my_gen, stop, dur_out_ms, seek_out_ms);
+    }
+    match res {
+        Ok(done) => return Ok(done),
+        Err(DecodeError::Failed(e)) => return Err(e),
+        Err(DecodeError::Unsupported(e)) => {
+            tracing::info!("custom-radio: built-in decoder can't play {} ({e}), trying fallback", path.display());
+            dur_out_ms.store(0, Ordering::Relaxed);
+            seek_out_ms.store(0, Ordering::Relaxed);
+        }
+    }
 
-    if is_ogg_opus && let Some(ff) = ffmpeg {
+    let s = path.to_string_lossy();
+    if let Some(ff) = ffmpeg {
         let dur = probe_ffmpeg_duration_ms(ff, &s);
         if dur > 0 {
             dur_out_ms.store(dur, Ordering::Relaxed);
         }
-        let clamped_seek = if seek_ms > 500 && dur > 5_000 {
-            let cs = seek_ms % dur;
-            if dur.saturating_sub(cs) < 3_000 { 0 } else { cs }
-        } else {
-            0
-        };
+        let clamped_seek = clamp_radio_seek_ms(seek_ms, dur);
         seek_out_ms.store(clamped_seek, Ordering::Relaxed);
         return decode_with_ffmpeg(ff, &s, clamped_seek, ring, my_gen, stop);
     }
-    match decode_with_media_foundation(&s, seek_ms, ring, my_gen, stop, dur_out_ms, seek_out_ms) {
-        Ok(done) => Ok(done),
-        Err(mf_err) => {
-            if let Some(ff) = ffmpeg {
-                tracing::info!("custom-radio: MF failed ({mf_err}), falling back to ffmpeg");
-                let dur = probe_ffmpeg_duration_ms(ff, &s);
-                if dur > 0 {
-                    dur_out_ms.store(dur, Ordering::Relaxed);
-                }
-                seek_out_ms.store(0, Ordering::Relaxed);
-                decode_with_ffmpeg(ff, &s, 0, ring, my_gen, stop)
-            } else {
-                Err(mf_err)
-            }
-        }
-    }
+    decode_with_media_foundation(&s, seek_ms, ring, my_gen, stop, dur_out_ms, seek_out_ms)
+        .map_err(|e| format!("{e} (format not supported by the built-in decoder; put ffmpeg.exe in custom-radios\\tools\\)"))
 }
 
 /// Deterministic shuffle using a quick xorshift64 seed so playlists vary per session without needing `rand`.
@@ -709,7 +707,7 @@ mod tests {
     }
 
     #[test]
-    fn media_foundation_decodes_real_local_wav_with_duration_and_safe_seek() {
+    fn decodes_real_local_wav_with_duration_and_safe_seek() {
         let wav = std::env::temp_dir().join("bbc_custom_radio_local_audit.wav");
         write_test_wav(&wav, 44_100, 1.0);
 
@@ -721,7 +719,7 @@ mod tests {
 
         // Pass an oversized Radio Clock seek (90s on a 1s file) — must clamp cleanly to 0 and decode all audio!
         let finished = decode_local_file(&wav, 90_000, None, &ring, my_gen, &stop, &dur, &seek_actual)
-            .expect("Media Foundation decode should succeed on WAV");
+            .expect("local WAV decode should succeed without Media Foundation");
         let _ = std::fs::remove_file(&wav);
 
         assert!(finished, "expected EOF decode completion");

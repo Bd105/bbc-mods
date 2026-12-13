@@ -96,13 +96,16 @@ function Load-RadioConfig {
                     'path'    { $cur.Target = $v }
                     'folder'  { $cur.Target = $v }
                     'shuffle' { $cur.Shuffle = ($v -in @('1','true','yes','on')) }
+                    'icon'    { $cur | Add-Member -NotePropertyName Icon -NotePropertyValue $v -Force }
+                    'logo'    { $cur | Add-Member -NotePropertyName Icon -NotePropertyValue $v -Force }
                 }
             }
         }
         if ($null -ne $cur) { $stations.Add($cur) }
     }
 
-    if (-not ($stations | Where-Object { $_.Type -eq 'spotify' })) {
+    # Like the mod: only a missing stations.ini gets the built-in Spotify station (users may remove it).
+    if (-not (Test-Path $IniPath) -and -not ($stations | Where-Object { $_.Type -eq 'spotify' })) {
         $stations.Insert(0, [PSCustomObject]@{
             Id = 'spotify'; Name = 'Spotify'; Type = 'spotify'; Target = 'Free Spotify Web Player / Desktop'; Shuffle = $true; IsAutoFolder = $false
         })
@@ -176,6 +179,11 @@ function Save-RadioConfig($cfg) {
                 [void]$sb.AppendLine("path = $($st.Target)")
                 [void]$sb.AppendLine("shuffle = $(if ($st.Shuffle) { 1 } else { 0 })")
             }
+        }
+        # Keep a hand-written `icon = <URL or path>` (not editable in this GUI yet).
+        $iconProp = $st.PSObject.Properties['Icon']
+        if ($null -ne $iconProp -and -not [string]::IsNullOrWhiteSpace([string]$iconProp.Value)) {
+            [void]$sb.AppendLine("icon = $($iconProp.Value)")
         }
     }
 
@@ -974,10 +982,6 @@ $RemoveBtn.Add_Click({
         return
     }
     $st = $sel.Station
-    if ($st.Type -eq 'spotify') {
-        [System.Windows.MessageBox]::Show($Window, 'Keep the Spotify station so you can always use Free Spotify in-game.', 'Cannot Remove Built-in Station', 'OK', 'Information') | Out-Null
-        return
-    }
     if ($st.IsAutoFolder) {
         [System.Windows.MessageBox]::Show($Window, "This station comes from a folder inside custom-radios\:`n$($st.Target)`n`nTo remove it, delete or move that folder.", 'Auto-Detected Folder', 'OK', 'Information') | Out-Null
         return

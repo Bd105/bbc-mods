@@ -43,6 +43,14 @@ EASIEST WAY TO ADD PLAYLISTS & MUSIC:
   1. Drop your audio files into any folder inside custom-radios\
      (for example: custom-radios\My Custom Station\).
   2. Every folder with music automatically becomes a Radio Station!
+  (MP3, FLAC, WAV, M4A, AAC and OGG play out of the box, also on
+  Linux/Steam Deck via Proton. OPUS and WMA files need ffmpeg.exe
+  in custom-radios\tools\.)
+  3. Optional: put an "icon.png" (or .jpg) into the folder and it
+     becomes the station's icon on the Radio Wheel!
+     Any station in stations.ini can also get an icon line, e.g.
+       icon = https://example.com/logo.png
+       icon = icons\my-station.png   (inside custom-radios\)
 
 --------------------------------------------------------------------
   IN-GAME CONTROLS (WHILE TUNED TO SPOTIFY OR CUSTOM RADIO)
