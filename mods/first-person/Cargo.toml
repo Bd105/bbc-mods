@@ -1,6 +1,6 @@
 [package]
 name = "first-person"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2024"
 license = "GPL-3.0-or-later"
 description = "First Person gameplay mod: first-person camera on foot and in vehicles, as camera view 4"

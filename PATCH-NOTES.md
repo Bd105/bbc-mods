@@ -1,4 +1,9 @@
-## BBC Mods v0.7.14 + BBC Mod Manager v0.3.17 — Patch Notes
+## BBC Mods v0.7.15 + BBC Mod Manager v0.3.17 — Patch Notes
+
+### First Person v0.1.1 (`bbc_mods.dll`) — VODKA v0.7.0+ Compatibility Fix (#14)
+- **Fixed First Person not loading on VODKA v0.7.0+:** VODKA v0.7.0's new First-Person FOV feature redirects `call PropagateFrame` (`title+0x00c6_cb20`) before title startup, which previously tripped First Person's exact-bytes check on the `call` displacement and prevented the mod (and its Mod Settings tab) from installing.
+- **Clean pre-call chaining:** First Person now validates `lea rcx, [rsp+0x1d0]` (`+0x00c6_cb18`), the `0xE8` call opcode (`+0x00c6_cb20`), and `PropagateFrame` (`+0x00f5_1cb0`), decodes the live call target, and installs a register-preserving pre-call thunk that tail-jumps to the previous target — keeping VODKA v0.7.0's own F7 first-person and F10 FOV slider intact alongside BBC First Person, while remaining 100% compatible with LARP and older VODKA builds.
+- **Live-verified in-game** on **VODKA v0.7.0** (`call PropagateFrame` chained cleanly, `4/4 hooks placed`, Mod Settings tab present, view 4 / F4 first-person toggle working cleanly).
 
 ### VISF — VI Sex Framework (WIP) v0.1.6 (`bbc_mods.dll`)
 - **NEW — Pester (Native GTA 6 Dating App / Tinder Parody, `app_dating` / `UiDatingApp`):**
@@ -26,13 +31,13 @@
 - **Custom Radio & Free Spotify** v0.2.4 (`custom_radio.dll`)
 - **Undress, Character Swap & Wardrobe** v1.0.2 (`bbc_mods.dll`) + **Mandy Skin & Areola Texture Patcher**
 - **Classic Mode** v0.2.2 (`bbc_mods.dll`)
-- **First Person** v0.1.0 (`bbc_mods.dll`)
+- **First Person** v0.1.1 (`bbc_mods.dll`)
 - **VISF — VI Sex Framework (WIP)** v0.1.6 (`bbc_mods.dll` + Pester + Fappages + Mandy + 19 bundled `.panim` animations, opt-in)
 
 ### Downloads
 - **`BBC-Mod-Manager.exe`** (v0.3.17) — 1-click installer, mod switcher, **Pester & Fappages UI Art Patcher** (with clickable unpatched warnings & direct Apply Now), **Mandy Skin & Areola Texture Patcher**, VODKA & LARP support & 1-click switcher, LARP updater & auto-updater (recommended).
 - **`Pester-UI-Patcher.exe`** — Standalone 1-click Pester & Fappages UI Art Patcher (20 AI portraits + custom Pester & Fappages phone icons).
 - **`Mandy-Areola-Patcher.exe`** — Standalone 1-click Mandy Skin & Areola Texture Patcher.
-- **`bbc-mods-universal-0.7.14.zip`** — Universal DLL package (`bin/xinput1_4.dll`, `bin/bbc_mods.dll`, `bin/mods/custom_radio.dll`, `mods/intimacy/packs/*`, Custom Radio tools, and `PATCH-NOTES.txt`) for VODKA v0.6.3+ and LARP v1.2.2+.
+- **`bbc-mods-universal-0.7.15.zip`** — Universal DLL package (`bin/xinput1_4.dll`, `bin/bbc_mods.dll`, `bin/mods/custom_radio.dll`, `mods/intimacy/packs/*`, Custom Radio tools, and `PATCH-NOTES.txt`) for VODKA v0.6.3–v0.7.0+ and LARP v1.2.2+.
 - **`PATCH-NOTES.txt`** — Full patch notes for this release.
 - **`catalog.json`** — Update manifest used automatically by BBC Mod Manager.

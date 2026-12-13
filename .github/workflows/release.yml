@@ -46,6 +46,7 @@ jobs:
       - name: Test & build universal mod payload (bbc_mods.dll)
         shell: pwsh
         run: |
+          cargo test --lib --manifest-path mods/first-person/Cargo.toml
           cargo test --lib --manifest-path mods/intimacy/Cargo.toml
           cargo test --lib --manifest-path payload/Cargo.toml
           cargo build --release --manifest-path payload/Cargo.toml

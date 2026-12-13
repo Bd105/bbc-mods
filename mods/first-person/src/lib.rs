@@ -50,9 +50,11 @@ const UPDATE_MOVED: usize = 6;
 
 /// `call PropagateFrame` (0x140f51cb0) in camManager::Update, rcx = &running_frame (rsp+0x1d0).
 const CALL_RVA: usize = 0xc6cb20;
-/// lea rcx,[rsp+0x1d0] (8 bytes before) ; call rel32 0x140f51cb0
-const CALL_CONTEXT: [u8; 13] = [0x48, 0x8d, 0x8c, 0x24, 0xd0, 0x01, 0x00, 0x00, 0xe8, 0x8b, 0x51, 0x2e, 0x00];
-/// PropagateFrame(camFrame*) entry (checked so the call above really goes where we think).
+/// `lea rcx,[rsp+0x1d0]` immediately before the `call rel32` at `CALL_RVA`.
+/// The `call`'s 4-byte displacement is decoded dynamically so an existing call-site redirect
+/// (such as VODKA v0.7.0+'s first-person FOV `callhook`) is chained cleanly instead of rejected.
+const CALL_LEA_BYTES: [u8; 8] = [0x48, 0x8d, 0x8c, 0x24, 0xd0, 0x01, 0x00, 0x00];
+/// PropagateFrame(camFrame*) entry (checked so the exe build really matches).
 const PROPAGATE_RVA: usize = 0xf51cb0;
 const PROPAGATE_BYTES: [u8; 9] = [0x56, 0x57, 0x48, 0x81, 0xec, 0xf8, 0x00, 0x00, 0x00];
 
@@ -323,8 +325,11 @@ fn poll_toggle(cfg: &Config) {
     }
 }
 
-/// Replaces `call PropagateFrame(frame)` in camManager::Update.
-unsafe extern "system" fn on_propagate(frame: *mut u8, a2: usize, a3: usize, a4: usize) {
+/// Runs before `PropagateFrame(frame)` (and any host call-site hook such as VODKA's first-person
+/// FOV) at `CALL_RVA` in `camManager::Update`. Invoked from `before_call_thunk`, which preserves
+/// all registers/flags and tail-jumps to the previous call target with the original return address
+/// and stack frame intact.
+unsafe extern "system" fn on_before_propagate(frame: *mut u8) {
     let base = BASE.load(Ordering::Relaxed);
     let cfg = CONFIG.get().copied();
     if let Some(cfg) = cfg {
@@ -363,10 +368,6 @@ unsafe extern "system" fn on_propagate(frame: *mut u8, a2: usize, a3: usize, a4:
             unsafe { first_person(base, frame as usize, &cfg) };
         }
     }
-    // SAFETY: the original target of the call, same argument.
-    let propagate: unsafe extern "system" fn(*mut u8, usize, usize, usize) =
-        unsafe { std::mem::transmute(base + PROPAGATE_RVA) };
-    unsafe { propagate(frame, a2, a3, a4) }
 }
 
 /// The game's own "change camera" button  gets first
@@ -851,7 +852,7 @@ unsafe fn place(base: usize) -> Result<u32, String> {
             ("camera press stamp", PRESS_STORE_RVA, &PRESS_STORE_BYTES),
             ("view cycle", CYCLE_RVA, &CYCLE_BYTES),
             ("camManager::Update", UPDATE_RVA, &UPDATE_BYTES),
-            ("call PropagateFrame", CALL_RVA - 8, &CALL_CONTEXT),
+            ("lea PropagateFrame", CALL_RVA - 8, &CALL_LEA_BYTES),
             ("PropagateFrame", PROPAGATE_RVA, &PROPAGATE_BYTES),
             ("GetEntityBoneWorldPos", BONE_POS_RVA, &BONE_POS_BYTES),
             ("GetVehiclePedIsIn", PED_VEHICLE_RVA, &PED_VEHICLE_BYTES),
@@ -870,6 +871,29 @@ unsafe fn place(base: usize) -> Result<u32, String> {
         if player_global != base + PLAYER_PED_RVA || director_global != base + GAMEPLAY_DIRECTOR_RVA {
             return Err("global addresses do not match".into());
         }
+        let call_bytes = bytes_at(base + CALL_RVA, 5);
+        if call_bytes[0] != 0xE8 {
+            return Err(format!(
+                "call PropagateFrame at {:#x} is not a rel32 call (got {:02x?})",
+                0x1_4000_0000 + CALL_RVA,
+                call_bytes
+            ));
+        }
+        let disp = i32::from_le_bytes(call_bytes[1..5].try_into().expect("four bytes"));
+        let prev_target = (base + CALL_RVA + 5).wrapping_add_signed(disp as isize);
+        let expected_target = base + PROPAGATE_RVA;
+        if prev_target != expected_target {
+            if !is_executable_addr(prev_target) {
+                return Err(format!(
+                    "call PropagateFrame at {:#x} targets non-executable {prev_target:#x}",
+                    0x1_4000_0000 + CALL_RVA
+                ));
+            }
+            log(&format!(
+                "call PropagateFrame at {:#x} already redirected to {prev_target:#x} (e.g. VODKA first-person FOV): chaining cleanly",
+                base + CALL_RVA
+            ));
+        }
         // The restore detour first: the call-site hook moves frames that only it puts back.
         bbc_mods::host::detour(
             base + UPDATE_RVA,
@@ -878,8 +902,7 @@ unsafe fn place(base: usize) -> Result<u32, String> {
             &UPDATE_ORIGINAL,
         )
         .map_err(|e| format!("camManager::Update detour: {e}"))?;
-        let call: [u8; 5] = CALL_CONTEXT[8..13].try_into().expect("five bytes");
-        call_site(base + CALL_RVA, &call, on_propagate as *const () as usize)
+        call_site(base + CALL_RVA, prev_target, on_before_propagate as *const () as usize)
             .map_err(|e| format!("PropagateFrame call site: {e}"))?;
         let mut placed = 2;
         match bbc_mods::host::detour(
@@ -906,23 +929,83 @@ unsafe fn place(base: usize) -> Result<u32, String> {
 
 // --- the one call-site hook (the host hands mods only its inline detour) -----------------------
 
-/// Makes the call at `target` (the five bytes `old`: `E8` and a 32-bit displacement) call `hook`
-/// in its place, through a small jump block of ours within reach of a 32-bit displacement. On an
-/// error the code is as it was.
+unsafe fn is_executable_addr(addr: usize) -> bool {
+    use windows_sys::Win32::System::Memory::{
+        MEM_COMMIT, MEMORY_BASIC_INFORMATION, PAGE_EXECUTE, PAGE_EXECUTE_READ, PAGE_EXECUTE_READWRITE,
+        PAGE_EXECUTE_WRITECOPY, VirtualQuery,
+    };
+    let mut mbi = std::mem::MaybeUninit::<MEMORY_BASIC_INFORMATION>::zeroed();
+    let got = unsafe { VirtualQuery(addr as *const _, mbi.as_mut_ptr(), std::mem::size_of::<MEMORY_BASIC_INFORMATION>()) };
+    if got == 0 {
+        return false;
+    }
+    let mbi = unsafe { mbi.assume_init() };
+    const EXEC_MASK: u32 = PAGE_EXECUTE | PAGE_EXECUTE_READ | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY;
+    mbi.State == MEM_COMMIT && (mbi.Protect & EXEC_MASK) != 0
+}
+
+/// Position-independent x86-64 pre-call thunk:
+/// saves flags, all Win64 volatile GPRs (`rax, rcx, rdx, r8..r11`), and `xmm0..xmm5`,
+/// calls `before(rcx)` on a 16-byte-aligned stack with 32-byte shadow space, restores every
+/// register and flag, and tail-jumps to `next_target`. Because it tail-jumps without pushing an
+/// extra return address, `[rsp]` remains the caller's exact return address (`target + 5`) and
+/// `rsp + 8` remains the caller's stack frame — keeping host hooks like VODKA v0.7.0's
+/// `first_person_fov::before_publish` completely intact.
+fn build_before_call_thunk(before: usize, next_target: usize) -> Vec<u8> {
+    let mut c = Vec::with_capacity(144);
+    // pushfq; push rax; push rcx; push rdx; push r8; push r9; push r10; push r11 (8 * 8 = 0x40)
+    c.extend_from_slice(&[0x9C, 0x50, 0x51, 0x52, 0x41, 0x50, 0x41, 0x51, 0x41, 0x52, 0x41, 0x53]);
+    // sub rsp, 0x88 (0x20 shadow + 6*0x10 xmm0..xmm5 + 0x08 align -> rsp is 16-byte aligned)
+    c.extend_from_slice(&[0x48, 0x81, 0xEC, 0x88, 0x00, 0x00, 0x00]);
+    for x in 0..6u8 {
+        // movdqu [rsp + 0x20 + 0x10*x], xmm{x}
+        c.extend_from_slice(&[0xF3, 0x0F, 0x7F, 0x44 | (x << 3), 0x24, 0x20 + 0x10 * x]);
+    }
+    // rcx still holds the first argument (`frame: *mut u8`).
+    // mov rax, before; call rax
+    c.extend_from_slice(&[0x48, 0xB8]);
+    c.extend_from_slice(&(before as u64).to_le_bytes());
+    c.extend_from_slice(&[0xFF, 0xD0]);
+    for x in 0..6u8 {
+        // movdqu xmm{x}, [rsp + 0x20 + 0x10*x]
+        c.extend_from_slice(&[0xF3, 0x0F, 0x6F, 0x44 | (x << 3), 0x24, 0x20 + 0x10 * x]);
+    }
+    // add rsp, 0x88
+    c.extend_from_slice(&[0x48, 0x81, 0xC4, 0x88, 0x00, 0x00, 0x00]);
+    // pop r11; pop r10; pop r9; pop r8; pop rdx; pop rcx; pop rax; popfq
+    c.extend_from_slice(&[0x41, 0x5B, 0x41, 0x5A, 0x41, 0x59, 0x41, 0x58, 0x5A, 0x59, 0x58, 0x9D]);
+    // jmp qword ptr [rip + 0]; dq next_target
+    c.extend_from_slice(&[0xFF, 0x25, 0x00, 0x00, 0x00, 0x00]);
+    c.extend_from_slice(&(next_target as u64).to_le_bytes());
+    c
+}
+
+/// Redirects the `call rel32` at `target` (currently targeting `prev_target`) to a register-
+/// preserving pre-call thunk that runs `before(rcx)` and tail-jumps to `prev_target`. On an error
+/// the code is left unchanged.
 ///
 /// # Safety
-/// `target` is a direct call in mapped code whose bytes are `old`; `hook` has the signature of the
-/// function it stands in for and lives as long as the process; no thread runs those bytes yet.
-unsafe fn call_site(target: usize, old: &[u8; 5], hook: usize) -> Result<(), String> {
+/// `target` is a direct `E8 rel32` call in mapped code currently targeting `prev_target`; `before`
+/// has `extern "system" fn(*mut u8)` ABI and lives as long as the process; no thread runs those
+/// bytes yet.
+unsafe fn call_site(target: usize, prev_target: usize, before: usize) -> Result<(), String> {
     use windows_sys::Win32::System::Diagnostics::Debug::FlushInstructionCache;
     use windows_sys::Win32::System::Memory::{
-        MEM_COMMIT, MEM_RESERVE, PAGE_EXECUTE_READ, PAGE_EXECUTE_READWRITE, PAGE_PROTECTION_FLAGS, VirtualAlloc,
-        VirtualProtect,
+        MEM_COMMIT, MEM_RELEASE, MEM_RESERVE, PAGE_EXECUTE_READ, PAGE_EXECUTE_READWRITE, PAGE_PROTECTION_FLAGS,
+        VirtualAlloc, VirtualFree, VirtualProtect,
     };
     use windows_sys::Win32::System::Threading::GetCurrentProcess;
     unsafe {
-        if old[0] != 0xE8 || bytes_at(target, 5) != old {
-            return Err(format!("call site at {target:#x} is not the expected call"));
+        let cur = bytes_at(target, 5);
+        if cur[0] != 0xE8 {
+            return Err(format!("call site at {target:#x} is not a rel32 call"));
+        }
+        let cur_disp = i32::from_le_bytes(cur[1..5].try_into().expect("four bytes"));
+        let cur_target = (target + 5).wrapping_add_signed(cur_disp as isize);
+        if cur_target != prev_target {
+            return Err(format!(
+                "call site at {target:#x} changed unexpectedly ({cur_target:#x} != {prev_target:#x})"
+            ));
         }
         // A block of ours within +-2 GB of the call: try 64 KB steps below, then above.
         const STEP: usize = 0x1_0000;
@@ -947,19 +1030,23 @@ unsafe fn call_site(target: usize, old: &[u8; 5], hook: usize) -> Result<(), Str
         if block == 0 {
             return Err(format!("no free memory within reach of {target:#x}"));
         }
-        // jmp qword [rip+0]; dq hook
-        let mut jump = [0u8; 14];
-        jump[..6].copy_from_slice(&[0xFF, 0x25, 0, 0, 0, 0]);
-        jump[6..].copy_from_slice(&(hook as u64).to_le_bytes());
-        std::ptr::copy_nonoverlapping(jump.as_ptr(), block as *mut u8, jump.len());
+        let Ok(rel) = i32::try_from(block as i64 - (target as i64 + 5)) else {
+            VirtualFree(block as *mut _, 0, MEM_RELEASE);
+            return Err(format!("call thunk at {block:#x} out of rel32 reach from {target:#x}"));
+        };
+        let thunk = build_before_call_thunk(before, prev_target);
+        std::ptr::copy_nonoverlapping(thunk.as_ptr(), block as *mut u8, thunk.len());
         let mut was: PAGE_PROTECTION_FLAGS = 0;
-        VirtualProtect(block as *const _, 0x1000, PAGE_EXECUTE_READ, &mut was);
-        FlushInstructionCache(GetCurrentProcess(), block as *const _, jump.len());
+        if VirtualProtect(block as *const _, 0x1000, PAGE_EXECUTE_READ, &mut was) == 0 {
+            VirtualFree(block as *mut _, 0, MEM_RELEASE);
+            return Err(format!("VirtualProtect(thunk {block:#x}) failed"));
+        }
+        FlushInstructionCache(GetCurrentProcess(), block as *const _, thunk.len());
 
-        let rel = (block as i64 - (target as i64 + 5)) as i32;
         let mut new = [0xE8u8; 5];
         new[1..].copy_from_slice(&rel.to_le_bytes());
         if VirtualProtect(target as *const _, 5, PAGE_EXECUTE_READWRITE, &mut was) == 0 {
+            VirtualFree(block as *mut _, 0, MEM_RELEASE);
             return Err(format!("VirtualProtect failed at {target:#x}"));
         }
         std::ptr::copy_nonoverlapping(new.as_ptr(), target as *mut u8, 5);
@@ -968,4 +1055,139 @@ unsafe fn call_site(target: usize, old: &[u8; 5], hook: usize) -> Result<(), Str
         FlushInstructionCache(GetCurrentProcess(), target as *const _, 5);
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::AtomicU64;
+
+    static ORDER: AtomicU32 = AtomicU32::new(0);
+    static SEEN_OUR_FRAME: AtomicUsize = AtomicUsize::new(0);
+    static SEEN_HOST_RET: AtomicUsize = AtomicUsize::new(0);
+    static SEEN_HOST_RCX: AtomicUsize = AtomicUsize::new(0);
+    static SEEN_CALLEE_ARGS: [AtomicU64; 4] = [
+        AtomicU64::new(0),
+        AtomicU64::new(0),
+        AtomicU64::new(0),
+        AtomicU64::new(0),
+    ];
+
+    unsafe extern "system" fn mock_our_before(frame: *mut u8) {
+        assert_eq!(ORDER.fetch_add(1, Ordering::SeqCst), 0);
+        SEEN_OUR_FRAME.store(frame as usize, Ordering::SeqCst);
+        unsafe { (frame as *mut u64).write(0x1111_2222_3333_4444) };
+    }
+
+    /// Mimics VODKA v0.7.0 `first_person_fov::before_publish(regs: *mut Regs)` checking
+    /// `regs.ret == call_site + 5` and `regs.rcx == frame`.
+    #[repr(C)]
+    struct MockHostRegs {
+        r11: u64,
+        r10: u64,
+        r9: u64,
+        r8: u64,
+        rdx: u64,
+        rcx: u64,
+        rax: u64,
+        flags: u64,
+        ret: u64,
+    }
+
+    unsafe extern "C" fn mock_host_before(regs: *mut MockHostRegs) {
+        assert_eq!(ORDER.fetch_add(1, Ordering::SeqCst), 1);
+        let r = unsafe { &*regs };
+        SEEN_HOST_RET.store(r.ret as usize, Ordering::SeqCst);
+        SEEN_HOST_RCX.store(r.rcx as usize, Ordering::SeqCst);
+        // Verify our hook already wrote to `frame` before the host hook ran.
+        assert_eq!(unsafe { (r.rcx as *const u64).read() }, 0x1111_2222_3333_4444);
+    }
+
+    unsafe extern "system" fn mock_callee(a1: u64, a2: u64, a3: u64, a4: u64) -> u64 {
+        SEEN_CALLEE_ARGS[0].store(a1, Ordering::SeqCst);
+        SEEN_CALLEE_ARGS[1].store(a2, Ordering::SeqCst);
+        SEEN_CALLEE_ARGS[2].store(a3, Ordering::SeqCst);
+        SEEN_CALLEE_ARGS[3].store(a4, Ordering::SeqCst);
+        a2.wrapping_add(a3).wrapping_add(a4)
+    }
+
+    /// Builds a mock VODKA `callhook::before_thunk` (passes `&MockHostRegs` in `rcx`).
+    fn build_mock_vodka_thunk(before: usize, resume: usize) -> Vec<u8> {
+        let mut c = vec![0x9C, 0x50, 0x51, 0x52, 0x41, 0x50, 0x41, 0x51, 0x41, 0x52, 0x41, 0x53];
+        c.extend_from_slice(&[0x48, 0x81, 0xEC, 0x88, 0x00, 0x00, 0x00]);
+        for x in 0..6u8 {
+            c.extend_from_slice(&[0xF3, 0x0F, 0x7F, 0x44 | (x << 3), 0x24, 0x20 + 0x10 * x]);
+        }
+        // lea rcx, [rsp+0x88]
+        c.extend_from_slice(&[0x48, 0x8D, 0x8C, 0x24, 0x88, 0x00, 0x00, 0x00]);
+        c.extend_from_slice(&[0x48, 0xB8]);
+        c.extend_from_slice(&(before as u64).to_le_bytes());
+        c.extend_from_slice(&[0xFF, 0xD0]);
+        for x in 0..6u8 {
+            c.extend_from_slice(&[0xF3, 0x0F, 0x6F, 0x44 | (x << 3), 0x24, 0x20 + 0x10 * x]);
+        }
+        c.extend_from_slice(&[0x48, 0x81, 0xC4, 0x88, 0x00, 0x00, 0x00]);
+        c.extend_from_slice(&[0x41, 0x5B, 0x41, 0x5A, 0x41, 0x59, 0x41, 0x58, 0x5A, 0x59, 0x58, 0x9D]);
+        c.extend_from_slice(&[0xFF, 0x25, 0x00, 0x00, 0x00, 0x00]);
+        c.extend_from_slice(&(resume as u64).to_le_bytes());
+        c
+    }
+
+    #[test]
+    fn call_site_chains_existing_host_redirect_and_preserves_return_address_and_args() {
+        use windows_sys::Win32::System::Diagnostics::Debug::FlushInstructionCache;
+        use windows_sys::Win32::System::Memory::{
+            MEM_COMMIT, MEM_RESERVE, PAGE_EXECUTE_READWRITE, VirtualAlloc,
+        };
+        use windows_sys::Win32::System::Threading::GetCurrentProcess;
+
+        ORDER.store(0, Ordering::SeqCst);
+        SEEN_OUR_FRAME.store(0, Ordering::SeqCst);
+        SEEN_HOST_RET.store(0, Ordering::SeqCst);
+        SEEN_HOST_RCX.store(0, Ordering::SeqCst);
+
+        unsafe {
+            let page = VirtualAlloc(std::ptr::null(), 0x1000, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE) as usize;
+            assert_ne!(page, 0);
+
+            // Layout on `page`:
+            // +0x000: caller(rcx, rdx, r8, r9): sub rsp, 0x28; call rel32 (+0x100); add rsp, 0x28; ret
+            // +0x100: mock VODKA thunk -> calls mock_host_before(&regs), then jumps to mock_callee
+            let caller_addr = page;
+            let call_addr = page + 4;
+            let vodka_thunk_addr = page + 0x100;
+
+            let vodka_thunk = build_mock_vodka_thunk(mock_host_before as *const () as usize, mock_callee as *const () as usize);
+            std::ptr::copy_nonoverlapping(vodka_thunk.as_ptr(), vodka_thunk_addr as *mut u8, vodka_thunk.len());
+
+            let disp_to_vodka = i32::try_from(vodka_thunk_addr as i64 - (call_addr as i64 + 5)).unwrap();
+            let mut caller_code = Vec::new();
+            caller_code.extend_from_slice(&[0x48, 0x83, 0xEC, 0x28]); // sub rsp, 0x28
+            caller_code.push(0xE8);
+            caller_code.extend_from_slice(&disp_to_vodka.to_le_bytes()); // call vodka_thunk
+            caller_code.extend_from_slice(&[0x48, 0x83, 0xC4, 0x28, 0xC3]); // add rsp, 0x28; ret
+            std::ptr::copy_nonoverlapping(caller_code.as_ptr(), caller_addr as *mut u8, caller_code.len());
+            FlushInstructionCache(GetCurrentProcess(), page as *const _, 0x200);
+
+            // Now install our chained call_site hook on top of VODKA's already-redirected call!
+            assert!(is_executable_addr(vodka_thunk_addr));
+            call_site(call_addr, vodka_thunk_addr, mock_our_before as *const () as usize).unwrap();
+
+            let mut frame: u64 = 0;
+            let frame_ptr = std::ptr::addr_of_mut!(frame) as u64;
+            let caller: unsafe extern "system" fn(u64, u64, u64, u64) -> u64 = std::mem::transmute(caller_addr);
+            let ret_val = caller(frame_ptr, 0x100, 0x20, 0x03);
+
+            assert_eq!(ret_val, 0x123);
+            assert_eq!(ORDER.load(Ordering::SeqCst), 2);
+            assert_eq!(SEEN_OUR_FRAME.load(Ordering::SeqCst), frame_ptr as usize);
+            // Critical VODKA v0.7.0 invariant: regs.ret MUST equal call_addr + 5!
+            assert_eq!(SEEN_HOST_RET.load(Ordering::SeqCst), call_addr + 5);
+            assert_eq!(SEEN_HOST_RCX.load(Ordering::SeqCst), frame_ptr as usize);
+            assert_eq!(SEEN_CALLEE_ARGS[0].load(Ordering::SeqCst), frame_ptr);
+            assert_eq!(SEEN_CALLEE_ARGS[1].load(Ordering::SeqCst), 0x100);
+            assert_eq!(SEEN_CALLEE_ARGS[2].load(Ordering::SeqCst), 0x20);
+            assert_eq!(SEEN_CALLEE_ARGS[3].load(Ordering::SeqCst), 0x03);
+        }
+    }
 }

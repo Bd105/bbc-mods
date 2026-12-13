@@ -1,5 +1,5 @@
 {
-  "version": "0.7.14",
+  "version": "0.7.15",
   "base": "LARP & VODKA (Universal)",
   "package": null,
   "previous": [],
@@ -103,7 +103,7 @@
     {
       "id": "first-person",
       "name": "First Person",
-      "version": "0.1.0",
+      "version": "0.1.1",
       "tag": "CAMERA",
       "always_on": false,
       "description": "A first-person camera, on foot and in vehicles, as camera view 4 of the game's own camera selector. Hold D-pad down + X (keyboard: hold Z or Down arrow + Space) to change camera, or press F4. It stays on while you aim, shoot and get in or out of vehicles.",

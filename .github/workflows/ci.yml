@@ -16,6 +16,8 @@ jobs:
         run: cargo build --manifest-path loader/Cargo.toml
       - name: Test undress-wardrobe mod
         run: cargo test --lib --manifest-path mods/undress-wardrobe/Cargo.toml
+      - name: Test first-person mod
+        run: cargo test --lib --manifest-path mods/first-person/Cargo.toml
       - name: Test VISF (intimacy) mod
         run: cargo test --lib --manifest-path mods/intimacy/Cargo.toml
       - name: Test payload
