@@ -1,3 +1,16 @@
+## BBC Mods v0.7.25 + BBC Mod Manager v0.3.25 — Patch Notes
+
+### Chainsaw Weapon (WIP) v0.1.1 (`chainsaw.dll` — FPS Drop Fix)
+- **Fixed Severe FPS Drop When Equipping & Revving the Chainsaw:**
+  - **Once-Per-Frame Script Tick (`sm_GameClock.frameCount`):** Gated the `RVA_NATIVES_LOCK` unlock hook (`0x0ABB_EF44`) so `tick_script_thread()` runs strictly **once per game frame** (and 10 Hz while paused) instead of 3,000–6,000×/sec (~50–100+ times per frame).
+  - **Eliminated `ReadProcessMemory` Kernel Syscalls on Hot Paths:** Switched `rva::rd<T>()` from Windows `ReadProcessMemory` syscalls to pointer-validated direct reads (retaining `ReadProcessMemory` for startup prologue verification and checking `CObject` pool bounds/live-mask before vtable reads), removing hundreds of thousands of per-frame syscalls across ped/vehicle pool scans, skeleton object-matrix rebuilds, and SecMo cloth checks.
+  - **XInput, Streaming Cache & Crowd Blood VFX Throttling:** Cached the connected XInput controller slot (re-probing disconnected slots every 500 ms so KB/M never stalls on disconnected-HID enumeration), cached `prop_am_chainsaw_01a` model and `core` PTFX readiness, removed per-frame `Vec` heap allocations in hot paths, and rate-capped overlapping crowd blood PTFX emitters (`>= 85 ms` global cooldown; `250 ms` repeat ticks on already-dismembered corpses) while preserving full limb & head dismemberment.
+
+### BBC Mod Manager v0.3.25
+- Updated built-in catalog for **Chainsaw Weapon (WIP) v0.1.1**.
+
+---
+
 ## BBC Mods v0.7.24 + BBC Mod Manager v0.3.24 — Patch Notes
 
 ### VISF — VI Sex Framework (WIP) v0.1.9 (`bbc_mods.dll` + 5 New Lucia `.panim` Packs)

@@ -11,7 +11,7 @@
 //!   real `core` (`ff8de976d00cde0c`) arterial blood fountains & vehicle sparks!
 
 use std::sync::{Mutex, OnceLock};
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 
 use crate::anim::{self, SawAnimMode, SawPoseParams};
 use crate::audio;
@@ -77,6 +77,8 @@ unsafe extern "system" {
 }
 
 static XINPUT_FN: OnceLock<Option<XInputGetStateFn>> = OnceLock::new();
+static CONNECTED_PAD_SLOT: AtomicU32 = AtomicU32::new(u32::MAX);
+static LAST_PAD_PROBE_MS: AtomicU64 = AtomicU64::new(0);
 
 fn xinput_get_state_fn() -> Option<XInputGetStateFn> {
     *XINPUT_FN.get_or_init(|| {
@@ -101,31 +103,54 @@ fn xinput_get_state_fn() -> Option<XInputGetStateFn> {
 
 /// Polls connected Xbox controllers (`RT`, `LT`, `B`) AND mouse (`LMB`, `RMB`) directly so
 /// revving & sawing work with zero latency even while GTA 6's native weapon/melee inputs are locked.
+/// Caches the connected slot and only re-probes disconnected XInput slots every 500 ms so KB/M
+/// players never hit Windows' slow disconnected-HID enumeration on every frame.
 /// Returns `(connected, attack_0_1, aim_0_1)`.
-fn poll_direct_pad_and_mouse() -> (bool, f32, f32) {
+fn poll_direct_pad_and_mouse(now: u64) -> (bool, f32, f32) {
     let mut connected = false;
     let mut atk = 0.0f32;
     let mut aim = 0.0f32;
 
+    let read_pad_state = |st: &XInputState, atk: &mut f32, aim: &mut f32| {
+        let rt = if st.gamepad.right_trigger > 24 {
+            (st.gamepad.right_trigger - 24) as f32 / 231.0
+        } else {
+            0.0
+        };
+        let lt = if st.gamepad.left_trigger > 24 {
+            (st.gamepad.left_trigger - 24) as f32 / 231.0
+        } else {
+            0.0
+        };
+        let btn_b = if (st.gamepad.buttons & 0x2000) != 0 { 1.0 } else { 0.0 };
+        *atk = (*atk).max(rt).max(btn_b);
+        *aim = (*aim).max(lt);
+    };
+
     if let Some(f) = xinput_get_state_fn() {
-        for idx in 0..4u32 {
+        let cached = CONNECTED_PAD_SLOT.load(Ordering::Relaxed);
+        if cached < 4 {
             let mut st = XInputState::default();
-            if unsafe { f(idx, &mut st) } == 0 {
+            if unsafe { f(cached, &mut st) } == 0 {
                 connected = true;
-                let rt = if st.gamepad.right_trigger > 24 {
-                    (st.gamepad.right_trigger - 24) as f32 / 231.0
-                } else {
-                    0.0
-                };
-                let lt = if st.gamepad.left_trigger > 24 {
-                    (st.gamepad.left_trigger - 24) as f32 / 231.0
-                } else {
-                    0.0
-                };
-                let btn_b = if (st.gamepad.buttons & 0x2000) != 0 { 1.0 } else { 0.0 };
-                atk = atk.max(rt).max(btn_b);
-                aim = aim.max(lt);
-                break;
+                read_pad_state(&st, &mut atk, &mut aim);
+            } else {
+                CONNECTED_PAD_SLOT.store(u32::MAX, Ordering::Relaxed);
+                LAST_PAD_PROBE_MS.store(now, Ordering::Relaxed);
+            }
+        } else {
+            let last_probe = LAST_PAD_PROBE_MS.load(Ordering::Relaxed);
+            if last_probe == 0 || now.saturating_sub(last_probe) >= 500 {
+                LAST_PAD_PROBE_MS.store(now, Ordering::Relaxed);
+                for idx in 0..4u32 {
+                    let mut st = XInputState::default();
+                    if unsafe { f(idx, &mut st) } == 0 {
+                        CONNECTED_PAD_SLOT.store(idx, Ordering::Relaxed);
+                        connected = true;
+                        read_pad_state(&st, &mut atk, &mut aim);
+                        break;
+                    }
+                }
             }
         }
     }
@@ -309,6 +334,7 @@ struct ChainsawRuntime {
     cobj_interior_loc: u32,
     hidden_wpn_ref16: Option<[u64; 2]>,
     ptfx_requested: bool,
+    ptfx_loaded: bool,
     throttle_smooth: f32,
     aim_smooth: f32,
     contact_kick: f32,
@@ -328,6 +354,7 @@ struct ChainsawRuntime {
     cur_lean_deg: f32,
     was_crouching: bool,
     last_exhaust_ms: u64,
+    last_blood_vfx_ms: u64,
     last_spark_ms: u64,
     last_rumble_ms: u64,
     last_diag_ms: u64,
@@ -335,6 +362,7 @@ struct ChainsawRuntime {
     equipped_ticks: u64,
     last_logged_wpn: u32,
     ped_hits: Vec<PedHitTracker>,
+    hit_peds: Vec<(usize, Vec3, f32)>,
 }
 
 static RT: Mutex<ChainsawRuntime> = Mutex::new(ChainsawRuntime {
@@ -355,6 +383,7 @@ static RT: Mutex<ChainsawRuntime> = Mutex::new(ChainsawRuntime {
     cobj_interior_loc: 0xFFFC_FFFF,
     hidden_wpn_ref16: None,
     ptfx_requested: false,
+    ptfx_loaded: false,
     throttle_smooth: 0.0,
     aim_smooth: 0.0,
     contact_kick: 0.0,
@@ -373,6 +402,7 @@ static RT: Mutex<ChainsawRuntime> = Mutex::new(ChainsawRuntime {
     cur_lean_deg: 0.0,
     was_crouching: false,
     last_exhaust_ms: 0,
+    last_blood_vfx_ms: 0,
     last_spark_ms: 0,
     last_rumble_ms: 0,
     last_diag_ms: 0,
@@ -380,6 +410,7 @@ static RT: Mutex<ChainsawRuntime> = Mutex::new(ChainsawRuntime {
     equipped_ticks: 0,
     last_logged_wpn: 0,
     ped_hits: Vec::new(),
+    hit_peds: Vec::new(),
 });
 
 pub fn apply_volume_setting() {
@@ -490,11 +521,13 @@ fn closest_victim_gore_bone(victim: usize, contact_pt: Vec3) -> (u32, u32, bool,
 }
 
 /// Main per-frame script-thread tick invoked under `RVA_NATIVES_LOCK`.
-pub fn tick_script_thread() {
+/// Returns `true` when executed on a valid script-handler thread (so `hook_unlock` locks
+/// out the remaining ~50–100 `RVA_NATIVES_LOCK` unlocks in the same frame).
+pub fn tick_script_thread() -> bool {
     if !has_current_script_handler() {
-        return;
+        return false;
     }
-    let Ok(mut rt) = RT.try_lock() else { return };
+    let Ok(mut rt) = RT.try_lock() else { return false };
     let now = now_ms();
     let dt = if rt.last_tick_ms == 0 {
         0.016
@@ -520,7 +553,7 @@ pub fn tick_script_thread() {
             restore_weapon_permanent_flag();
             rt.wedge_synced_key = None;
         }
-        return;
+        return true;
     }
 
     let slot_idx = SLOT_CHOICE.load(Ordering::Acquire).min(SLOTS.len() - 1);
@@ -561,7 +594,7 @@ pub fn tick_script_thread() {
 
     if is_game_paused() {
         audio::set_state(rt.equipped, true, 0.0, 0);
-        return;
+        return true;
     }
 
     let Some(ped) = local_player_ped() else {
@@ -569,18 +602,18 @@ pub fn tick_script_thread() {
         if rt.equipped {
             teardown_equipped(&mut rt);
         }
-        return;
+        return true;
     };
     let Some(ped_pos) = entity_world_pos(ped) else {
         rt.freeroam_ready_since_ms = 0;
-        return;
+        return true;
     };
     if rt.freeroam_ready_since_ms == 0 {
         rt.freeroam_ready_since_ms = now;
-        return;
+        return true;
     }
     if now.saturating_sub(rt.freeroam_ready_since_ms) < 2_500 {
-        return;
+        return true;
     }
 
     let model_ready = request_chainsaw_model_stream();
@@ -659,7 +692,7 @@ pub fn tick_script_thread() {
             tracing::info!("chainsaw: unequipped (selected=0x{selected_wpn:08X})");
             teardown_equipped(&mut rt);
         }
-        return;
+        return true;
     }
 
     if !rt.equipped {
@@ -737,7 +770,7 @@ pub fn tick_script_thread() {
     }
 
     // Read real analog RT/LT/B + LMB/RMB directly via XInput/Win32 AND via GTA 6's CControl!
-    let (pad_conn, direct_atk, direct_aim) = poll_direct_pad_and_mouse();
+    let (pad_conn, direct_atk, direct_aim) = poll_direct_pad_and_mouse(now);
     let poll_game = |ctrl: u32| -> f32 {
         get_disabled_control_normal(0, ctrl).max(get_control_normal(0, ctrl))
     };
@@ -1173,8 +1206,11 @@ pub fn tick_script_thread() {
     let blade_base = obj_pt_to_world(local_to_obj(LOCAL_BLADE_BASE));
     let blade_tip = obj_pt_to_world(local_to_obj(LOCAL_BLADE_TIP));
     let exhaust_pos = obj_pt_to_world(local_to_obj(LOCAL_EXHAUST));
-    let ptfx_ready =
-        GORE_VFX_ON.load(Ordering::Acquire) && has_named_ptfx_asset_loaded(PTFX_ASSET_CORE);
+    let gore_vfx_on = GORE_VFX_ON.load(Ordering::Acquire);
+    if gore_vfx_on && !rt.ptfx_loaded {
+        rt.ptfx_loaded = has_named_ptfx_asset_loaded(PTFX_ASSET_CORE);
+    }
+    let ptfx_ready = gore_vfx_on && rt.ptfx_loaded;
 
     // 2-stroke exhaust smoke puffs when revving high
     if ptfx_ready
@@ -1195,7 +1231,7 @@ pub fn tick_script_thread() {
         rt.ped_hits.retain(|h| now.saturating_sub(h.last_hit_ms) < 8_000);
 
         let blade_mid = blade_base.lerp(blade_tip, 0.5);
-        let mut hit_peds: Vec<(usize, Vec3, f32)> = Vec::new();
+        rt.hit_peds.clear();
         let mut peds_scanned: usize = 0;
         let mut nearest_ped_dist: f32 = 999.0;
         let mut nearest_blade_dist: f32 = 999.0;
@@ -1226,7 +1262,7 @@ pub fn tick_script_thread() {
                 nearest_blade_dist = d;
             }
             if d2 <= 0.65 * 0.65 {
-                hit_peds.push((target, contact_pt, d));
+                rt.hit_peds.push((target, contact_pt, d));
             }
         });
 
@@ -1235,17 +1271,18 @@ pub fn tick_script_thread() {
             tracing::info!(
                 "chainsaw[saw]: raw_atk={raw_attack:.2} thr={:.2} mode={anim_mode:?} peds_scanned={peds_scanned} nearest_m={nearest_ped_dist:.2} blade_d={nearest_blade_dist:.2} hits={} ptfx_ready={ptfx_ready}",
                 rt.throttle_smooth,
-                hit_peds.len()
+                rt.hit_peds.len()
             );
         }
 
         let cur_throttle = rt.throttle_smooth;
-        for (victim, contact_pt, _blade_d) in hit_peds {
+        for hit_idx in 0..rt.hit_peds.len() {
+            let (victim, contact_pt, _blade_d) = rt.hit_peds[hit_idx];
             contact_mode = 1;
             rt.contact_kick = 1.0;
 
-            let entry = if let Some(e) = rt.ped_hits.iter_mut().find(|h| h.ped == victim) {
-                e
+            let entry_idx = if let Some(i) = rt.ped_hits.iter().position(|h| h.ped == victim) {
+                i
             } else {
                 rt.ped_hits.push(PedHitTracker {
                     ped: victim,
@@ -1253,12 +1290,16 @@ pub fn tick_script_thread() {
                     hit_count: 0,
                     severed_mask: 0,
                 });
-                rt.ped_hits.last_mut().unwrap()
+                rt.ped_hits.len() - 1
             };
 
-            if now.saturating_sub(entry.last_hit_ms) >= SAW_TICK_COOLDOWN_MS {
-                entry.last_hit_ms = now;
-                entry.hit_count = entry.hit_count.saturating_add(1);
+            let prev_hits = rt.ped_hits[entry_idx].hit_count;
+            let tick_cd = if prev_hits > 8 { 250 } else { SAW_TICK_COOLDOWN_MS };
+            if now.saturating_sub(rt.ped_hits[entry_idx].last_hit_ms) >= tick_cd {
+                rt.ped_hits[entry_idx].last_hit_ms = now;
+                rt.ped_hits[entry_idx].hit_count = rt.ped_hits[entry_idx].hit_count.saturating_add(1);
+                let hit_count = rt.ped_hits[entry_idx].hit_count;
+                let mut severed_mask = rt.ped_hits[entry_idx].severed_mask;
 
                 // Probe the victim's real limb/head bone closest to the spinning chainsaw bar!
                 let (gore_bone, limb_bit, is_head, bone_pos) =
@@ -1278,49 +1319,57 @@ pub fn tick_script_thread() {
                 // 2. Direct GTA 6 `CDismembermentMgr::ExecuteDismemberment` (`0x033A_8E00`):
                 //    Physically severs limbs & explodes heads with real `vfx_gore_meshes` stumps,
                 //    flying severed chunks, and arterial blood!
-                if GORE_VFX_ON.load(Ordering::Acquire) {
+                if gore_vfx_on {
                     let imp = ped_fwd.scale(5.0).add(ped_up.scale(2.0));
                     let spin = ped_right.scale(4.0);
-                    let mut to_sever: Vec<u32> = Vec::new();
+                    let mut to_sever: [u32; 2] = [0; 2];
+                    let mut to_sever_len: usize = 0;
 
-                    if is_head && (entry.severed_mask & (1 << LIMB_BIT_HEAD)) == 0 {
-                        to_sever.push(LIMB_BIT_HEAD);
-                    } else if entry.hit_count == 1 || entry.hit_count == 2 {
-                        if (entry.severed_mask & (1 << limb_bit)) == 0 {
-                            to_sever.push(limb_bit);
+                    if is_head && (severed_mask & (1 << LIMB_BIT_HEAD)) == 0 {
+                        to_sever[to_sever_len] = LIMB_BIT_HEAD;
+                        to_sever_len += 1;
+                    } else if hit_count == 1 || hit_count == 2 {
+                        if (severed_mask & (1 << limb_bit)) == 0 {
+                            to_sever[to_sever_len] = limb_bit;
+                            to_sever_len += 1;
                         }
-                    } else if entry.hit_count == 3 {
+                    } else if hit_count == 3 {
                         // Sever opposite arm!
                         let opp = if limb_bit == LIMB_BIT_R_UPPERARM || limb_bit == LIMB_BIT_R_FOREARM {
                             LIMB_BIT_L_UPPERARM
                         } else {
                             LIMB_BIT_R_UPPERARM
                         };
-                        if (entry.severed_mask & (1 << opp)) == 0 {
-                            to_sever.push(opp);
+                        if (severed_mask & (1 << opp)) == 0 {
+                            to_sever[to_sever_len] = opp;
+                            to_sever_len += 1;
                         }
-                    } else if entry.hit_count == 4 {
+                    } else if hit_count == 4 {
                         // Sever legs during sustained sawing!
                         for leg in [LIMB_BIT_R_THIGH, LIMB_BIT_L_THIGH] {
-                            if (entry.severed_mask & (1 << leg)) == 0 {
-                                to_sever.push(leg);
+                            if (severed_mask & (1 << leg)) == 0 {
+                                to_sever[to_sever_len] = leg;
+                                to_sever_len += 1;
                             }
                         }
-                    } else if entry.hit_count == 5 && (entry.severed_mask & (1 << LIMB_BIT_HEAD)) == 0 {
+                    } else if hit_count == 5 && (severed_mask & (1 << LIMB_BIT_HEAD)) == 0 {
                         // Finisher decapitation!
-                        to_sever.push(LIMB_BIT_HEAD);
+                        to_sever[to_sever_len] = LIMB_BIT_HEAD;
+                        to_sever_len += 1;
                     }
 
-                    if !to_sever.is_empty() {
-                        let ok = execute_dismemberment(victim, ped, &to_sever, imp, spin);
-                        for &b in &to_sever {
-                            entry.severed_mask |= 1 << b;
+                    let severed_now = to_sever_len > 0;
+                    if severed_now {
+                        let bits = &to_sever[..to_sever_len];
+                        let ok = execute_dismemberment(victim, ped, bits, imp, spin);
+                        for &b in bits {
+                            severed_mask |= 1 << b;
                         }
+                        rt.ped_hits[entry_idx].severed_mask = severed_mask;
                         tracing::info!(
-                            "chainsaw[gore]: ExecuteDismemberment ped={victim:#x} bits={to_sever:?} hit={} -> ok={ok}",
-                            entry.hit_count
+                            "chainsaw[gore]: ExecuteDismemberment ped={victim:#x} bits={bits:?} hit={hit_count} -> ok={ok}"
                         );
-                        if ptfx_ready && to_sever.contains(&LIMB_BIT_HEAD) {
+                        if ptfx_ready && bits.contains(&LIMB_BIT_HEAD) {
                             let _ = spawn_ptfx_at_coord(
                                 PTFX_ASSET_CORE,
                                 FX_HEAD_BURST,
@@ -1331,9 +1380,11 @@ pub fn tick_script_thread() {
                         }
                     }
 
-                    // 3. Continuous high-pressure `core` arterial blood fountain & bladed spray on every saw tick!
-                    if ptfx_ready {
-                        let primary_fx = match entry.hit_count % 4 {
+                    // 3. Continuous high-pressure `core` arterial blood fountain & bladed spray
+                    //    (globally rate-capped at ~11 Hz across crowds so drawcalls never spike!).
+                    if ptfx_ready && (severed_now || now.saturating_sub(rt.last_blood_vfx_ms) >= 85) {
+                        rt.last_blood_vfx_ms = now;
+                        let primary_fx = match hit_count % 4 {
                             0 => FX_ARTERIAL_SPURT,
                             1 => FX_BLADED_SPRAY,
                             2 => FX_BLADED_SPLASH,
@@ -1346,13 +1397,15 @@ pub fn tick_script_thread() {
                             Vec3::ZERO,
                             1.45,
                         );
-                        let _ = spawn_ptfx_at_coord(
-                            PTFX_ASSET_CORE,
-                            FX_BLADED_SQUIRT,
-                            bone_pos,
-                            Vec3::ZERO,
-                            1.35,
-                        );
+                        if hit_count <= 5 {
+                            let _ = spawn_ptfx_at_coord(
+                                PTFX_ASSET_CORE,
+                                FX_BLADED_SQUIRT,
+                                bone_pos,
+                                Vec3::ZERO,
+                                1.35,
+                            );
+                        }
                     }
                 }
             }
@@ -1410,4 +1463,5 @@ pub fn tick_script_thread() {
 
     // 7. Push real-time RPM + contact load to the 48 kHz 2-stroke audio synthesizer thread
     audio::set_state(true, false, rt.throttle_smooth, contact_mode);
+    true
 }

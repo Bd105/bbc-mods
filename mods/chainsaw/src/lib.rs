@@ -23,7 +23,7 @@ use std::ffi::{c_char, c_void};
 use std::fs::OpenOptions;
 use std::path::PathBuf;
 use std::sync::Once;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 
 use crate::anim::{
     ORIG_POSE_UPDATE, ORIG_SECMO_INIT_NODE_FLAGS, ORIG_SECMO_SYNC_NODE_FLAGS, ORIG_SKEL_UPDATE,
@@ -47,6 +47,8 @@ static ORIG_UNLOCK: AtomicUsize = AtomicUsize::new(0);
 static ORIG_LOCALIZED_TEXT_RESOLVE: AtomicUsize = AtomicUsize::new(0);
 static LOGGED_TEXT_OVERRIDES: AtomicUsize = AtomicUsize::new(0);
 static IN_TICK: AtomicBool = AtomicBool::new(false);
+static LAST_TICK_FRAME: AtomicU32 = AtomicU32::new(u32::MAX);
+static LAST_PAUSE_TICK_MS: AtomicU64 = AtomicU64::new(0);
 
 fn init_logging() {
     let log_dir = std::env::current_exe()
@@ -117,10 +119,30 @@ unsafe extern "win64" fn hook_localized_text_resolve(this: *mut u8, override_str
 }
 
 unsafe extern "win64" fn hook_unlock(lock: usize) {
-    let base = BASE.load(Ordering::Acquire);
+    let base = BASE.load(Ordering::Relaxed);
     if base != 0 && lock == base + RVA_NATIVES_LOCK {
-        if !IN_TICK.swap(true, Ordering::AcqRel) {
-            chainsaw::tick_script_thread();
+        // `RVA_NATIVES_LOCK` unlocks 3,000–6,000x/sec (50–100+x per frame).
+        // Fast-gate strictly to ONCE per game frame during gameplay (~3 ns reject path),
+        // and ~10 Hz while paused so Mod Settings changes & audio mute stay responsive!
+        let cur_frame = rva::game_frame_count();
+        let last_frame = LAST_TICK_FRAME.load(Ordering::Relaxed);
+        let should_run = if cur_frame != 0 && cur_frame != last_frame {
+            true
+        } else if cur_frame == 0 || rva::is_game_paused() {
+            let now = sdk::now_ms();
+            now.saturating_sub(LAST_PAUSE_TICK_MS.load(Ordering::Relaxed)) >= 100
+        } else {
+            false
+        };
+
+        if should_run && !IN_TICK.swap(true, Ordering::AcqRel) {
+            let ran = chainsaw::tick_script_thread();
+            if ran && cur_frame != 0 {
+                LAST_TICK_FRAME.store(cur_frame, Ordering::Relaxed);
+            }
+            if cur_frame == 0 || rva::is_game_paused() {
+                LAST_PAUSE_TICK_MS.store(sdk::now_ms(), Ordering::Relaxed);
+            }
             IN_TICK.store(false, Ordering::Release);
         }
     }

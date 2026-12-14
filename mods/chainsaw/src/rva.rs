@@ -7,7 +7,7 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use crate::math::{Vec3, pack_world_pos, unpack_world_pos};
-use crate::sdk::{is_valid_ptr, safe_read, safe_read_bytes};
+use crate::sdk::{is_valid_ptr, safe_read_bytes};
 
 pub static BASE: AtomicUsize = AtomicUsize::new(0);
 static PROLOGUES_OK: AtomicBool = AtomicBool::new(false);
@@ -366,6 +366,8 @@ pub const RVA_DMG_RESP_DTOR: usize = 0x0055_7E50;
 pub const ENTRY_DMG_RESP_DTOR: &[u8] =
     &[0xE9, 0xBB, 0x7A, 0xD4, 0x04, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC];
 pub const RVA_GAME_DMG_CLOCK: usize = 0x0ABB_EF40;
+/// `sm_GameClock.frameCount` (`0x14ABBEF44`, verified in `GET_FRAME_COUNT` `0x143E85700`).
+pub const RVA_GAME_FRAME_COUNT: usize = 0x0ABB_EF44;
 
 // Exact GTA 6 `CDismembermentMgr` physical limb & head severing engine (1.0.2.1):
 // Verified at `0x144C93E10..0x144C94579`, `0x1433A8B20..0x1433A9C30`, `0x141BFC6F0`, `0x141B77B50`!
@@ -451,7 +453,19 @@ pub const ENT_INTERIOR_LOC_OFF: usize = 0xA0;
 
 #[inline]
 pub fn rd<T: Copy>(addr: usize) -> Option<T> {
-    safe_read::<T>(addr)
+    if !is_valid_ptr(addr) {
+        return None;
+    }
+    Some(unsafe { std::ptr::read_unaligned(addr as *const T) })
+}
+
+#[inline]
+pub fn game_frame_count() -> u32 {
+    let b = BASE.load(Ordering::Relaxed);
+    if b == 0 {
+        return 0;
+    }
+    rd::<u32>(b + RVA_GAME_FRAME_COUNT).unwrap_or(0)
 }
 
 #[inline]
@@ -747,9 +761,6 @@ pub fn is_live_cobject(ent: usize) -> bool {
     if b == 0 {
         return false;
     }
-    if rd::<usize>(ent) != Some(b + RVA_COBJECT_VTABLE) {
-        return false;
-    }
     let Some(pool) = rd::<usize>(b + RVA_OBJECT_POOL) else { return false };
     if !is_valid_ptr(pool) {
         return false;
@@ -779,7 +790,10 @@ pub fn is_live_cobject(ent: usize) -> bool {
     let Some(fl) = rd::<u32>(flags_ptr + idx * 4) else {
         return false;
     };
-    (!fl & live_mask) == 0
+    if (!fl & live_mask) != 0 {
+        return false;
+    }
+    rd::<usize>(ent) == Some(b + RVA_COBJECT_VTABLE)
 }
 
 /// Sets a live `CObject`'s full orthonormal 3D basis `(col0, col1, col2)` and world position `pos`
@@ -894,6 +908,7 @@ struct PinnedModelReq {
 }
 
 static CHAINSAW_STREAM_REQ: Mutex<Option<Box<PinnedModelReq>>> = Mutex::new(None);
+static CHAINSAW_MODEL_READY: AtomicBool = AtomicBool::new(false);
 
 pub fn model_key_lookup(mm64: u64, allow_non_resident: bool) -> Option<(u32, usize)> {
     if !prologues_verified() || mm64 == 0 {
@@ -924,6 +939,9 @@ pub fn model_idx_has_loaded(model_idx: u32) -> bool {
 /// Stage 1 mounts its `.ityp` via `CModelRequest::Request` (`0x016F_74F0`).
 /// Stage 2 streams its `.zft` drawable & textures into VRAM via `strModelRequest::Request` (`0x007A_0F90`).
 pub fn request_chainsaw_model_stream() -> bool {
+    if CHAINSAW_MODEL_READY.load(Ordering::Acquire) {
+        return true;
+    }
     if !prologues_verified() {
         return false;
     }
@@ -1003,6 +1021,7 @@ pub fn request_chainsaw_model_stream() -> bool {
                     slot.drawable_req
                 );
             }
+            CHAINSAW_MODEL_READY.store(true, Ordering::Release);
             return true;
         }
     }
@@ -1017,7 +1036,10 @@ pub fn create_chainsaw_cobject_sync(pos: Vec3, fwd: Vec3, interior_loc: u32) -> 
     if !request_chainsaw_model_stream() {
         return None;
     }
-    let (model_idx, _mi) = model_key_lookup(CHAINSAW_PROP_MM64, false)?;
+    let Some((model_idx, _mi)) = model_key_lookup(CHAINSAW_PROP_MM64, false) else {
+        CHAINSAW_MODEL_READY.store(false, Ordering::Release);
+        return None;
+    };
 
     let f = Vec3::new(fwd.x, fwd.y, 0.0).normalize_or(Vec3::new(0.0, 1.0, 0.0));
     let r = Vec3::new(f.y, -f.x, 0.0).normalize_or(Vec3::new(1.0, 0.0, 0.0));

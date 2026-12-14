@@ -1,5 +1,5 @@
 {
-  "version": "0.7.24",
+  "version": "0.7.25",
   "base": "LARP & VODKA (Universal)",
   "package": null,
   "previous": [],
@@ -119,7 +119,7 @@
     {
       "id": "chainsaw",
       "name": "Chainsaw Weapon (WIP)",
-      "version": "0.1.0",
+      "version": "0.1.1",
       "tag": "WIP",
       "always_on": false,
       "description": "WORK IN PROGRESS (WIP) — Adds a native playable gas Chainsaw weapon to GTA 6's Weapon Wheel (Melee wedge, coexisting alongside your Hunting Knife with a custom 256×256 icon and \"Chainsaw\" label). Features authentic Vice City 2-stroke pull-start, idle, and rev audio, two-handed procedural arm IK with pull-start crank, stationary swing combo, forward thrust (hold RT / LMB), wide horizontal crowd sweep (hold LT+RT / RMB+LMB), crouch stance support, and native GTA 6 gore/dismemberment, arterial blood spray, vehicle sparks, and controller rumble. Configure slot, wedge, audio volume, or Equip Now anytime under Pause Menu > Mod Settings > Chainsaw. WIP note: minor pinching on one arm is still being refined for a follow-up update.",

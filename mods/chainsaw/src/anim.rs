@@ -348,6 +348,13 @@ unsafe fn rebuild_object_matrices_range(skel: usize, start_bone: i32, end_bone: 
     #[repr(C, align(16))]
     struct Aligned12([f32; 12]);
 
+    let r0 = rd::<[f32; 4]>(root_obj_ptr).unwrap_or([0.0, 0.0, 0.0, 1.0]);
+    let r1 = rd::<[f32; 4]>(root_obj_ptr + 0x10).unwrap_or([0.0; 4]);
+    let r2 = rd::<[f32; 4]>(root_obj_ptr + 0x20).unwrap_or([1.0, 1.0, 1.0, 0.0]);
+    let root_q = Quat::new(r0[0], r0[1], r0[2], r0[3]);
+    let root_t = Vec3::new(r1[0], r1[1], r1[2]);
+    let root_s = Vec3::new(r2[0], r2[1], r2[2]);
+
     for bone_idx in start..end {
         let slot = rd::<i16>(remap_base + (bone_idx as usize) * 2).unwrap_or(-1);
         if slot < 0 || (slot as i32) >= active_slots {
@@ -363,14 +370,7 @@ unsafe fn rebuild_object_matrices_range(skel: usize, start_bone: i32, end_bone: 
 
         let parent_idx = unsafe { get_bone_parent(bone_idx, part0_count, part0_parents, extra_parents) };
         let (pq, pt, ps) = if parent_idx < 0 || parent_idx >= total_bones {
-            let p0 = rd::<[f32; 4]>(root_obj_ptr).unwrap_or([0.0, 0.0, 0.0, 1.0]);
-            let p1 = rd::<[f32; 4]>(root_obj_ptr + 0x10).unwrap_or([0.0; 4]);
-            let p2 = rd::<[f32; 4]>(root_obj_ptr + 0x20).unwrap_or([1.0, 1.0, 1.0, 0.0]);
-            (
-                Quat::new(p0[0], p0[1], p0[2], p0[3]),
-                Vec3::new(p1[0], p1[1], p1[2]),
-                Vec3::new(p2[0], p2[1], p2[2]),
-            )
+            (root_q, root_t, root_s)
         } else {
             let pslot = rd::<i16>(remap_base + (parent_idx as usize) * 2).unwrap_or(-1);
             if pslot >= 0 && (pslot as i32) < active_slots {
@@ -696,11 +696,12 @@ unsafe fn solve_and_apply_chainsaw_pose(skel: usize) {
     //    raw `Quat::IDENTITY`) and distribute forearm pronation twist cleanly across `RB_*_Wrist03..01`!
     //    (Leave `RB_*_Shoulder*` / `BM_*_Forearm` / `MH_*_Elbow*` untouched so bicep/deltoid anatomy
     //    stays smooth; `hook_secmo_sync_node_flags` handles T-shirt sleeve skinning natively!)
-    let mut helper_writes: Vec<(i32, Quat)> = Vec::with_capacity(12);
+    let l_wrist = st.l_wrist;
+    let r_wrist = st.r_wrist;
     let axis_x = Vec3::new(1.0, 0.0, 0.0);
     for (b_hand, s_hand, wrig_opt) in [
-        (b_l_hand, s_l_hand, st.l_wrist),
-        (b_r_hand, s_r_hand, st.r_wrist),
+        (b_l_hand, s_l_hand, l_wrist),
+        (b_r_hand, s_r_hand, r_wrist),
     ] {
         if s_hand < 0 {
             continue;
@@ -708,7 +709,7 @@ unsafe fn solve_and_apply_chainsaw_pose(skel: usize) {
         let hand_q_def = wrig_opt.map(|r| r.hand_q_def).unwrap_or(Quat::IDENTITY);
         let (q_h, _) = unsafe { read_slot_qt(pose_buf, s_hand) };
         let q_hand_out = unsafe { write_local_q(pose_buf, s_hand, q_h.slerp(hand_q_def, 0.78 * w)) };
-        helper_writes.push((b_hand, q_hand_out));
+        st.cached_locals.push((b_hand, q_hand_out));
 
         if let Some(wrig) = wrig_opt {
             let dq = wrig.hand_q_def.conj().mul(q_hand_out).normalize();
@@ -725,13 +726,12 @@ unsafe fn solve_and_apply_chainsaw_pose(skel: usize) {
                         let target_q = bdef.q_def.mul(Quat::from_axis_angle(axis_x, twist * frac)).normalize();
                         let (q_cur, _) = unsafe { read_slot_qt(pose_buf, ws) };
                         let q_out = unsafe { write_local_q(pose_buf, ws, q_cur.slerp(target_q, w)) };
-                        helper_writes.push((bdef.bone_idx, q_out));
+                        st.cached_locals.push((bdef.bone_idx, q_out));
                     }
                 }
             }
         }
     }
-    st.cached_locals.extend_from_slice(&helper_writes);
 
     // 9. Final exact object-matrix rebuild over ALL `0..total_bones` (`part0` + `part1+` clothing!)
     //    right before `fwAnimDirector::UpdateSecondaryMotion` runs GTA 6's native cloth pass!
@@ -800,8 +800,9 @@ pub unsafe extern "win64" fn hook_pose_and_update_fused(skel: usize, frame_data:
 
 /// Returns the `CAnimDirectorComponentSecMo*` if this SecMo callback belongs to the player ped
 /// while the Chainsaw is actively equipped (`ACTIVE == true`).
+#[inline]
 fn secmo_active_player_comp(ctx: usize) -> Option<usize> {
-    if !ACTIVE.load(Ordering::Acquire) || !is_valid_ptr(ctx) {
+    if !ACTIVE.load(Ordering::Relaxed) || !is_valid_ptr(ctx) {
         return None;
     }
     let comp = rd::<usize>(ctx).filter(|&p| is_valid_ptr(p))?;
