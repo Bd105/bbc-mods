@@ -23,7 +23,7 @@
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use crate::sdk::{self, read};
+use crate::sdk::read;
 
 const RVA_STORE_COUNT: usize = 0x0929_CF18;
 const RVA_STORE_TABLE: usize = 0x0929_CF20;
@@ -48,18 +48,35 @@ static REG_LOCK: Mutex<()> = Mutex::new(());
 static HOOKED: AtomicUsize = AtomicUsize::new(0);
 
 /// Hooks the store destructor (so an unload of our store never closes the template's file). Call once.
+/// Chains cleanly if another plugin (e.g. `chainsaw.dll`) detoured `RVA_DESTROY_STORE` first.
 pub fn install(base: usize) -> bool {
     BASE.store(base, Ordering::Release);
     let at = base + RVA_DESTROY_STORE;
-    let bytes_ok = unsafe {
-        std::slice::from_raw_parts(at as *const u8, ENTRY_DESTROY_STORE.len()) == ENTRY_DESTROY_STORE
-            && std::slice::from_raw_parts((at + 5) as *const u8, 4) == ENTRY_DESTROY_STORE_NEXT
+    let next_ok = unsafe {
+        std::slice::from_raw_parts((at + 5) as *const u8, ENTRY_DESTROY_STORE_NEXT.len()) == ENTRY_DESTROY_STORE_NEXT
     };
-    let ok = bytes_ok
-        && unsafe {
-            sdk::detour(at, ENTRY_DESTROY_STORE, &[], hook_destroy_store as *const () as usize, &ORIG_DESTROY_STORE)
+    let ok = if !next_ok {
+        tracing::warn!("custom-radio tile store: destructor post-prologue bytes differ");
+        false
+    } else {
+        match crate::phone_app::install_or_chain(
+            at,
+            ENTRY_DESTROY_STORE,
+            hook_destroy_store as *const () as usize,
+            &ORIG_DESTROY_STORE,
+        ) {
+            Ok(chained) => {
+                if chained {
+                    tracing::info!("custom-radio tile store: destructor hook chained onto existing detour");
+                }
+                true
+            }
+            Err(e) => {
+                tracing::warn!("custom-radio tile store: destructor hook failed: {e}");
+                false
+            }
         }
-        .is_ok();
+    };
     HOOKED.store(ok as usize, Ordering::Release);
     tracing::info!("custom-radio tile store: destructor hook placed = {ok}");
     ok

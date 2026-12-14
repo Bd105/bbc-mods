@@ -372,7 +372,11 @@ unsafe fn serve_player_art(tex_mgr: usize) -> usize {
             if np.artist.is_empty() { np.station.clone() } else { format!("{}  ·  {}", np.artist, np.station) },
             np.playing,
         ),
-        None => (crate::lang::t(crate::lang::Text::NoStation).to_string(), "Radio".to_string(), false),
+        None => (
+            crate::lang::t(crate::lang::Text::NoStation).to_string(),
+            crate::lang::t(crate::lang::Text::AppName).to_string(),
+            false,
+        ),
     };
     let key = crate::phone_app::shown_key();
     let view = crate::player_art::PlayerView {

@@ -1,5 +1,5 @@
 {
-  "version": "0.7.26",
+  "version": "0.7.27",
   "base": "LARP & VODKA (Universal)",
   "package": null,
   "previous": [],
@@ -16,7 +16,7 @@
     {
       "id": "custom-radio",
       "name": "Custom Radio & Free Spotify",
-      "version": "0.2.5",
+      "version": "0.2.6",
       "tag": "AUDIO",
       "always_on": false,
       "description": "Adds native Spotify, YouTube, and Local Music stations straight into GTA 6's Radio Wheel, a native Radio app on Jason's smartphone (full-screen player with album art, progress bar & native A/D-Pad/R3/B prompts, compatible with VISF Pester & Fappages), AND physical world radio sets (house/gym radios within 25 m with distance fade & native Y volume). Features dedicated custom icon tiles, native station names, headphones mode on foot (toggleable via phone app or RB + D-Pad Down), native help text notifications for track changes & volume (toggleable for on foot and in vehicles), 12 in-game languages matching GTA 6's language setting, live framed Spotify album art, car radio switch detection, stock-matched car volume, and automatic ducking during phone calls and cutscenes. Radio Wheel: LT/RT Skip, R3 Volume, X Pause — or anytime with RB + D-Pad Right/Left/Down/R3.",
@@ -119,7 +119,7 @@
     {
       "id": "chainsaw",
       "name": "Chainsaw Weapon (WIP)",
-      "version": "0.1.1",
+      "version": "0.1.2",
       "tag": "WIP",
       "always_on": false,
       "description": "WORK IN PROGRESS (WIP) — Adds a native playable gas Chainsaw weapon to GTA 6's Weapon Wheel (Melee wedge, coexisting alongside your Hunting Knife with a custom 256×256 icon and \"Chainsaw\" label). Features authentic Vice City 2-stroke pull-start, idle, and rev audio, two-handed procedural arm IK with pull-start crank, stationary swing combo, forward thrust (hold RT / LMB), wide horizontal crowd sweep (hold LT+RT / RMB+LMB), crouch stance support, and native GTA 6 gore/dismemberment, arterial blood spray, vehicle sparks, and controller rumble. Configure slot, wedge, audio volume, or Equip Now anytime under Pause Menu > Mod Settings > Chainsaw. WIP note: minor pinching on one arm is still being refined for a follow-up update.",
