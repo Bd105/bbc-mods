@@ -1,3 +1,12 @@
+## BBC Mods v0.7.26 + BBC Mod Manager v0.3.26 — Patch Notes
+
+### BBC Mod Manager v0.3.26 & Custom Radio Station Editor (Fixes #28)
+- **Fixed "Edit Radio Stations" Button Failing to Open the Station Editor:**
+  - **Direct PowerShell Launch & Focus Fix (`open_radio_editor`):** Launches `%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe` directly instead of going through `cmd.exe /C Edit-Radio-Stations.cmd` (eliminating `cmd.exe` path-quoting / `AutoRun` / `PATH` failures and `-WindowStyle Hidden` WPF activation issues), removes the flaky `window.is_focused()` click-drop guard (checking only minimized/hidden state while keeping gamepad background guards intact), logs `stdout`/`stderr` to `custom-radios\tools\editor-last.log`, and surfaces early startup failures directly in the Manager UI.
+  - **Instant Editor Startup & Crash Hardening (`radio-editor.ps1`, `Edit-Radio-Stations.cmd`):** Scoped WinGet `yt-dlp.exe`/`ffmpeg.exe` scans strictly to `*yt-dlp*`/`*ffmpeg*` package subdirectories (`-Depth 3`) and deferred the tool check to `ContentRendered` (eliminating the unbounded `WinGet\Packages` crawl that froze startup), bounded auto-folder audio discovery to `-Depth 3` + first match, wrapped the entire script in a top-level `try/catch` with visible error popups + `editor-last.log`, fixed empty `stations.ini` crashes under `Set-StrictMode`, preserved unrecognized `[settings]` keys on save, and forced clean foreground activation in front of BBC Mod Manager.
+
+---
+
 ## BBC Mods v0.7.25 + BBC Mod Manager v0.3.25 — Patch Notes
 
 ### Chainsaw Weapon (WIP) v0.1.1 (`chainsaw.dll` — FPS Drop Fix)

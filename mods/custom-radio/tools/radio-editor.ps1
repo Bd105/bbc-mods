@@ -5,19 +5,25 @@
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
-Add-Type -AssemblyName PresentationFramework
-Add-Type -AssemblyName PresentationCore
-Add-Type -AssemblyName WindowsBase
-Add-Type -AssemblyName System.Windows.Forms
-Add-Type -AssemblyName System.Net.Http
+try {
+    $RadioDir = $RadioDir.Trim().Trim('"')
+    if (-not [string]::IsNullOrWhiteSpace($RadioDir)) {
+        try { $RadioDir = [System.IO.Path]::GetFullPath($RadioDir) } catch {}
+    }
+    $RadioDir = $RadioDir.TrimEnd('\', '/')
+    if (-not (Test-Path -LiteralPath $RadioDir)) {
+        New-Item -ItemType Directory -Path $RadioDir -Force | Out-Null
+    }
+    $IniPath = Join-Path $RadioDir 'stations.ini'
+    $script:YtHttpClient = $null
+    $script:YtDlgState = $null
+    $script:ToolStatusChecked = $false
 
-$RadioDir = $RadioDir.TrimEnd('\', '/')
-if (-not (Test-Path $RadioDir)) {
-    New-Item -ItemType Directory -Path $RadioDir -Force | Out-Null
-}
-$IniPath = Join-Path $RadioDir 'stations.ini'
-$script:YtHttpClient = $null
-$script:YtDlgState = $null
+    Add-Type -AssemblyName PresentationFramework
+    Add-Type -AssemblyName PresentationCore
+    Add-Type -AssemblyName WindowsBase
+    Add-Type -AssemblyName System.Windows.Forms
+    Add-Type -AssemblyName System.Net.Http
 
 # ----------------------------------------------------------------------------
 # INI Loader & Clean Writer (strictly Free Spotify Web Player / Desktop + YouTube + Folders + Streams)
@@ -42,12 +48,15 @@ function Get-DefaultSettings {
 
 function Load-RadioConfig {
     $settings = Get-DefaultSettings
+    $extraSettings = [ordered]@{}
     $stations = New-Object System.Collections.Generic.List[object]
 
-    if (Test-Path $IniPath) {
+    if (Test-Path -LiteralPath $IniPath) {
         $section = ''
         $cur = $null
-        foreach ($raw in (Get-Content -Path $IniPath -Encoding UTF8)) {
+        $lines = [System.IO.File]::ReadAllLines($IniPath, [System.Text.Encoding]::UTF8)
+        foreach ($raw in $lines) {
+            if ($null -eq $raw) { continue }
             $line = $raw.Trim()
             if ([string]::IsNullOrWhiteSpace($line) -or $line.StartsWith(';') -or $line.StartsWith('#')) {
                 continue
@@ -87,6 +96,7 @@ function Load-RadioConfig {
                     'radio_clock'       { $settings.radio_clock       = if ($v -in @('1','true','yes','on')) { 1 } else { 0 } }
                     'ytdlp_path'        { $settings.ytdlp_path        = $v }
                     'ffmpeg_path'       { $settings.ffmpeg_path       = $v }
+                    default             { $extraSettings[$k]          = $v }
                 }
             } elseif ($null -ne $cur) {
                 switch ($k) {
@@ -105,20 +115,22 @@ function Load-RadioConfig {
     }
 
     # Like the mod: only a missing stations.ini gets the built-in Spotify station (users may remove it).
-    if (-not (Test-Path $IniPath) -and -not ($stations | Where-Object { $_.Type -eq 'spotify' })) {
+    if (-not (Test-Path -LiteralPath $IniPath) -and -not ($stations | Where-Object { $_.Type -eq 'spotify' })) {
         $stations.Insert(0, [PSCustomObject]@{
             Id = 'spotify'; Name = 'Spotify'; Type = 'spotify'; Target = 'Free Spotify Web Player / Desktop'; Shuffle = $true; IsAutoFolder = $false
         })
     }
 
-    # Discover auto-folders containing audio files (recursively up to 3 levels deep, excluding 'tools')
+    # Discover auto-folders containing audio files (recursively up to 3 levels deep, excluding 'tools'/'cache'/'icons')
     $audioExts = @('.mp3','.wav','.flac','.m4a','.aac','.ogg','.wma','.opus')
-    $explicitFolders = @($stations | Where-Object { $_.Type -eq 'folder' } | ForEach-Object { $_.Target.ToLowerInvariant() })
-    foreach ($dir in (Get-ChildItem -Path $RadioDir -Directory -ErrorAction SilentlyContinue)) {
-        if ($dir.Name -ieq 'tools' -or $dir.Name -ieq 'cache') { continue }
+    $explicitFolders = @($stations | Where-Object { $_.Type -eq 'folder' -and -not [string]::IsNullOrWhiteSpace([string]$_.Target) } | ForEach-Object { ([string]$_.Target).ToLowerInvariant() })
+    foreach ($dir in @(Get-ChildItem -LiteralPath $RadioDir -Directory -ErrorAction SilentlyContinue)) {
+        if ($dir.Name -ieq 'tools' -or $dir.Name -ieq 'cache' -or $dir.Name -ieq 'icons') { continue }
         if ($explicitFolders -contains $dir.FullName.ToLowerInvariant() -or $explicitFolders -contains $dir.Name.ToLowerInvariant()) { continue }
-        $files = @(Get-ChildItem -Path $dir.FullName -File -Recurse -ErrorAction SilentlyContinue | Where-Object { $audioExts -contains $_.Extension.ToLowerInvariant() })
-        if ($files.Count -gt 0) {
+        $firstAudio = Get-ChildItem -LiteralPath $dir.FullName -File -Recurse -Depth 3 -ErrorAction SilentlyContinue |
+            Where-Object { $audioExts -contains $_.Extension.ToLowerInvariant() } |
+            Select-Object -First 1
+        if ($null -ne $firstAudio) {
             $stations.Add([PSCustomObject]@{
                 Id = ('folder_' + ($dir.Name -replace '[^a-zA-Z0-9_]', '_').ToLowerInvariant())
                 Name = $dir.Name
@@ -130,7 +142,7 @@ function Load-RadioConfig {
         }
     }
 
-    return [PSCustomObject]@{ Settings = $settings; Stations = $stations }
+    return [PSCustomObject]@{ Settings = $settings; ExtraSettings = $extraSettings; Stations = $stations }
 }
 
 function Save-RadioConfig($cfg) {
@@ -153,6 +165,11 @@ function Save-RadioConfig($cfg) {
     [void]$sb.AppendLine("radio_clock = $($cfg.Settings.radio_clock)")
     [void]$sb.AppendLine("ytdlp_path = $($cfg.Settings.ytdlp_path)")
     [void]$sb.AppendLine("ffmpeg_path = $($cfg.Settings.ffmpeg_path)")
+    if ($null -ne $cfg.ExtraSettings) {
+        foreach ($ek in $cfg.ExtraSettings.Keys) {
+            [void]$sb.AppendLine("$ek = $($cfg.ExtraSettings[$ek])")
+        }
+    }
 
     $usedIds = @{}
     foreach ($st in $cfg.Stations) {
@@ -190,7 +207,12 @@ function Save-RadioConfig($cfg) {
     [System.IO.File]::WriteAllText($IniPath, $sb.ToString(), (New-Object System.Text.UTF8Encoding($false)))
 }
 
-function Find-ToolExe([string]$exeName) {
+function Find-ToolExe([string]$exeName, [string]$configuredPath = '') {
+    try {
+        if (-not [string]::IsNullOrWhiteSpace($configuredPath) -and (Test-Path -LiteralPath $configuredPath -ErrorAction SilentlyContinue)) {
+            return $configuredPath
+        }
+    } catch {}
     try {
         $local = Join-Path (Join-Path $RadioDir 'tools') $exeName
         if (Test-Path -LiteralPath $local) { return $local }
@@ -203,14 +225,21 @@ function Find-ToolExe([string]$exeName) {
         }
     } catch {}
     try {
-        $wingetLinks = Join-Path $env:LOCALAPPDATA "Microsoft\WinGet\Links\$exeName"
-        if (Test-Path -LiteralPath $wingetLinks) { return $wingetLinks }
+        if (-not [string]::IsNullOrWhiteSpace($env:LOCALAPPDATA)) {
+            $wingetLinks = Join-Path $env:LOCALAPPDATA "Microsoft\WinGet\Links\$exeName"
+            if (Test-Path -LiteralPath $wingetLinks) { return $wingetLinks }
+        }
     } catch {}
     try {
-        $wingetPkgs = Join-Path $env:LOCALAPPDATA 'Microsoft\WinGet\Packages'
-        if (Test-Path -LiteralPath $wingetPkgs) {
-            $hit = Get-ChildItem -Path $wingetPkgs -Filter $exeName -Recurse -File -ErrorAction SilentlyContinue | Select-Object -First 1
-            if ($hit) { return $hit.FullName }
+        if (-not [string]::IsNullOrWhiteSpace($env:LOCALAPPDATA)) {
+            $wingetPkgs = Join-Path $env:LOCALAPPDATA 'Microsoft\WinGet\Packages'
+            if (Test-Path -LiteralPath $wingetPkgs) {
+                $pkgPattern = if ($exeName -ilike '*yt-dlp*') { '*yt-dlp*' } elseif ($exeName -ilike '*ffmpeg*') { '*ffmpeg*' } else { '*' }
+                foreach ($pkgDir in @(Get-ChildItem -LiteralPath $wingetPkgs -Directory -Filter $pkgPattern -ErrorAction SilentlyContinue)) {
+                    $hit = Get-ChildItem -LiteralPath $pkgDir.FullName -Filter $exeName -Recurse -Depth 3 -File -ErrorAction SilentlyContinue | Select-Object -First 1
+                    if ($hit) { return $hit.FullName }
+                }
+            }
         }
     } catch {}
     return $null
@@ -815,6 +844,24 @@ $PathLbl         = $Window.FindName('PathLbl')
 $PathLbl.Text = $IniPath
 $script:Cfg = Load-RadioConfig
 
+function Update-ToolsStatus {
+    $yt = Find-ToolExe 'yt-dlp.exe' ([string]$script:Cfg.Settings.ytdlp_path)
+    $ff = Find-ToolExe 'ffmpeg.exe' ([string]$script:Cfg.Settings.ffmpeg_path)
+    if ($yt -and $ff) {
+        $ToolsStatusLbl.Text = "Ready! Both yt-dlp.exe and ffmpeg.exe were found automatically."
+        $ToolsStatusLbl.Foreground = [System.Windows.Media.Brushes]::LightGreen
+        $InstallToolsBtn.Visibility = 'Collapsed'
+    } else {
+        $missing = @()
+        if (-not $yt) { $missing += 'yt-dlp.exe' }
+        if (-not $ff) { $missing += 'ffmpeg.exe' }
+        $ToolsStatusLbl.Text = "Missing: $($missing -join ', ') (needed only for YouTube playlists)."
+        $ToolsStatusLbl.Foreground = [System.Windows.Media.Brushes]::Orange
+        $InstallToolsBtn.Visibility = 'Visible'
+    }
+    $script:ToolStatusChecked = $true
+}
+
 function Refresh-UI {
     $StationList.Items.Clear()
     foreach ($st in $script:Cfg.Stations) {
@@ -832,19 +879,8 @@ function Refresh-UI {
     $ShuffleChk.IsChecked   = ($script:Cfg.Settings.shuffle -eq 1)
     $ClockChk.IsChecked     = ($script:Cfg.Settings.radio_clock -eq 1)
 
-    $yt = Find-ToolExe 'yt-dlp.exe'
-    $ff = Find-ToolExe 'ffmpeg.exe'
-    if ($yt -and $ff) {
-        $ToolsStatusLbl.Text = "Ready! Both yt-dlp.exe and ffmpeg.exe were found automatically."
-        $ToolsStatusLbl.Foreground = [System.Windows.Media.Brushes]::LightGreen
-        $InstallToolsBtn.Visibility = 'Collapsed'
-    } else {
-        $missing = @()
-        if (-not $yt) { $missing += 'yt-dlp.exe' }
-        if (-not $ff) { $missing += 'ffmpeg.exe' }
-        $ToolsStatusLbl.Text = "Missing: $($missing -join ', ') (needed only for YouTube playlists)."
-        $ToolsStatusLbl.Foreground = [System.Windows.Media.Brushes]::Orange
-        $InstallToolsBtn.Visibility = 'Visible'
+    if ($script:ToolStatusChecked) {
+        Update-ToolsStatus
     }
 }
 
@@ -1029,9 +1065,31 @@ $TestSpotifyBtn.Add_Click({
     }
 })
 
-try {
+    $Window.Add_ContentRendered({
+        $Window.WindowState = 'Normal'
+        $Window.Topmost = $true
+        $Window.Activate() | Out-Null
+        $Window.Topmost = $false
+        $Window.Focus() | Out-Null
+        Update-ToolsStatus
+    })
+
     Refresh-UI
     $null = $Window.ShowDialog()
 } catch {
-    [System.Windows.MessageBox]::Show("Radio Editor error:`n$_", 'GTA 6 Custom Radio Editor', 'OK', 'Error') | Out-Null
+    $errText = "Radio Editor error: $($_.Exception.Message)`r`n$($_.ScriptStackTrace)"
+    try { [Console]::Error.WriteLine($errText) } catch {}
+    try {
+        $logFile = Join-Path (Join-Path $RadioDir 'tools') 'editor-last.log'
+        [System.IO.File]::AppendAllText($logFile, "$errText`r`n", (New-Object System.Text.UTF8Encoding($false)))
+    } catch {}
+    try {
+        [System.Windows.MessageBox]::Show("Radio Editor error:`n$($_.Exception.Message)", 'GTA 6 Custom Radio Editor', 'OK', 'Error') | Out-Null
+    } catch {
+        try {
+            Add-Type -AssemblyName System.Windows.Forms -ErrorAction SilentlyContinue
+            [System.Windows.Forms.MessageBox]::Show("Radio Editor error:`n$($_.Exception.Message)", 'GTA 6 Custom Radio Editor') | Out-Null
+        } catch {}
+    }
+    exit 1
 }

@@ -3347,7 +3347,7 @@ async fn play(app: State<'_, App>) -> Result<Status, String> {
     Ok(status(&app))
 }
 
-fn ensure_radio_editor_files(home: &Path) -> Result<PathBuf, String> {
+fn ensure_radio_editor_files(home: &Path) -> Result<(PathBuf, PathBuf), String> {
     let radio_dir = home.join("custom-radios");
     let tools_dir = radio_dir.join("tools");
     fs::create_dir_all(&tools_dir).map_err(|e| format!("Could not create custom-radios folder: {e}"))?;
@@ -3363,7 +3363,27 @@ fn ensure_radio_editor_files(home: &Path) -> Result<PathBuf, String> {
             fs::write(p, bytes).map_err(|e| format!("Could not write {}: {e}", p.display()))?;
         }
     }
-    Ok(cmd_path)
+    Ok((cmd_path, ps1_path))
+}
+
+/// Resolves Windows PowerShell 5.1 (`%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe`),
+/// which hosts WPF (`PresentationFramework`) reliably even when `PATH` is customized or missing it.
+fn resolve_powershell_exe() -> PathBuf {
+    if let Some(sysroot) = std::env::var_os("SystemRoot").filter(|v| !v.is_empty()) {
+        let full = PathBuf::from(sysroot)
+            .join("System32")
+            .join("WindowsPowerShell")
+            .join("v1.0")
+            .join("powershell.exe");
+        if full.is_file() {
+            return full;
+        }
+    }
+    let fallback = PathBuf::from(r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe");
+    if fallback.is_file() {
+        return fallback;
+    }
+    PathBuf::from("powershell.exe")
 }
 
 #[tauri::command]
@@ -3558,21 +3578,80 @@ async fn open_body_presets_folder(window: tauri::WebviewWindow, app: State<'_, A
 
 #[tauri::command]
 async fn open_radio_editor(window: tauri::WebviewWindow, app: State<'_, App>) -> Result<(), String> {
-    if !window.is_focused().unwrap_or(false) {
+    // Only ignore if the manager window is minimized/hidden (never silently drop real clicks when
+    // WebView2 reports flaky `is_focused() == false`; gamepad polling already guards background input).
+    if window.is_minimized().unwrap_or(false) || !window.is_visible().unwrap_or(true) {
         return Ok(());
     }
     let layout = layout_or_err(&app)?;
-    let cmd_path = ensure_radio_editor_files(&layout.home)?;
+    let (_cmd_path, ps1_path) = ensure_radio_editor_files(&layout.home)?;
     let radio_dir = layout.home.join("custom-radios");
-    use std::os::windows::process::CommandExt;
-    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-    std::process::Command::new("cmd.exe")
-        .args(["/C", &cmd_path.to_string_lossy()])
-        .current_dir(&radio_dir)
-        .creation_flags(CREATE_NO_WINDOW)
-        .spawn()
-        .map_err(|e| format!("Could not open the Radio Station Editor: {e}"))?;
-    Ok(())
+    let log_path = radio_dir.join("tools").join("editor-last.log");
+
+    tauri::async_runtime::spawn_blocking(move || -> Result<(), String> {
+        use std::os::windows::process::CommandExt;
+        use std::process::Stdio;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+        let ps_exe = resolve_powershell_exe();
+        let (stdout_cfg, stderr_cfg) = match fs::File::create(&log_path) {
+            Ok(f) => {
+                let err_f = f.try_clone().map(Stdio::from).unwrap_or_else(|_| Stdio::null());
+                (Stdio::from(f), err_f)
+            }
+            Err(_) => (Stdio::null(), Stdio::null()),
+        };
+
+        // Launch PowerShell directly (bypassing `cmd.exe /C` quoting/AutoRun bugs) without
+        // `-WindowStyle Hidden` so WPF activates cleanly in front of BBC Mod Manager.
+        let mut child = std::process::Command::new(&ps_exe)
+            .args([
+                "-NoLogo",
+                "-NoProfile",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-STA",
+                "-File",
+            ])
+            .arg(&ps1_path)
+            .arg("-RadioDir")
+            .arg(&radio_dir)
+            .current_dir(&radio_dir)
+            .creation_flags(CREATE_NO_WINDOW)
+            .stdin(Stdio::null())
+            .stdout(stdout_cfg)
+            .stderr(stderr_cfg)
+            .spawn()
+            .map_err(|e| format!("Could not launch PowerShell for the Radio Station Editor: {e}"))?;
+
+        // Catch immediate startup crashes instead of silently reporting success.
+        for _ in 0..10 {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            if let Ok(Some(exit)) = child.try_wait() {
+                if !exit.success() {
+                    let detail = fs::read_to_string(&log_path)
+                        .ok()
+                        .map(|s| {
+                            s.lines()
+                                .map(str::trim)
+                                .filter(|l| !l.is_empty())
+                                .take(3)
+                                .collect::<Vec<_>>()
+                                .join(" | ")
+                        })
+                        .filter(|s| !s.is_empty())
+                        .unwrap_or_else(|| format!("see {}", log_path.display()));
+                    return Err(format!(
+                        "Radio Station Editor exited early ({exit}): {detail}"
+                    ));
+                }
+                return Ok(());
+            }
+        }
+        Ok(())
+    })
+    .await
+    .map_err(|e| format!("Could not open the Radio Station Editor: {e}"))?
 }
 
 #[tauri::command]
@@ -4344,6 +4423,32 @@ mod tests {
         assert_eq!(kb4.keys.get("next_pack").map(String::as_str), Some("H"));
         assert_eq!(kb4.pad.get("pad_spend_time").map(String::as_str), Some("LB+Y"));
         assert_eq!(kb4.pad.get("pad_send_home").map(String::as_str), Some("LB+Back"));
+
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn radio_editor_files_and_powershell_resolution_work() {
+        let dir = std::env::temp_dir().join(format!("bbc-mm-radio-ed & (test)-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+
+        let (cmd_path, ps1_path) = ensure_radio_editor_files(&dir).expect("write editor files");
+        assert!(cmd_path.is_file(), "Edit-Radio-Stations.cmd written");
+        assert!(ps1_path.is_file(), "tools/radio-editor.ps1 written");
+        assert!(dir.join("custom-radios").join("HOW-TO-ADD-MUSIC.txt").is_file());
+
+        // Embedded radio-editor.ps1 must keep its UTF-8 BOM so Windows PowerShell 5.1 parses UTF-8 cleanly.
+        let ps1_bytes = fs::read(&ps1_path).unwrap();
+        assert!(ps1_bytes.starts_with(&[0xEF, 0xBB, 0xBF]), "radio-editor.ps1 must have UTF-8 BOM");
+
+        let ps_exe = resolve_powershell_exe();
+        assert!(!ps_exe.as_os_str().is_empty());
+        assert!(
+            ps_exe.to_string_lossy().to_ascii_lowercase().ends_with("powershell.exe"),
+            "unexpected powershell path: {}",
+            ps_exe.display()
+        );
 
         fs::remove_dir_all(&dir).unwrap();
     }
