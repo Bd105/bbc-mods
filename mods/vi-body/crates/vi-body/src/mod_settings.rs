@@ -132,6 +132,7 @@ extern "C" fn set_normal_tier(i: usize) {
 extern "C" fn values_save_action(ctx: *mut c_void, push: CValuesPush) {
     push_str(ctx, push, "Ready");
     push_str(ctx, push, "Save & Auto-Load Now");
+    push_str(ctx, push, "Save as New Preset");
     push_str(ctx, push, "Reset Sliders to Stock");
 }
 extern "C" fn get_save_action() -> usize { 0 }
@@ -139,11 +140,22 @@ extern "C" fn set_save_action(i: usize) {
     let slot = sculpt_slot();
     if i == 1 {
         let mut draft = current_draft_for_sculpt();
-        if draft.name.trim().is_empty() || draft.name == "Vanilla Stock" {
+        let cur_slug = body_core::slugify(&draft.name);
+        if draft.name.trim().is_empty()
+            || draft.name == "Vanilla Stock"
+            || state::is_starter_slug(&cur_slug)
+        {
             draft.name = format!("{} Custom", slot.display_name());
         }
         let _ = state::save_and_assign_preset(slot, &draft);
     } else if i == 2 {
+        let draft = current_draft_for_sculpt();
+        if let Ok((_slug, new_name)) = state::save_new_preset_and_assign(slot, &draft) {
+            let mut updated = draft;
+            updated.name = new_name;
+            state::set_ingame_draft(Some((slot, updated)));
+        }
+    } else if i == 3 {
         state::clear_ingame_draft_for(slot);
         state::assign_preset_slug(slot, String::new());
     }

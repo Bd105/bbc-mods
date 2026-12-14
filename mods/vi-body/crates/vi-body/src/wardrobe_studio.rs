@@ -20,8 +20,9 @@ use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 
 use body_core::{BodyGender, BodyPreset, CharacterSlot, NormalTier};
 use windows_sys::Win32::System::Diagnostics::Debug::ReadProcessMemory;
-use windows_sys::Win32::System::Threading::GetCurrentProcess;
+use windows_sys::Win32::System::Threading::{GetCurrentProcess, GetCurrentProcessId};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LEFT, VK_RIGHT, VK_SHIFT};
+use windows_sys::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
 
 use crate::detour;
 use crate::rva::{self, base, is_valid_ptr, rd};
@@ -149,23 +150,27 @@ const _: () = assert!(size_of::<CatalogNode>() == 0x38);
 #[derive(Clone, Copy, Debug)]
 enum WardrobeRowKind {
     PresetCycle,
+    SaveNewPreset,
+    SaveCurrentPreset,
     Morph(&'static str, &'static str),
-    PenisLength,
-    PenisGirth,
-    PenisHead,
-    ScrotumSize,
     BreastBone,
     ButtBone,
     WaistBone,
     ThighBone,
+    PenisLength,
+    PenisGirth,
+    PenisHead,
+    ScrotumSize,
     NormalTier,
     Uncapped,
-    SaveAndAssign,
+    DeleteCustomPreset,
     ResetAll,
 }
 
 const ROWS: &[WardrobeRowKind] = &[
     WardrobeRowKind::PresetCycle,
+    WardrobeRowKind::SaveNewPreset,
+    WardrobeRowKind::SaveCurrentPreset,
     WardrobeRowKind::Morph("gcbreasts", "Breasts"),
     WardrobeRowKind::Morph("gcbreastheight", "Breast Height"),
     WardrobeRowKind::Morph("gcbreastspacing", "Breast Space"),
@@ -186,17 +191,17 @@ const ROWS: &[WardrobeRowKind] = &[
     WardrobeRowKind::Morph("gcmusclechest", "Chest Muscle"),
     WardrobeRowKind::Morph("gcmusclebiceps", "Biceps Muscle"),
     WardrobeRowKind::Morph("gcmuscleshoulder", "Shoulders"),
-    WardrobeRowKind::PenisLength,
-    WardrobeRowKind::PenisGirth,
-    WardrobeRowKind::PenisHead,
-    WardrobeRowKind::ScrotumSize,
     WardrobeRowKind::BreastBone,
     WardrobeRowKind::ButtBone,
     WardrobeRowKind::WaistBone,
     WardrobeRowKind::ThighBone,
+    WardrobeRowKind::PenisLength,
+    WardrobeRowKind::PenisGirth,
+    WardrobeRowKind::PenisHead,
+    WardrobeRowKind::ScrotumSize,
     WardrobeRowKind::NormalTier,
     WardrobeRowKind::Uncapped,
-    WardrobeRowKind::SaveAndAssign,
+    WardrobeRowKind::DeleteCustomPreset,
     WardrobeRowKind::ResetAll,
 ];
 
@@ -225,6 +230,10 @@ struct SessionState {
     last_select_ms: u64,
     last_tab_switch_ms: u64,
     saved_notice_until: u64,
+    saved_notice_is_new: bool,
+    saved_notice_text: Option<String>,
+    notice_was_active: bool,
+    pending_delete_slug: Option<String>,
 }
 
 static ORIG_SUBCATS: AtomicUsize = AtomicUsize::new(0);
@@ -239,8 +248,9 @@ static TREE: Mutex<TreeState> = Mutex::new(TreeState {
 });
 
 // Live `shop_item` object tracking + ping-pong hash state for instant 60 FPS row label updates!
-const NUM_ROWS: usize = 33;
+const NUM_ROWS: usize = 35;
 const _: () = assert!(ROWS.len() == NUM_ROWS);
+const _: () = assert!(TXT_ROW_BASE_A + (NUM_ROWS as u32) <= TXT_ROW_BASE_B);
 
 #[derive(Clone, Copy)]
 struct LiveShopItem {
@@ -363,6 +373,14 @@ static LIVE_LIST_FIELD: AtomicUsize = AtomicUsize::new(0);
 static PROBE_EVENT_BUDGET: AtomicU32 = AtomicU32::new(6);
 static PROBE_REPLY_BUDGET: AtomicU32 = AtomicU32::new(6);
 static PROBE_LIST_BUDGET: AtomicU32 = AtomicU32::new(10);
+static LOG_INTERACT_BUDGET: AtomicU32 = AtomicU32::new(32);
+static PENDING_TOAST: Mutex<Option<(String, String)>> = Mutex::new(None);
+
+fn queue_toast(title: impl Into<String>, body: impl Into<String>) {
+    if let Ok(mut g) = PENDING_TOAST.lock() {
+        *g = Some((title.into(), body.into()));
+    }
+}
 
 static ROW_HASH: [AtomicU32; NUM_ROWS] = [const { AtomicU32::new(0) }; NUM_ROWS];
 static ROW_DIRTY: [AtomicBool; NUM_ROWS] = [const { AtomicBool::new(false) }; NUM_ROWS];
@@ -634,17 +652,25 @@ fn scan_and_capture(
     }
     if let Ok(mut items) = LIVE_ITEMS.try_lock() {
         let prev = items[ri];
-        let keep_list = if list_obj != 0 { list_obj } else { prev.list_obj };
-        let keep_idx = if list_index != u32::MAX { list_index } else { prev.list_index };
-        items[ri] = LiveShopItem {
-            root_hash,
-            is_object: true,
-            addr,
-            expected_hdr: hdr,
-            word_mask,
-            list_obj: keep_list,
-            list_index: keep_idx,
-        };
+        let prev_has_list = prev.addr != 0
+            && is_valid_ptr(prev.list_obj)
+            && prev.list_index != u32::MAX
+            && (!prev.is_object || read_safe::<u64>(prev.addr) == Some(prev.expected_hdr));
+        let new_has_list = is_valid_ptr(list_obj) && list_index != u32::MAX;
+        // Never let an unlinked/secondary struct scan overwrite a live `ItemSource` list element!
+        if !prev_has_list || new_has_list {
+            let keep_list = if new_has_list { list_obj } else { prev.list_obj };
+            let keep_idx = if new_has_list { list_index } else { prev.list_index };
+            items[ri] = LiveShopItem {
+                root_hash,
+                is_object: true,
+                addr,
+                expected_hdr: hdr,
+                word_mask,
+                list_obj: keep_list,
+                list_index: keep_idx,
+            };
+        }
     }
     if allow_write {
         let want_h = current_row_hash(ri);
@@ -925,6 +951,11 @@ fn rescan_shop_root_for_rows(ctx_hint: usize, trigger_redraw: bool) -> usize {
                             best_list_hits = sub_hits;
                             best_list_obj = p;
                             best_list_field = field_addr;
+                        }
+                        // Once we've captured a complete primary `ItemSource` list (`NUM_ROWS` direct hits),
+                        // stop walking secondary cached lists so `LIVE_ITEMS` stays locked to the live UI list.
+                        if best_list_hits >= NUM_ROWS {
+                            break;
                         }
                     }
                 }
@@ -1228,20 +1259,12 @@ fn flush_live_shop_redraw() {
                 }
             }
         }
-        if refreshed > 0 {
-            let list_field = LIVE_LIST_FIELD.load(Ordering::Acquire);
-            let list_obj = LIVE_LIST_OBJ.load(Ordering::Acquire);
-            if can_field && is_valid_ptr(list_field) {
-                let f: extern "win64" fn(u32, usize) =
-                    std::mem::transmute(b + RVA_UI_REFRESH_FIELD);
-                f(SHOP_ROOT, list_field);
-            }
-            if can_obj && is_valid_ptr(list_obj) {
-                let f: extern "win64" fn(u32, usize) =
-                    std::mem::transmute(b + RVA_UI_REFRESH_OBJECT);
-                f(SHOP_ROOT, list_obj);
-            }
-        }
+        // IMPORTANT: Do NOT call `RVA_UI_REFRESH_FIELD(SHOP_ROOT, list_field)` or
+        // `RVA_UI_REFRESH_OBJECT(SHOP_ROOT, list_obj)` on the whole `ItemSource` list!
+        // Whole-list invalidation forces Scaleform to rebind the entire list and snaps
+        // highlight/selection back to Row 0 (`Preset`) on every slider adjustment.
+        // Per-row `RVA_UI_REFRESH_FIELD` + `RVA_UI_REFRESH_OBJECT` + `RVA_UI_LIST_CHANGED(index)`
+        // updates ONLY the dirty row in-place while preserving selection & scroll position.
         unlock(b + RVA_NATIVES_LOCK_OBJ);
     }
     IN_OUR_REFRESH.with(|f| f.set(false));
@@ -1275,6 +1298,10 @@ static SESSION: Mutex<SessionState> = Mutex::new(SessionState {
     last_select_ms: 0,
     last_tab_switch_ms: 0,
     saved_notice_until: 0,
+    saved_notice_is_new: false,
+    saved_notice_text: None,
+    notice_was_active: false,
+    pending_delete_slug: None,
 });
 
 // XInput polling solely for Left/Right smooth D-Pad slider scrubbing while on our active Wardrobe tab.
@@ -1299,6 +1326,18 @@ struct XInputState {
 
 type FnXInputGetState = unsafe extern "system" fn(u32, *mut XInputState) -> u32;
 static XINPUT_GET_STATE: AtomicUsize = AtomicUsize::new(0);
+
+fn is_game_window_focused() -> bool {
+    unsafe {
+        let fg = GetForegroundWindow();
+        if fg.is_null() {
+            return true;
+        }
+        let mut pid = 0u32;
+        GetWindowThreadProcessId(fg, &mut pid);
+        pid == 0 || pid == GetCurrentProcessId()
+    }
+}
 
 fn poll_slider_lr() -> (bool, bool, bool) {
     let mut f_ptr = XINPUT_GET_STATE.load(Ordering::Acquire);
@@ -1325,25 +1364,36 @@ fn poll_slider_lr() -> (bool, bool, bool) {
     }
     const VK_A: i32 = 0x41;
     const VK_D: i32 = 0x44;
-    let kb_l = unsafe {
-        ((GetAsyncKeyState(VK_LEFT as i32) as u16 & 0x8000) != 0)
-            || ((GetAsyncKeyState(VK_A) as u16 & 0x8000) != 0)
-    };
-    let kb_r = unsafe {
-        ((GetAsyncKeyState(VK_RIGHT as i32) as u16 & 0x8000) != 0)
-            || ((GetAsyncKeyState(VK_D) as u16 & 0x8000) != 0)
-    };
-    let kb_fine = unsafe { (GetAsyncKeyState(VK_SHIFT as i32) as u16 & 0x8000) != 0 };
+    let focused_win = is_game_window_focused();
+    let kb_l = focused_win
+        && unsafe {
+            ((GetAsyncKeyState(VK_LEFT as i32) as u16 & 0x8000) != 0)
+                || ((GetAsyncKeyState(VK_A) as u16 & 0x8000) != 0)
+        };
+    let kb_r = focused_win
+        && unsafe {
+            ((GetAsyncKeyState(VK_RIGHT as i32) as u16 & 0x8000) != 0)
+                || ((GetAsyncKeyState(VK_D) as u16 & 0x8000) != 0)
+        };
+    let kb_fine = focused_win
+        && unsafe { (GetAsyncKeyState(VK_SHIFT as i32) as u16 & 0x8000) != 0 };
     let mut pad_l = false;
     let mut pad_r = false;
     let mut pad_fine = false;
     if f_ptr != 0 {
         let f: FnXInputGetState = unsafe { std::mem::transmute(f_ptr) };
-        let mut st = XInputState::default();
-        if unsafe { f(0, &mut st) } == 0 {
-            pad_l = (st.gamepad.buttons & 0x0004) != 0 || st.gamepad.thumb_lx < -14_000;
-            pad_r = (st.gamepad.buttons & 0x0008) != 0 || st.gamepad.thumb_lx > 14_000;
-            pad_fine = st.gamepad.left_trigger > 80;
+        for user_idx in 0..4u32 {
+            let mut st = XInputState::default();
+            if unsafe { f(user_idx, &mut st) } == 0 {
+                let lx = i32::from(st.gamepad.thumb_lx);
+                let ly = i32::from(st.gamepad.thumb_ly);
+                // Require clearly horizontal stick deflection so scrolling Up/Down never misfires Left/Right.
+                let horiz_stick = lx.abs() > 16_000 && lx.abs() * 2 > ly.abs() * 3;
+                pad_l = (st.gamepad.buttons & 0x0004) != 0 || (horiz_stick && lx < 0);
+                pad_r = (st.gamepad.buttons & 0x0008) != 0 || (horiz_stick && lx > 0);
+                pad_fine = st.gamepad.left_trigger > 80;
+                break;
+            }
         }
     }
     let l = kb_l || pad_l;
@@ -1352,6 +1402,20 @@ fn poll_slider_lr() -> (bool, bool, bool) {
         (false, false, kb_fine || pad_fine)
     } else {
         (l, r, kb_fine || pad_fine)
+    }
+}
+
+fn morph_bounds(id: &str, uncapped: bool) -> (f32, f32) {
+    if let Some(ch) = body_core::find_morph_channel(id) {
+        if uncapped {
+            (ch.ext_min, ch.ext_max)
+        } else {
+            (ch.std_min, ch.std_max)
+        }
+    } else if uncapped {
+        (-1.2, 2.2)
+    } else {
+        (-1.0, 1.0)
     }
 }
 
@@ -1379,18 +1443,57 @@ fn active_player_slot() -> CharacterSlot {
         .unwrap_or(CharacterSlot::Lucia)
 }
 
-fn format_row_label(row: WardrobeRowKind, slot: CharacterSlot, draft: &BodyPreset, saved_flash: bool) -> String {
-    let (mlo, mhi) = if draft.uncapped { (-1.2, 2.2) } else { (-0.6, 1.0) };
+struct LabelView {
+    slot: CharacterSlot,
+    selected_slug: Option<String>,
+    modified_sliders: bool,
+    saved_flash: bool,
+    saved_is_new: bool,
+    saved_text: Option<String>,
+    pending_delete_slug: Option<String>,
+}
+
+fn save_target_name(slot: CharacterSlot, selected_slug: Option<&str>, draft_name: &str) -> String {
+    if let Some(slug) = selected_slug {
+        if !slug.is_empty() && !state::is_starter_slug(slug) && !draft_name.trim().is_empty() {
+            return draft_name.to_owned();
+        }
+    }
+    format!("{} Custom", slot.display_name())
+}
+
+fn format_row_label(row: WardrobeRowKind, view: &LabelView, draft: &BodyPreset) -> String {
+    let slot = view.slot;
     // Never wrap text in `< ... >`: GTA 6's Scaleform text parser treats `<...>` as HTML/XML tags!
     match row {
         WardrobeRowKind::PresetCycle => {
-            if saved_flash {
+            if view.saved_flash {
                 format!("Preset: {} [SAVED]", draft.name)
+            } else if view.modified_sliders {
+                format!("Preset: {}* (L/R)", draft.name)
             } else {
                 format!("Preset: {} (L/R)", draft.name)
             }
         }
+        WardrobeRowKind::SaveNewPreset => {
+            if view.saved_flash && view.saved_is_new {
+                let nm = view.saved_text.as_deref().unwrap_or("New Preset");
+                format!("CREATED: {}!", nm)
+            } else {
+                format!("Save New Preset ({})", state::next_new_preset_name(slot))
+            }
+        }
+        WardrobeRowKind::SaveCurrentPreset => {
+            if view.saved_flash && !view.saved_is_new {
+                let nm = view.saved_text.as_deref().unwrap_or(slot.display_name());
+                format!("SAVED: {}!", nm)
+            } else {
+                let target = save_target_name(slot, view.selected_slug.as_deref(), &draft.name);
+                format!("Save Preset: {target}")
+            }
+        }
         WardrobeRowKind::Morph(id, name) => {
+            let (mlo, mhi) = morph_bounds(id, draft.uncapped);
             let v = draft.get_morph(id);
             format!("{name}: {} {:+.0}%", slider_bar(v, mlo, mhi), v * 100.0)
         }
@@ -1430,12 +1533,16 @@ fn format_row_label(row: WardrobeRowKind, slot: CharacterSlot, draft: &BodyPrese
         WardrobeRowKind::Uncapped => {
             format!("Uncapped Limits: {}", if draft.uncapped { "ON (Extreme)" } else { "OFF" })
         }
-        WardrobeRowKind::SaveAndAssign => {
-            if saved_flash {
-                format!("SAVED FOR {}!", slot.display_name().to_uppercase())
-            } else {
-                format!("Save & Auto-Load ({})", slot.display_name())
+        WardrobeRowKind::DeleteCustomPreset => {
+            if let Some(slug) = view.selected_slug.as_deref() {
+                if !slug.is_empty() && !state::is_starter_slug(slug) {
+                    if view.pending_delete_slug.as_deref() == Some(slug) {
+                        return format!("Confirm Delete {}? (Press A)", draft.name);
+                    }
+                    return format!("Delete Custom Preset: {}", draft.name);
+                }
             }
+            "Delete Custom Preset (Select Custom)".to_owned()
         }
         WardrobeRowKind::ResetAll => format!("Reset {} to Stock", slot.display_name()),
     }
@@ -1443,10 +1550,36 @@ fn format_row_label(row: WardrobeRowKind, slot: CharacterSlot, draft: &BodyPrese
 
 pub fn refresh_all_labels(now_ms: u64) {
     set_local_label(TXT_TAB_BODY, "Body Studio");
-    let (slot, saved_flash) = SESSION
+    let (on_body_tab, view) = SESSION
         .lock()
-        .map(|s| (s.active_slot, now_ms < s.saved_notice_until))
-        .unwrap_or((CharacterSlot::Lucia, false));
+        .map(|s| {
+            let saved_flash = now_ms < s.saved_notice_until;
+            (
+                s.on_body_tab,
+                LabelView {
+                    slot: s.active_slot,
+                    selected_slug: s.selected_slug.clone(),
+                    modified_sliders: s.modified_sliders,
+                    saved_flash,
+                    saved_is_new: s.saved_notice_is_new,
+                    saved_text: s.saved_notice_text.clone(),
+                    pending_delete_slug: s.pending_delete_slug.clone(),
+                },
+            )
+        })
+        .unwrap_or((
+            false,
+            LabelView {
+                slot: CharacterSlot::Lucia,
+                selected_slug: None,
+                modified_sliders: false,
+                saved_flash: false,
+                saved_is_new: false,
+                saved_text: None,
+                pending_delete_slug: None,
+            },
+        ));
+    let slot = view.slot;
     let draft = state::get_ingame_draft()
         .map(|(_, p)| p)
         .or_else(|| state::effective_preset(slot))
@@ -1464,15 +1597,18 @@ pub fn refresh_all_labels(now_ms: u64) {
 
     let mut any_changed = false;
     for (i, &row) in ROWS.iter().enumerate() {
-        let lbl = format_row_label(row, slot, &draft, saved_flash);
-        let cur_h = current_row_hash(i);
+        let lbl = format_row_label(row, &view, &draft);
         let ha = TXT_ROW_BASE_A + i as u32;
         let hb = TXT_ROW_BASE_B + i as u32;
 
-        if last_texts[i].is_empty() {
+        if !on_body_tab || last_texts[i].is_empty() {
+            // While `Body Studio` is NOT currently active on screen, update BOTH ping-pong slots
+            // silently and keep `ROW_HASH` pinned to `ha` (matching `CatalogNode.hash`) with zero
+            // pending redraw so opening `Body Studio` displays fresh labels immediately on frame 0!
             set_local_label(ha, &lbl);
             set_local_label(hb, &lbl);
             ROW_HASH[i].store(ha, Ordering::Release);
+            ROW_DIRTY[i].store(false, Ordering::Release);
             last_texts[i] = lbl;
         } else if last_texts[i] != lbl {
             // IMPORTANT: NEVER mutate `CatalogNode.hash` after injection! Keeping `CatalogNode.hash`
@@ -1480,6 +1616,7 @@ pub fn refresh_all_labels(now_ms: u64) {
             // -> `GET_CATALOG_ITEMS` lookup NEVER drops any row (like Row 0 Preset) when reopening
             // Wardrobe! Always update the inactive ping-pong slot FIRST, then flip `ROW_HASH[i]`,
             // AND keep `ha` synced so reopening Wardrobe always displays the latest label.
+            let cur_h = current_row_hash(i);
             let next_h = if cur_h == ha { hb } else { ha };
             set_local_label(next_h, &lbl);
             ROW_HASH[i].store(next_h, Ordering::Release);
@@ -1493,14 +1630,69 @@ pub fn refresh_all_labels(now_ms: u64) {
     }
     drop(last_texts);
 
-    if any_changed {
+    if on_body_tab && any_changed {
         NEED_SHOP_REDRAW.store(true, Ordering::Release);
+    } else if !on_body_tab {
+        NEED_SHOP_REDRAW.store(false, Ordering::Release);
+    }
+}
+
+fn sync_preset_cycle_idx(slug: &str) {
+    let list = state::preset_list_with_stock();
+    if let Some(pos) = list.iter().position(|(s, _)| s == slug) {
+        if let Ok(mut s) = SESSION.lock() {
+            s.preset_cycle_idx = pos;
+        }
+    }
+}
+
+/// Creates a brand-new numbered custom preset (`"<Character> Preset N"`) from the current sliders,
+/// adds it to the live preset list, selects it on Row 0, and assigns it to the active character.
+fn save_new_preset(now_ms: u64) {
+    let (slot, draft) = state::get_ingame_draft().unwrap_or_else(|| {
+        let sl = active_player_slot();
+        let d = state::effective_preset(sl).unwrap_or_else(|| {
+            BodyPreset::stock(
+                format!("{} Custom", sl.display_name()),
+                if sl.is_male() { BodyGender::Male } else { BodyGender::Female },
+            )
+        });
+        (sl, d)
+    });
+    match state::save_new_preset_and_assign(slot, &draft) {
+        Ok((slug, new_name)) => {
+            tracing::info!(
+                "vi_body [new_preset]: slot={} slug={slug:?} name={new_name:?}",
+                slot.display_name()
+            );
+            let mut updated = draft;
+            updated.name = new_name.clone();
+            state::set_ingame_draft(Some((slot, updated)));
+            if let Ok(mut s) = SESSION.lock() {
+                s.selected_slug = Some(slug.clone());
+                s.modified_sliders = false;
+                s.dirty_session = false;
+                s.pending_delete_slug = None;
+                s.saved_notice_until = now_ms.saturating_add(2500);
+                s.saved_notice_is_new = true;
+                s.saved_notice_text = Some(new_name.clone());
+                s.notice_was_active = true;
+            }
+            sync_preset_cycle_idx(&slug);
+            queue_toast(
+                "VI Body Studio",
+                format!("Created & equipped preset \"{new_name}\" for {}", slot.display_name()),
+            );
+        }
+        Err(e) => {
+            tracing::warn!("vi_body: failed to create new preset for {}: {e}", slot.display_name());
+        }
     }
 }
 
 /// Persists the current in-game Wardrobe draft cleanly to disk & assigns it as the character's
-/// auto-load preset without overwriting built-in presets when individual sliders were customized.
-fn commit_current_draft(now_ms: u64) {
+/// auto-load preset without overwriting built-in starter presets when sliders were customized.
+fn commit_current_draft(now_ms: u64, show_toast: bool) {
     let Some((slot, mut draft)) = state::get_ingame_draft() else {
         return;
     };
@@ -1511,10 +1703,18 @@ fn commit_current_draft(now_ms: u64) {
 
     if !modified_sliders {
         if let Some(slug) = selected_slug {
-            state::assign_preset_slug(slot, slug);
+            state::assign_preset_slug(slot, slug.clone());
+            let name = draft.name.clone();
             if let Ok(mut s) = SESSION.lock() {
                 s.dirty_session = false;
+                s.pending_delete_slug = None;
                 s.saved_notice_until = now_ms.saturating_add(2500);
+                s.saved_notice_is_new = false;
+                s.saved_notice_text = Some(name.clone());
+                s.notice_was_active = true;
+            }
+            if show_toast {
+                queue_toast("VI Body Studio", format!("Saved \"{name}\" for {}", slot.display_name()));
             }
             return;
         }
@@ -1524,34 +1724,127 @@ fn commit_current_draft(now_ms: u64) {
         state::assign_preset_slug(slot, String::new());
         if let Ok(mut s) = SESSION.lock() {
             s.selected_slug = Some(String::new());
+            s.preset_cycle_idx = 0;
             s.modified_sliders = false;
             s.dirty_session = false;
+            s.pending_delete_slug = None;
             s.saved_notice_until = now_ms.saturating_add(2500);
+            s.saved_notice_is_new = false;
+            s.saved_notice_text = Some("Vanilla Stock".to_owned());
+            s.notice_was_active = true;
+        }
+        if show_toast {
+            queue_toast("VI Body Studio", format!("Saved Vanilla Stock for {}", slot.display_name()));
         }
         return;
     }
 
-    // Customized individual sliders: save under `<Character> Custom` so built-in starter presets stay untouched!
-    let custom_name = format!("{} Custom", slot.display_name());
-    let custom_slug = body_core::slugify(&custom_name);
-    if selected_slug.as_deref() != Some(custom_slug.as_str()) {
-        draft.name = custom_name;
-    }
+    // Preserve active user-created custom preset name, or save under `<Character> Custom`
+    // so built-in starter presets always stay untouched!
+    let target_name = save_target_name(slot, selected_slug.as_deref(), &draft.name);
+    draft.name = target_name.clone();
     match state::save_and_assign_preset(slot, &draft) {
         Ok(slug) => {
-            tracing::info!("vi_body [saved]: slot={} custom_slug={slug:?}", slot.display_name());
+            tracing::info!(
+                "vi_body [saved]: slot={} custom_slug={slug:?} name={target_name:?}",
+                slot.display_name()
+            );
             state::set_ingame_draft(Some((slot, draft)));
             if let Ok(mut s) = SESSION.lock() {
-                s.selected_slug = Some(slug);
+                s.selected_slug = Some(slug.clone());
                 s.modified_sliders = false;
                 s.dirty_session = false;
+                s.pending_delete_slug = None;
                 s.saved_notice_until = now_ms.saturating_add(2500);
+                s.saved_notice_is_new = false;
+                s.saved_notice_text = Some(target_name.clone());
+                s.notice_was_active = true;
+            }
+            sync_preset_cycle_idx(&slug);
+            if show_toast {
+                queue_toast(
+                    "VI Body Studio",
+                    format!("Saved preset \"{target_name}\" for {}", slot.display_name()),
+                );
             }
         }
         Err(e) => {
             tracing::warn!("vi_body: failed to save custom preset for {}: {e}", slot.display_name());
         }
     }
+}
+
+fn delete_selected_custom_preset(now_ms: u64) {
+    let (slot, selected_slug, pending_slug) = SESSION
+        .lock()
+        .map(|s| (s.active_slot, s.selected_slug.clone(), s.pending_delete_slug.clone()))
+        .unwrap_or((CharacterSlot::Lucia, None, None));
+    let Some(slug) = selected_slug else { return };
+    if slug.is_empty() || state::is_starter_slug(&slug) {
+        return;
+    }
+    if pending_slug.as_deref() != Some(slug.as_str()) {
+        if let Ok(mut s) = SESSION.lock() {
+            s.pending_delete_slug = Some(slug);
+        }
+        refresh_all_labels(now_ms);
+        return;
+    }
+    let old_name = state::load_preset_by_slug(&slug)
+        .map(|p| p.name)
+        .unwrap_or_else(|| slug.clone());
+    match state::delete_custom_preset(&slug) {
+        Ok(true) => {
+            tracing::info!("vi_body [deleted]: slug={slug:?} name={old_name:?}");
+            let stock = BodyPreset::stock(
+                "Vanilla Stock",
+                if slot.is_male() { BodyGender::Male } else { BodyGender::Female },
+            );
+            state::set_ingame_draft(Some((slot, stock)));
+            if let Ok(mut s) = SESSION.lock() {
+                s.preset_cycle_idx = 0;
+                s.selected_slug = Some(String::new());
+                s.modified_sliders = false;
+                s.dirty_session = false;
+                s.pending_delete_slug = None;
+                s.saved_notice_until = 0;
+                s.notice_was_active = false;
+            }
+            queue_toast("VI Body Studio", format!("Deleted custom preset \"{old_name}\""));
+            refresh_all_labels(now_ms);
+        }
+        Ok(false) => {}
+        Err(e) => {
+            tracing::warn!("vi_body: failed to delete preset {slug:?}: {e}");
+        }
+    }
+}
+
+fn reset_to_stock(now_ms: u64) {
+    let slot = SESSION
+        .lock()
+        .map(|s| s.active_slot)
+        .unwrap_or_else(|_| active_player_slot());
+    let draft = BodyPreset::stock(
+        "Vanilla Stock",
+        if slot.is_male() { BodyGender::Male } else { BodyGender::Female },
+    );
+    if let Ok(mut s) = SESSION.lock() {
+        s.preset_cycle_idx = 0;
+        s.selected_slug = Some(String::new());
+        s.modified_sliders = false;
+        s.dirty_session = false;
+        s.pending_delete_slug = None;
+        s.saved_notice_until = now_ms.saturating_add(2500);
+        s.saved_notice_is_new = false;
+        s.saved_notice_text = Some("Vanilla Stock".to_owned());
+        s.notice_was_active = true;
+    }
+    state::set_ingame_draft(Some((slot, draft)));
+    state::assign_preset_slug(slot, String::new());
+    queue_toast("VI Body Studio", format!("Reset {} to Vanilla Stock", slot.display_name()));
+    tracing::info!("vi_body [reset]: slot={} reset to Vanilla Stock", slot.display_name());
+    refresh_all_labels(now_ms);
 }
 
 fn select_row(idx: usize, now_ms: u64) {
@@ -1564,19 +1857,34 @@ fn select_row(idx: usize, now_ms: u64) {
         }
         s.last_select_ms = now_ms;
     }
+    if LOG_INTERACT_BUDGET
+        .try_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_sub(1))
+        .is_ok()
+    {
+        tracing::info!("vi_body [select]: idx={idx} row={row:?}");
+    }
     match row {
-        WardrobeRowKind::Uncapped => {
-            step_row(idx, 1.0, false, now_ms);
-            commit_current_draft(now_ms);
+        WardrobeRowKind::SaveNewPreset => {
+            save_new_preset(now_ms);
             refresh_all_labels(now_ms);
         }
-        WardrobeRowKind::ResetAll => {
+        WardrobeRowKind::SaveCurrentPreset => {
+            commit_current_draft(now_ms, true);
+            refresh_all_labels(now_ms);
+        }
+        WardrobeRowKind::DeleteCustomPreset => {
+            delete_selected_custom_preset(now_ms);
+        }
+        WardrobeRowKind::Uncapped => {
             step_row(idx, 1.0, false, now_ms);
         }
-        // Pressing A / Enter on `Preset (< >)`, any slider row, or `Save & Auto-Load`
-        // immediately saves & applies your current body (never cycles your preset away!).
+        WardrobeRowKind::ResetAll => {
+            reset_to_stock(now_ms);
+        }
+        // Pressing A / Enter on `Preset` or any slider row saves & applies your current body
+        // without changing the highlighted row.
         _ => {
-            commit_current_draft(now_ms);
+            commit_current_draft(now_ms, true);
             refresh_all_labels(now_ms);
         }
     }
@@ -1584,6 +1892,17 @@ fn select_row(idx: usize, now_ms: u64) {
 
 fn step_row(idx: usize, dir: f32, fine: bool, now_ms: u64) {
     let Some(&row) = ROWS.get(idx) else { return };
+    // Action-only buttons require explicit Select (`A` / `Enter`) so bumping Left/Right never
+    // accidentally creates duplicate preset files, deletes a preset, or resets your sculpt.
+    if matches!(
+        row,
+        WardrobeRowKind::SaveNewPreset
+            | WardrobeRowKind::SaveCurrentPreset
+            | WardrobeRowKind::DeleteCustomPreset
+            | WardrobeRowKind::ResetAll
+    ) {
+        return;
+    }
     let (slot, mut draft) = state::get_ingame_draft().unwrap_or_else(|| {
         let sl = active_player_slot();
         let d = state::effective_preset(sl).unwrap_or_else(|| {
@@ -1594,6 +1913,13 @@ fn step_row(idx: usize, dir: f32, fine: bool, now_ms: u64) {
         });
         (sl, d)
     });
+
+    if LOG_INTERACT_BUDGET
+        .try_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_sub(1))
+        .is_ok()
+    {
+        tracing::info!("vi_body [step]: idx={idx} row={row:?} dir={dir:+.0} fine={fine}");
+    }
 
     let mut auto_assign_slug: Option<String> = None;
     match row {
@@ -1616,17 +1942,19 @@ fn step_row(idx: usize, dir: f32, fine: bool, now_ms: u64) {
                 s.selected_slug = Some(slug.clone());
                 s.modified_sliders = false;
                 s.dirty_session = false;
+                s.pending_delete_slug = None;
                 auto_assign_slug = Some(slug);
             }
         }
         WardrobeRowKind::Morph(id, _) => {
             let delta = if fine { 0.02 } else { 0.10 } * dir;
-            let (lo, hi) = if draft.uncapped { (-1.2, 2.2) } else { (-0.6, 1.0) };
+            let (lo, hi) = morph_bounds(id, draft.uncapped);
             let next = (draft.get_morph(id) + delta).clamp(lo, hi);
             draft.set_morph(id, next);
             if let Ok(mut s) = SESSION.lock() {
                 s.modified_sliders = true;
                 s.dirty_session = true;
+                s.pending_delete_slug = None;
             }
         }
         WardrobeRowKind::PenisLength => {
@@ -1635,6 +1963,7 @@ fn step_row(idx: usize, dir: f32, fine: bool, now_ms: u64) {
             if let Ok(mut s) = SESSION.lock() {
                 s.modified_sliders = true;
                 s.dirty_session = true;
+                s.pending_delete_slug = None;
             }
         }
         WardrobeRowKind::PenisGirth => {
@@ -1643,6 +1972,7 @@ fn step_row(idx: usize, dir: f32, fine: bool, now_ms: u64) {
             if let Ok(mut s) = SESSION.lock() {
                 s.modified_sliders = true;
                 s.dirty_session = true;
+                s.pending_delete_slug = None;
             }
         }
         WardrobeRowKind::PenisHead => {
@@ -1651,6 +1981,7 @@ fn step_row(idx: usize, dir: f32, fine: bool, now_ms: u64) {
             if let Ok(mut s) = SESSION.lock() {
                 s.modified_sliders = true;
                 s.dirty_session = true;
+                s.pending_delete_slug = None;
             }
         }
         WardrobeRowKind::ScrotumSize => {
@@ -1659,6 +1990,7 @@ fn step_row(idx: usize, dir: f32, fine: bool, now_ms: u64) {
             if let Ok(mut s) = SESSION.lock() {
                 s.modified_sliders = true;
                 s.dirty_session = true;
+                s.pending_delete_slug = None;
             }
         }
         WardrobeRowKind::BreastBone => {
@@ -1667,6 +1999,7 @@ fn step_row(idx: usize, dir: f32, fine: bool, now_ms: u64) {
             if let Ok(mut s) = SESSION.lock() {
                 s.modified_sliders = true;
                 s.dirty_session = true;
+                s.pending_delete_slug = None;
             }
         }
         WardrobeRowKind::ButtBone => {
@@ -1675,6 +2008,7 @@ fn step_row(idx: usize, dir: f32, fine: bool, now_ms: u64) {
             if let Ok(mut s) = SESSION.lock() {
                 s.modified_sliders = true;
                 s.dirty_session = true;
+                s.pending_delete_slug = None;
             }
         }
         WardrobeRowKind::WaistBone => {
@@ -1683,6 +2017,7 @@ fn step_row(idx: usize, dir: f32, fine: bool, now_ms: u64) {
             if let Ok(mut s) = SESSION.lock() {
                 s.modified_sliders = true;
                 s.dirty_session = true;
+                s.pending_delete_slug = None;
             }
         }
         WardrobeRowKind::ThighBone => {
@@ -1691,6 +2026,7 @@ fn step_row(idx: usize, dir: f32, fine: bool, now_ms: u64) {
             if let Ok(mut s) = SESSION.lock() {
                 s.modified_sliders = true;
                 s.dirty_session = true;
+                s.pending_delete_slug = None;
             }
         }
         WardrobeRowKind::NormalTier => {
@@ -1701,6 +2037,7 @@ fn step_row(idx: usize, dir: f32, fine: bool, now_ms: u64) {
             if let Ok(mut s) = SESSION.lock() {
                 s.modified_sliders = true;
                 s.dirty_session = true;
+                s.pending_delete_slug = None;
             }
         }
         WardrobeRowKind::Uncapped => {
@@ -1708,29 +2045,13 @@ fn step_row(idx: usize, dir: f32, fine: bool, now_ms: u64) {
             if let Ok(mut s) = SESSION.lock() {
                 s.modified_sliders = true;
                 s.dirty_session = true;
+                s.pending_delete_slug = None;
             }
         }
-        WardrobeRowKind::SaveAndAssign => {
-            state::set_ingame_draft(Some((slot, draft)));
-            commit_current_draft(now_ms);
-            refresh_all_labels(now_ms);
-            return;
-        }
-        WardrobeRowKind::ResetAll => {
-            draft = BodyPreset::stock(
-                "Vanilla Stock",
-                if slot.is_male() { BodyGender::Male } else { BodyGender::Female },
-            );
-            if let Ok(mut s) = SESSION.lock() {
-                s.preset_cycle_idx = 0;
-                s.selected_slug = Some(String::new());
-                s.modified_sliders = false;
-                s.dirty_session = false;
-                s.saved_notice_until = now_ms.saturating_add(2500);
-            }
-            auto_assign_slug = Some(String::new());
-            tracing::info!("vi_body [reset]: slot={} reset to Vanilla Stock (idx={idx})", slot.display_name());
-        }
+        WardrobeRowKind::SaveNewPreset
+        | WardrobeRowKind::SaveCurrentPreset
+        | WardrobeRowKind::DeleteCustomPreset
+        | WardrobeRowKind::ResetAll => return,
     }
 
     state::set_ingame_draft(Some((slot, draft)));
@@ -1761,6 +2082,7 @@ fn reset_single_row(idx: usize, now_ms: u64) {
     if let Ok(mut s) = SESSION.lock() {
         s.modified_sliders = true;
         s.dirty_session = true;
+        s.pending_delete_slug = None;
     }
     state::set_ingame_draft(Some((slot, draft)));
     refresh_all_labels(now_ms);
@@ -1773,13 +2095,15 @@ fn enter_body_tab(now_ms: u64) {
     let cycle_idx = list.iter().position(|(slug, _)| slug == &cur_slug).unwrap_or(0);
     let mut s = SESSION.lock().unwrap_or_else(|e| e.into_inner());
     if !s.on_body_tab {
-        s.on_body_tab = true;
         s.active_slot = slot;
         s.focused_idx = 0;
         s.preset_cycle_idx = cycle_idx;
         s.selected_slug = Some(cur_slug);
         s.modified_sliders = false;
         s.dirty_session = false;
+        s.saved_notice_until = 0;
+        s.notice_was_active = false;
+        s.pending_delete_slug = None;
         let draft = state::effective_preset(slot).unwrap_or_else(|| {
             BodyPreset::stock(
                 "Vanilla Stock",
@@ -1789,10 +2113,15 @@ fn enter_body_tab(now_ms: u64) {
         drop(s);
         IN_WARDROBE.store(true, Ordering::Release);
         state::set_ingame_draft(Some((slot, draft)));
+        // Update both ping-pong slots silently BEFORE `on_body_tab = true` so Scaleform reads
+        // fresh labels directly from `CatalogNode.hash` (`ha`) on frame 0 with zero spurious redraw!
         refresh_all_labels(now_ms);
+        if let Ok(mut s) = SESSION.lock() {
+            s.on_body_tab = true;
+        }
         wardrobe_naked::on_body_tab_entered(now_ms);
         // Schedule a one-shot safe `SHOP_ROOT` / `ItemSource` scan 220ms after entering
-        // `Body Studio` (once GTA 6 finishes populating the 33 subcategory row objects).
+        // `Body Studio` (once GTA 6 finishes populating the subcategory row objects).
         RESCAN_AFTER_MS.store(now_ms.saturating_add(220), Ordering::Release);
         tracing::info!("vi_body: entered native Wardrobe 'Body Studio' tab for {}", slot.display_name());
     }
@@ -1805,10 +2134,11 @@ fn leave_body_tab(reason: &str) {
             return;
         }
         s.on_body_tab = false;
+        s.pending_delete_slug = None;
         s.dirty_session
     };
     if should_commit {
-        commit_current_draft(crate::now_ms());
+        commit_current_draft(crate::now_ms(), false);
     }
     state::set_ingame_draft(None);
     tracing::info!("vi_body: left native Wardrobe 'Body Studio' tab ({reason}, committed={should_commit})");
@@ -1818,21 +2148,39 @@ fn leave_body_tab(reason: &str) {
 /// plus smooth hold-repeat Left/Right scrubbing (D-Pad, Left Stick, Arrow keys, or A/D) while
 /// the player is inside our native Wardrobe `"Body Studio"` tab.
 pub fn tick(now_ms: u64) {
-    let (in_wardrobe, cur_tab, on_tab, focused, prev_lr, hold_started, last_step) = match SESSION.lock() {
-        Ok(s) => (
-            s.in_wardrobe,
-            s.cur_tab,
-            s.on_body_tab,
-            s.focused_idx,
-            s.prev_lr,
-            s.hold_started_ms,
-            s.last_step_ms,
-        ),
-        Err(_) => return,
-    };
+    // Drain any queued save/delete/reset feed toast safely on the game script thread.
+    if let Some((title, body)) = PENDING_TOAST.try_lock().ok().and_then(|mut g| g.take()) {
+        unsafe {
+            let _ = rva::post_feed_toast(&title, &body, 3.0);
+        }
+    }
+
+    let (in_wardrobe, cur_tab, on_tab, focused, prev_lr, hold_started, last_step, notice_expired) =
+        match SESSION.lock() {
+            Ok(mut s) => {
+                let expired = s.notice_was_active && now_ms >= s.saved_notice_until;
+                if expired {
+                    s.notice_was_active = false;
+                }
+                (
+                    s.in_wardrobe,
+                    s.cur_tab,
+                    s.on_body_tab,
+                    s.focused_idx,
+                    s.prev_lr,
+                    s.hold_started_ms,
+                    s.last_step_ms,
+                    expired,
+                )
+            }
+            Err(_) => return,
+        };
     wardrobe_naked::tick(now_ms, in_wardrobe, cur_tab, on_tab);
     if !on_tab {
         return;
+    }
+    if notice_expired {
+        refresh_all_labels(now_ms);
     }
     let rescan_at = RESCAN_AFTER_MS.load(Ordering::Acquire);
     if rescan_at != 0 && now_ms >= rescan_at {
@@ -2189,8 +2537,8 @@ unsafe extern "win64" fn hook_cat_subcats(catalog: u32, path_arr: usize, flags: 
                 s.cur_tab = 0;
                 s.active_slot = active_player_slot();
             }
-            refresh_all_labels(now);
             leave_body_tab("wardrobe opened");
+            refresh_all_labels(now);
             wardrobe_naked::on_wardrobe_preloaded();
         } else if count == 2 && elems[0] == NODE_WARDROBE && elems[1] == TXT_TAB_BODY {
             let from_switch = SESSION
@@ -2199,8 +2547,15 @@ unsafe extern "win64" fn hook_cat_subcats(catalog: u32, path_arr: usize, flags: 
             if from_switch {
                 enter_body_tab(now);
             }
-        } else if count >= 2 && elems[0] == NODE_WARDROBE && elems[1] != TXT_TAB_BODY {
-            leave_body_tab("other wardrobe tab queried");
+        } else if count == 2 && elems[0] == NODE_WARDROBE && elems[1] != TXT_TAB_BODY {
+            let from_switch = SESSION
+                .lock()
+                .is_ok_and(|s| s.in_wardrobe && now.saturating_sub(s.last_tab_switch_ms) <= 250);
+            if from_switch {
+                leave_body_tab("other wardrobe tab queried");
+            }
+        } else if count >= 3 && elems[0] == NODE_WARDROBE && elems[1] != TXT_TAB_BODY {
+            leave_body_tab("other wardrobe subcategory queried");
         }
     } else if catalog != CAT_WARDROBE {
         if !SESSION.lock().is_ok_and(|s| s.on_body_tab) {
@@ -2303,8 +2658,29 @@ unsafe extern "win64" fn hook_ui_push_event(mgr: usize, channel: u32, ev_ptr: *c
                     EV_ITEM_FOCUSED if ev[2] != TAB_GROUP_ID => {
                         let idx = ev[1] as usize;
                         if idx < ROWS.len() {
+                            let mut cleared_delete = false;
+                            let mut changed = false;
                             if let Ok(mut s) = SESSION.lock() {
-                                s.focused_idx = idx;
+                                if s.focused_idx != idx {
+                                    s.focused_idx = idx;
+                                    changed = true;
+                                }
+                                if !matches!(ROWS[idx], WardrobeRowKind::DeleteCustomPreset)
+                                    && s.pending_delete_slug.is_some()
+                                {
+                                    s.pending_delete_slug = None;
+                                    cleared_delete = true;
+                                }
+                            }
+                            if changed
+                                && LOG_INTERACT_BUDGET
+                                    .try_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_sub(1))
+                                    .is_ok()
+                            {
+                                tracing::info!("vi_body [focus]: idx={idx} row={:?}", ROWS[idx]);
+                            }
+                            if cleared_delete {
+                                refresh_all_labels(now);
                             }
                         }
                     }
@@ -2336,9 +2712,9 @@ unsafe extern "win64" fn hook_ui_push_event(mgr: usize, channel: u32, ev_ptr: *c
                         return;
                     }
                     EV_SCREEN_HOTKEY | EV_HOTKEY_ACTION if is_option(ev[1]) || is_option(ev[2]) => {
-                        // Quick Save & Auto-Load Preset!
-                        let save_idx = ROWS.len().saturating_sub(2);
-                        step_row(save_idx, 1.0, false, now);
+                        // Quick Save & Auto-Load Preset (`X` / Option button)!
+                        commit_current_draft(now, true);
+                        refresh_all_labels(now);
                         return;
                     }
                     EV_SCREEN_HOTKEY | EV_HOTKEY_ACTION if is_extra_option(ev[1]) || is_extra_option(ev[2]) => {

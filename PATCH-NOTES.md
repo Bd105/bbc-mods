@@ -1,3 +1,18 @@
+## BBC Mods v0.7.23 + BBC Mod Manager v0.3.23 — Patch Notes
+
+### VI CBBE v1.0.2 (`vi_body.dll` — Wardrobe Slider Focus Fix & In-Menu Custom Preset Creation)
+- **Fixed Wardrobe `BODY STUDIO` Slider Focus Snap-Back:**
+  - Removed the whole-list `ItemSource` refresh (`RVA_UI_REFRESH_FIELD` / `RVA_UI_REFRESH_OBJECT` on the entire list) that caused Scaleform to snap highlight/selection back to Row 0 (`Preset`) whenever adjusting a body slider. Dirty rows now update strictly in-place via per-row refresh + `RVA_UI_LIST_CHANGED(index)`.
+  - Locked live row capture onto the primary `ItemSource` list, silenced pre-entry label updates so opening `BODY STUDIO` has zero spurious redraw burst, gated background catalog scans against accidental tab exits, and expanded XInput polling to controller slots `0..4` with horizontal-dominant Left Stick filtering.
+- **Native In-Menu Save / Create / Delete Preset Buttons:**
+  - Added **`Save New Preset (<Character> Preset N)`** (Row 1) and **`Save Preset: <TargetName>`** (Row 2) right at the top of Wardrobe → `BODY STUDIO`, plus **`Delete Custom Preset`** (2-press confirm, custom presets only) at the bottom and **`Save as New Preset`** inside Pause Menu → `Mod Settings` → `Body Studio`.
+  - Newly created presets are saved immediately to `mods\body_studio\presets\`, added & selected in the live preset list, auto-assigned to the active character, and confirmed with both row label flash and a native GTA 6 feed toast.
+
+### Custom Radio Updates (Merged on `main`)
+- Native scripted conversation ducking during phone calls (Fixes #26), plus community PRs #19, #22, #23, #24, and #25 (Windows output device selection, remember volume, sequential/shuffle/repeat-one local playback modes, resume local track bookmarks, and Proton decoder improvements).
+
+---
+
 ## BBC Mods v0.7.22 + BBC Mod Manager v0.3.22 — Patch Notes
 
 ### VI CBBE v1.0.1 (`vi_body.dll` — Standalone Nude Anatomy Fix)

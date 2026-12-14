@@ -243,6 +243,33 @@ pub fn get_ingame_draft() -> Option<(CharacterSlot, BodyPreset)> {
     })
 }
 
+/// Returns `true` if `slug` is one of the built-in starter presets shipped with VICBBE.
+pub fn is_starter_slug(slug: &str) -> bool {
+    if slug.is_empty() {
+        return true;
+    }
+    body_core::builtin_starter_presets()
+        .iter()
+        .any(|(s, _)| s == slug)
+}
+
+/// Computes the next unused numbered custom preset name for `slot`
+/// (e.g. `"Lucia Preset 1"`, `"Lucia Preset 2"`, ...).
+pub fn next_new_preset_name(slot: CharacterSlot) -> String {
+    let prefix = format!("{} Preset", slot.display_name());
+    if let Some(m) = STATE.get() {
+        let st = m.lock().unwrap_or_else(|e| e.into_inner());
+        for n in 1..=999u32 {
+            let candidate = format!("{prefix} {n}");
+            let slug = body_core::slugify(&candidate);
+            if !st.presets.contains_key(&slug) {
+                return candidate;
+            }
+        }
+    }
+    format!("{prefix} 1")
+}
+
 /// Saves `preset` under `<slug>.json`, assigns it to `slot` as its auto-load preset,
 /// and clears any temporary draft override.
 pub fn save_and_assign_preset(slot: CharacterSlot, preset: &BodyPreset) -> Result<String, String> {
@@ -257,4 +284,76 @@ pub fn save_and_assign_preset(slot: CharacterSlot, preset: &BodyPreset) -> Resul
     drop(st);
     bump_generation();
     Ok(slug)
+}
+
+/// Creates a brand-new numbered custom preset (`"<Character> Preset N"`) from `preset`,
+/// writes it to `mods/body_studio/presets/<slug>.json`, adds it to the live preset list,
+/// and assigns it as `slot`'s auto-load preset. Returns `(slug, display_name)`.
+pub fn save_new_preset_and_assign(
+    slot: CharacterSlot,
+    preset: &BodyPreset,
+) -> Result<(String, String), String> {
+    let m = STATE.get().ok_or_else(|| "state not initialized".to_owned())?;
+    let mut st = m.lock().unwrap_or_else(|e| e.into_inner());
+    let prefix = format!("{} Preset", slot.display_name());
+    let mut new_name = format!("{prefix} 1");
+    for n in 1..=999u32 {
+        let candidate = format!("{prefix} {n}");
+        let cand_slug = body_core::slugify(&candidate);
+        if !st.presets.contains_key(&cand_slug) {
+            new_name = candidate;
+            break;
+        }
+    }
+    let slug = body_core::slugify(&new_name);
+    let mut to_save = preset.clone();
+    to_save.name = new_name.clone();
+    to_save.author = "Custom (In-Game)".to_owned();
+    to_save.gender = if slot.is_male() {
+        body_core::BodyGender::Universal
+    } else {
+        body_core::BodyGender::Female
+    };
+    if to_save.description.trim().is_empty()
+        || to_save.description.starts_with("Neutral baseline")
+    {
+        to_save.description = format!("Custom body preset created in-game for {}.", slot.display_name());
+    }
+    st.store.save_preset(&slug, &to_save)?;
+    st.presets.insert(slug.clone(), to_save);
+    st.assignments.set_preset(slot, slug.clone());
+    st.store.save_assignments(&st.assignments)?;
+    st.last_fingerprint = st.store.fingerprint();
+    drop(st);
+    bump_generation();
+    Ok((slug, new_name))
+}
+
+/// Deletes a user-created custom preset from disk & memory (never deletes built-in starters).
+/// Any character assigned to `slug` is cleanly reset to Vanilla Stock (`""`).
+pub fn delete_custom_preset(slug: &str) -> Result<bool, String> {
+    if slug.is_empty() || is_starter_slug(slug) {
+        return Ok(false);
+    }
+    let m = STATE.get().ok_or_else(|| "state not initialized".to_owned())?;
+    let mut st = m.lock().unwrap_or_else(|e| e.into_inner());
+    if !st.presets.contains_key(slug) {
+        return Ok(false);
+    }
+    st.store.delete_preset(slug)?;
+    st.presets.remove(slug);
+    let mut assignments_changed = false;
+    for slot in CharacterSlot::ALL {
+        if st.assignments.preset_for(slot) == slug {
+            st.assignments.set_preset(slot, String::new());
+            assignments_changed = true;
+        }
+    }
+    if assignments_changed {
+        let _ = st.store.save_assignments(&st.assignments);
+    }
+    st.last_fingerprint = st.store.fingerprint();
+    drop(st);
+    bump_generation();
+    Ok(true)
 }

@@ -1,5 +1,5 @@
 {
-  "version": "0.7.21",
+  "version": "0.7.23",
   "base": "LARP & VODKA (Universal)",
   "package": null,
   "previous": [],
@@ -157,10 +157,10 @@
     {
       "id": "vi-body",
       "name": "VI CBBE — Body Studio & Naked Wardrobe (Women Only)",
-      "version": "1.0.1",
+      "version": "1.0.2",
       "tag": "BODY",
       "always_on": false,
-      "description": "WOMEN ONLY EDITION (Lucia, Mandy & Vicki — Jason support coming later; standalone repo: github.com/fxceless/VICBBE). Adds a native BODY STUDIO tab directly inside GTA 6's Safehouse Wardrobe with real-time 3D body sliders, instant live preset cycling, sculpted skin normals, and a native Naked option right under OUTFITS (strips all 42 clothes, underwear, footwear, hats & jewelry with built-in standalone pack streaming + genital whitelisting for Lucia, Mandy & Vicki's exact nipples, areolas, and vaginas — stays naked in Body Studio and on exit). Apply the 1-click Mandy Areola Patch below once for Mandy's matching chest areolas (required for both VI CBBE and VISF). Includes a 7-preset female starter pack plus VI-Body-Preset-Installer.exe to drag & drop any Skyrim CBBE / 3BA / BHUNP / UNP / OBody .xml or .zip preset without overwriting your existing presets.",
+      "description": "WOMEN ONLY EDITION (Lucia, Mandy & Vicki — Jason support coming later; standalone repo: github.com/fxceless/VICBBE). Adds a native BODY STUDIO tab directly inside GTA 6's Safehouse Wardrobe with real-time 3D body sliders (in-place redraw without losing slider focus), instant live preset cycling, in-menu Save New Preset / Save Preset / Delete Custom Preset buttons, sculpted skin normals, and a native Naked option right under OUTFITS (strips all 42 clothes, underwear, footwear, hats & jewelry with built-in standalone pack streaming + genital whitelisting for Lucia, Mandy & Vicki's exact nipples, areolas, and vaginas — stays naked in Body Studio and on exit). Apply the 1-click Mandy Areola Patch below once for Mandy's matching chest areolas (required for both VI CBBE and VISF). Includes a 7-preset female starter pack plus VI-Body-Preset-Installer.exe to drag & drop any Skyrim CBBE / 3BA / BHUNP / UNP / OBody .xml or .zip preset without overwriting your existing presets.",
       "switches": [
         {
           "key": "vi_body.enabled",
