@@ -5,6 +5,7 @@
 
 pub mod audio;
 pub mod config;
+pub mod decoder;
 pub mod feed;
 pub mod game_bridge;
 pub mod icons;
@@ -17,6 +18,7 @@ pub mod radio;
 pub mod sdk;
 pub mod spotify_api;
 pub mod spotify_smtc;
+pub mod station_icons;
 pub mod streams;
 pub mod text_names;
 pub mod tile_store;

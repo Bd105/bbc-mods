@@ -19,6 +19,7 @@ use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 
 use crate::config::StationKind;
+use crate::native_stations::MAX_NATIVE_STATIONS;
 use crate::sdk;
 
 pub const ICON_SIZE: u32 = 128;
@@ -47,6 +48,18 @@ pub const PLAYER_ART_IDS: [u64; 16] = [
     0xBEBE_0001_0000_001E,
     0xBEBE_0001_0000_001F,
 ];
+
+/// Per-station ids for stations with their own `icon = ...` (`station_icons.rs`): two banks of one id per
+/// native station slot (bank `b`, station `i` -> `STATION_ICON_IDS[b * MAX_NATIVE_STATIONS + i]`).
+pub const STATION_ICON_IDS: [u64; 2 * MAX_NATIVE_STATIONS] = {
+    let mut out = [0u64; 2 * MAX_NATIVE_STATIONS];
+    let mut i = 0;
+    while i < out.len() {
+        out[i] = 0xBEBE_0001_0001_0000 + i as u64;
+        i += 1;
+    }
+    out
+};
 
 // Verified RVAs (build 1.0.2.1).
 const RVA_FIND_TILED_TEX: usize = 0x04F6_6960;
@@ -100,8 +113,23 @@ pub fn icon_id_for_kind(kind: &StationKind) -> u64 {
     }
 }
 
+/// Icon id of station `idx` (0-based): its own id when it has an `icon = ...`, else the shared per-kind icon.
+pub fn icon_id_for_station(idx: usize, kind: &StationKind) -> u64 {
+    if idx < MAX_NATIVE_STATIONS && crate::station_icons::has_icon(idx) {
+        STATION_ICON_IDS[crate::station_icons::bank() * MAX_NATIVE_STATIONS + idx]
+    } else {
+        icon_id_for_kind(kind)
+    }
+}
+
+fn station_index_of_icon_id(id: u64) -> Option<usize> {
+    STATION_ICON_IDS.iter().position(|&s| s == id).map(|k| k % MAX_NATIVE_STATIONS)
+}
+
 pub fn is_custom_icon_id(id: u64) -> bool {
-    matches!(id, YOUTUBE_ICON_ID | SPOTIFY_ICON_ID | CUSTOM_ICON_ID) || PLAYER_ART_IDS.contains(&id)
+    matches!(id, YOUTUBE_ICON_ID | SPOTIFY_ICON_ID | CUSTOM_ICON_ID)
+        || PLAYER_ART_IDS.contains(&id)
+        || STATION_ICON_IDS.contains(&id)
 }
 
 /// Records a real visible stock station's `TiledTextureId` so `FindTiledTexture` streaming/sizing
@@ -116,8 +144,8 @@ pub fn icons_ready() -> bool {
     HAVE_RAW_IMAGE_CREATE.load(Ordering::Acquire) && TEMPLATE_ICON_ID.load(Ordering::Acquire) != 0
 }
 
-const CUSTOM_ICON_IDS: [u64; 3 + PLAYER_ART_IDS.len()] = {
-    let mut out = [0u64; 3 + PLAYER_ART_IDS.len()];
+const CUSTOM_ICON_IDS: [u64; 3 + PLAYER_ART_IDS.len() + STATION_ICON_IDS.len()] = {
+    let mut out = [0u64; 3 + PLAYER_ART_IDS.len() + STATION_ICON_IDS.len()];
     out[0] = YOUTUBE_ICON_ID;
     out[1] = SPOTIFY_ICON_ID;
     out[2] = CUSTOM_ICON_ID;
@@ -125,6 +153,11 @@ const CUSTOM_ICON_IDS: [u64; 3 + PLAYER_ART_IDS.len()] = {
     while i < PLAYER_ART_IDS.len() {
         out[3 + i] = PLAYER_ART_IDS[i];
         i += 1;
+    }
+    let mut j = 0;
+    while j < STATION_ICON_IDS.len() {
+        out[3 + PLAYER_ART_IDS.len() + j] = STATION_ICON_IDS[j];
+        j += 1;
     }
     out
 };
@@ -270,7 +303,18 @@ unsafe extern "win64" fn hook_load_tiled_image(
             } else {
                 None
             };
-            let (pixels, tag): (&[u8], &str) = match tiled_id {
+            let station_idx = station_index_of_icon_id(tiled_id);
+            let own = station_idx.and_then(crate::station_icons::pixels);
+            // A station icon that isn't loaded (yet / failed) shows its kind's built-in icon.
+            let tiled_id = match (station_idx, &own) {
+                (Some(i), None) => crate::radio::configured_stations_summary()
+                    .get(i)
+                    .map_or(CUSTOM_ICON_ID, |(_, k)| icon_id_for_kind(k)),
+                _ => tiled_id,
+            };
+            let (pixels, tag): (&[u8], &str) = match (own.as_deref(), tiled_id) {
+                (Some(px), _) => (&px[..], "station"),
+                (None, tiled_id) => match tiled_id {
                 YOUTUBE_ICON_ID => (&a.youtube[..], "YouTube"),
                 SPOTIFY_ICON_ID => match art.as_deref() {
                     Some(pixels) if pixels.len() == (ICON_SIZE * ICON_SIZE * 4) as usize => {
@@ -279,6 +323,7 @@ unsafe extern "win64" fn hook_load_tiled_image(
                     _ => (&a.spotify[..], "Spotify"),
                 },
                 _ => (&a.custom[..], "CustomRadio"),
+                },
             };
             let img = unsafe { create_scaleform_raw_image(tex_mgr, pixels) };
             if img != 0 {
@@ -300,13 +345,16 @@ unsafe extern "win64" fn hook_load_tiled_image(
 /// icon) with the track, progress and buttons (`player_art.rs`).
 unsafe fn serve_player_art(tex_mgr: usize) -> usize {
     let a = atlas();
+    let active = crate::radio::active_station().wrapping_sub(1);
+    let own = crate::station_icons::pixels(active);
     let kind = crate::radio::configured_stations_summary()
-        .get(crate::radio::active_station().wrapping_sub(1))
+        .get(active)
         .map(|(_, k)| icon_id_for_kind(k))
         .unwrap_or(CUSTOM_ICON_ID);
-    let icon: &[u8] = match kind {
-        YOUTUBE_ICON_ID => &a.youtube,
-        SPOTIFY_ICON_ID => &a.spotify,
+    let icon: &[u8] = match (own.as_deref(), kind) {
+        (Some(px), _) => px,
+        (None, YOUTUBE_ICON_ID) => &a.youtube,
+        (None, SPOTIFY_ICON_ID) => &a.spotify,
         _ => &a.custom,
     };
     let big = if crate::radio::is_spotify_selected() { crate::spotify_smtc::album_art_cover() } else { None };

@@ -2,15 +2,18 @@
 //!
 //! Opens the stream via WinHTTP with `Icy-MetaData: 1`, parses `icy-metaint` and `icy-name` headers, strips
 //! out-of-band ICY metadata blocks (`StreamTitle='Artist - Title';`) to update GTA 6's Radio Wheel live, and
-//! feeds the clean audio byte stream into `ffmpeg.exe` -> WASAPI (or falls back to direct Media Foundation URL
-//! streaming if `ffmpeg.exe` is not installed).
+//! feeds the clean audio byte stream into `ffmpeg.exe` -> WASAPI, or — if `ffmpeg.exe` is not installed — into the
+//! built-in `symphonia` decoder (MP3 / AAC / OGG Vorbis; works under Wine/Proton), with Media Foundation as last resort.
 
 use std::io::{Read, Write};
 use std::os::windows::process::CommandExt;
 use std::path::Path;
-use std::process::{Command, Stdio};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
+use std::thread::JoinHandle;
+
+use symphonia::core::io::{MediaSource, ReadOnlySource};
 
 use windows::Win32::Networking::WinHttp::{
     WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_ADDREQ_FLAG_ADD, WINHTTP_FLAG_SECURE,
@@ -21,9 +24,13 @@ use windows::Win32::Networking::WinHttp::{
 use windows::core::PCWSTR;
 
 use crate::audio::{NowPlaying, PcmRing, decode_with_media_foundation};
+use crate::decoder::{AdtsNormalizer, DecodeError, byte_pipe, decode_with_symphonia, is_adts_mime};
 use crate::util::{parse_url, to_wide};
+use crate::wheel;
 
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+/// Max pending 8 KiB network chunks buffered ahead of the built-in stream decoder.
+const STREAM_PIPE_CHUNKS: usize = 64;
 
 /// Parses `StreamTitle='Artist - Song Title';StreamUrl='...';` from an ICY metadata block.
 pub fn parse_icy_stream_title(meta_bytes: &[u8]) -> Option<(String, String)> {
@@ -85,15 +92,8 @@ pub fn stream_internet_radio(
         np.dur_ms = 0;
         np.playing = true;
         np.skippable = false;
+        wheel::update_dynamic_labels(&np);
     }
-
-    // If ffmpeg is unavailable, fall back directly to Media Foundation URL streaming (no ICY metadata stripping).
-    let Some(ffmpeg_path) = ffmpeg else {
-        let dur = std::sync::atomic::AtomicU64::new(0);
-        let seek = std::sync::atomic::AtomicU64::new(0);
-        let _ = decode_with_media_foundation(url, 0, ring, my_gen, stop, &dur, &seek);
-        return Ok(());
-    };
 
     let parsed = parse_url(url).ok_or_else(|| format!("invalid stream URL: {url}"))?;
     let ua = to_wide("GTA6-CustomRadio/1.0");
@@ -154,9 +154,124 @@ pub fn stream_internet_radio(
             let mut np = now_playing.lock().unwrap_or_else(|e| e.into_inner());
             np.title = "Live Broadcast".to_string();
             np.artist = icy_name;
+            wheel::update_dynamic_labels(&np);
         }
 
-        // Spawn ffmpeg reading clean stripped audio bytes on stdin and outputting 48 kHz stereo f32le PCM on stdout.
+        let content_type = query_custom_header(req, "Content-Type");
+        let decoder = match ffmpeg {
+            Some(ff) => StreamDecoder::ffmpeg(ff, ring, my_gen, stop),
+            None => Ok(StreamDecoder::native(content_type.as_deref(), ring, my_gen, stop)),
+        };
+        let mut decoder = match decoder {
+            Ok(d) => d,
+            Err(e) => {
+                let _ = WinHttpCloseHandle(req);
+                let _ = WinHttpCloseHandle(connect);
+                let _ = WinHttpCloseHandle(session);
+                return Err(e);
+            }
+        };
+
+        // Main loop: read WinHTTP -> strip ICY metadata if `metaint > 0` -> write audio to the decoder.
+        let mut chunk = [0u8; 8192];
+        let mut audio_left = metaint;
+        let mut meta_rem: usize = 0;
+        let mut expecting_meta_len = false;
+        let mut meta_buf: Vec<u8> = Vec::with_capacity(512);
+
+        while !stop.load(Ordering::Acquire) && ring.generation() == my_gen {
+            let mut avail: u32 = 0;
+            if WinHttpQueryDataAvailable(req, &mut avail).is_err() || avail == 0 {
+                break;
+            }
+            let want = (avail as usize).min(chunk.len()) as u32;
+            let mut got: u32 = 0;
+            if WinHttpReadData(req, chunk.as_mut_ptr() as *mut std::ffi::c_void, want, &mut got).is_err() || got == 0 {
+                break;
+            }
+            let data = &chunk[..got as usize];
+
+            if metaint == 0 {
+                if decoder.write_all(data).is_err() {
+                    break;
+                }
+                continue;
+            }
+
+            let mut idx = 0;
+            while idx < data.len() {
+                if expecting_meta_len {
+                    meta_rem = (data[idx] as usize) * 16;
+                    expecting_meta_len = false;
+                    meta_buf.clear();
+                    idx += 1;
+                    if meta_rem == 0 {
+                        audio_left = metaint;
+                    }
+                } else if meta_rem > 0 {
+                    let take = (data.len() - idx).min(meta_rem);
+                    meta_buf.extend_from_slice(&data[idx..idx + take]);
+                    idx += take;
+                    meta_rem -= take;
+                    if meta_rem == 0 {
+                        if let Some((artist, song)) = parse_icy_stream_title(&meta_buf) {
+                            let mut np = now_playing.lock().unwrap_or_else(|e| e.into_inner());
+                            np.artist = artist;
+                            np.title = song;
+                            wheel::update_dynamic_labels(&np);
+                        }
+                        audio_left = metaint;
+                    }
+                } else {
+                    let take = (data.len() - idx).min(audio_left);
+                    if decoder.write_all(&data[idx..idx + take]).is_err() {
+                        break;
+                    }
+                    idx += take;
+                    audio_left -= take;
+                    if audio_left == 0 {
+                        expecting_meta_len = true;
+                    }
+                }
+            }
+        }
+
+        let native_result = decoder.finish();
+        let _ = WinHttpCloseHandle(req);
+        let _ = WinHttpCloseHandle(connect);
+        let _ = WinHttpCloseHandle(session);
+
+        if stop.load(Ordering::Acquire) || ring.generation() != my_gen {
+            // Tuned away: an aborted probe / decode is not a format problem.
+            return Ok(());
+        }
+        match native_result {
+            Some(Err(DecodeError::Unsupported(e))) => {
+                // e.g. Opus / HE-AAC v2 streams: last resort is Media Foundation (usually unavailable under Wine/Proton).
+                tracing::warn!("custom-radio stream: built-in decoder can't play {url} ({e}), trying Media Foundation");
+                let dur = AtomicU64::new(0);
+                let seek = AtomicU64::new(0);
+                decode_with_media_foundation(url, 0, ring, my_gen, stop, &dur, &seek).map(|_| ()).map_err(|mf| {
+                    format!("stream format not supported ({e}); Media Foundation: {mf}. Put ffmpeg.exe in custom-radios\\tools\\")
+                })
+            }
+            Some(Err(DecodeError::Failed(e))) => Err(format!("stream decode: {e}")),
+            _ => Ok(()),
+        }
+    }
+}
+
+/// Destination for the raw (ICY-stripped) stream bytes: an `ffmpeg.exe` child or the built-in decoder thread.
+struct StreamDecoder {
+    writer: Option<Box<dyn Write + Send>>,
+    child: Option<Child>,
+    pump: Option<JoinHandle<()>>,
+    native: Option<JoinHandle<Result<bool, DecodeError>>>,
+}
+
+impl StreamDecoder {
+    /// Spawns ffmpeg reading audio bytes on stdin and writing 48 kHz stereo f32le PCM on stdout into `ring`.
+    fn ffmpeg(ffmpeg_path: &Path, ring: &Arc<PcmRing>, my_gen: u32, stop: &Arc<AtomicBool>) -> Result<Self, String> {
         let mut child = Command::new(ffmpeg_path)
             .creation_flags(CREATE_NO_WINDOW)
             .args([
@@ -170,10 +285,12 @@ pub fn stream_internet_radio(
             .spawn()
             .map_err(|e| format!("spawn ffmpeg for stream: {e}"))?;
 
-        let mut ff_in = child.stdin.take().ok_or("ffmpeg stdin missing")?;
-        let mut ff_out = child.stdout.take().ok_or("ffmpeg stdout missing")?;
+        let (Some(ff_in), Some(mut ff_out)) = (child.stdin.take(), child.stdout.take()) else {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err("ffmpeg stdio missing".into());
+        };
 
-        // Background pump thread: ffmpeg stdout -> WASAPI PcmRing.
         let ring_c = Arc::clone(ring);
         let stop_c = Arc::clone(stop);
         let pump = std::thread::Builder::new().name("custom-radio-stream-pcm".into()).spawn(move || {
@@ -216,79 +333,67 @@ pub fn stream_internet_radio(
             }
         });
 
-        // Main loop: read WinHTTP -> strip ICY metadata if `metaint > 0` -> write audio to ffmpeg stdin.
-        let mut chunk = [0u8; 8192];
-        let mut audio_left = metaint;
-        let mut meta_rem: usize = 0;
-        let mut expecting_meta_len = false;
-        let mut meta_buf: Vec<u8> = Vec::with_capacity(512);
+        Ok(Self { writer: Some(Box::new(ff_in)), child: Some(child), pump: pump.ok(), native: None })
+    }
 
-        while !stop.load(Ordering::Acquire) && ring.generation() == my_gen {
-            let mut avail: u32 = 0;
-            if WinHttpQueryDataAvailable(req, &mut avail).is_err() || avail == 0 {
-                break;
-            }
-            let want = (avail as usize).min(chunk.len()) as u32;
-            let mut got: u32 = 0;
-            if WinHttpReadData(req, chunk.as_mut_ptr() as *mut std::ffi::c_void, want, &mut got).is_err() || got == 0 {
-                break;
-            }
-            let data = &chunk[..got as usize];
-
-            if metaint == 0 {
-                if ff_in.write_all(data).is_err() {
-                    break;
-                }
-                continue;
-            }
-
-            let mut idx = 0;
-            while idx < data.len() {
-                if expecting_meta_len {
-                    meta_rem = (data[idx] as usize) * 16;
-                    expecting_meta_len = false;
-                    meta_buf.clear();
-                    idx += 1;
-                    if meta_rem == 0 {
-                        audio_left = metaint;
-                    }
-                } else if meta_rem > 0 {
-                    let take = (data.len() - idx).min(meta_rem);
-                    meta_buf.extend_from_slice(&data[idx..idx + take]);
-                    idx += take;
-                    meta_rem -= take;
-                    if meta_rem == 0 {
-                        if let Some((artist, song)) = parse_icy_stream_title(&meta_buf) {
-                            let mut np = now_playing.lock().unwrap_or_else(|e| e.into_inner());
-                            np.artist = artist;
-                            np.title = song;
-                        }
-                        audio_left = metaint;
-                    }
-                } else {
-                    let take = (data.len() - idx).min(audio_left);
-                    if ff_in.write_all(&data[idx..idx + take]).is_err() {
-                        break;
-                    }
-                    idx += take;
-                    audio_left -= take;
-                    if audio_left == 0 {
-                        expecting_meta_len = true;
-                    }
-                }
-            }
+    /// Decodes the byte stream in-process with the built-in `symphonia` decoder (no ffmpeg / OS codecs needed).
+    fn native(content_type: Option<&str>, ring: &Arc<PcmRing>, my_gen: u32, stop: &Arc<AtomicBool>) -> Self {
+        let (writer, reader) = byte_pipe(STREAM_PIPE_CHUNKS);
+        let mime = content_type
+            .and_then(|c| c.split(';').next())
+            .map(|c| c.trim().to_ascii_lowercase())
+            .filter(|c| !c.is_empty());
+        let ring_c = Arc::clone(ring);
+        let stop_c = Arc::clone(stop);
+        let native = std::thread::Builder::new().name("custom-radio-stream-decode".into()).spawn(move || {
+            let dur = AtomicU64::new(0);
+            let seek = AtomicU64::new(0);
+            let source: Box<dyn MediaSource> = if mime.as_deref().is_some_and(is_adts_mime) {
+                Box::new(ReadOnlySource::new(AdtsNormalizer::new(reader)))
+            } else {
+                Box::new(ReadOnlySource::new(reader))
+            };
+            decode_with_symphonia(
+                source,
+                None,
+                mime.as_deref(),
+                0,
+                &ring_c,
+                my_gen,
+                &stop_c,
+                &dur,
+                &seek,
+            )
+        });
+        match native {
+            Ok(h) => Self { writer: Some(Box::new(writer)), child: None, pump: None, native: Some(h) },
+            Err(e) => Self {
+                writer: None,
+                child: None,
+                pump: None,
+                native: Some(std::thread::spawn(move || Err(DecodeError::Failed(format!("spawn decoder thread: {e}"))))),
+            },
         }
+    }
 
-        drop(ff_in);
-        let _ = child.kill();
-        let _ = child.wait();
-        if let Ok(h) = pump {
-            let _ = h.join();
+    fn write_all(&mut self, data: &[u8]) -> std::io::Result<()> {
+        match self.writer.as_mut() {
+            Some(w) => w.write_all(data),
+            None => Err(std::io::ErrorKind::BrokenPipe.into()),
         }
-        let _ = WinHttpCloseHandle(req);
-        let _ = WinHttpCloseHandle(connect);
-        let _ = WinHttpCloseHandle(session);
-        Ok(())
+    }
+
+    /// Closes the input, stops ffmpeg / waits for the decoder thread, and returns the built-in decoder's result.
+    fn finish(mut self) -> Option<Result<bool, DecodeError>> {
+        drop(self.writer.take());
+        if let Some(mut c) = self.child.take() {
+            let _ = c.kill();
+            let _ = c.wait();
+        }
+        if let Some(p) = self.pump.take() {
+            let _ = p.join();
+        }
+        self.native.take().and_then(|h| h.join().ok())
     }
 }
 

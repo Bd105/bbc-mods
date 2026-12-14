@@ -63,6 +63,8 @@ pub struct Station {
     pub id: String,
     pub name: String,
     pub kind: StationKind,
+    /// Optional Radio Wheel icon: image URL or file path (`icon = ...`; folders also pick up `icon.png` etc.).
+    pub icon: Option<String>,
 }
 
 #[derive(Clone, Debug)]
@@ -110,6 +112,7 @@ impl Default for RadioConfig {
                 id: "spotify".into(),
                 name: "Spotify".into(),
                 kind: StationKind::SpotifyLocal,
+                icon: None,
             }],
         }
     }
@@ -137,6 +140,15 @@ pub fn default_radio_dir() -> PathBuf {
         return PathBuf::from(p);
     }
     larp_root_dir().join("custom-radios")
+}
+
+/// `icon.png` / `.jpg` / `.jpeg` / `.webp` / `.gif` / `.bmp` inside a music folder becomes its Radio Wheel icon.
+pub fn find_folder_icon(dir: &Path) -> Option<String> {
+    ["png", "jpg", "jpeg", "webp", "gif", "bmp"]
+        .iter()
+        .map(|ext| dir.join(format!("icon.{ext}")))
+        .find(|p| p.is_file())
+        .map(|p| p.to_string_lossy().into_owned())
 }
 
 pub fn is_audio_file(path: &Path) -> bool {
@@ -244,12 +256,22 @@ type = spotify
 ; type = youtube
 ; url = https://www.youtube.com/playlist?list=YOUR_PLAYLIST_ID
 ; shuffle = 1
+; icon = https://example.com/my-logo.png
 
 ; --- Example Internet Radio Stream (uncomment to enable) --------------------
 ; [station.lofi]
 ; name = Vice Lo-Fi FM
 ; type = stream
 ; url = https://streams.ilovemusic.de/iloveradio17.mp3
+; icon = icons\lofi.png
+
+; --- Station icons (optional, any station) -----------------------------------
+; icon = <image URL or file path>  (PNG / JPG / WEBP / GIF / BMP / ICO)
+;   - URL:            icon = https://example.com/logo.png  (cached in cache\icons\)
+;   - Relative path:  icon = icons\my-station.png         (inside custom-radios\)
+;   - Windows path:   icon = C:\Pictures\logo.png
+;   - Linux / Proton: icon = /home/me/Pictures/logo.png
+; Music folders also use an icon.png / icon.jpg placed inside the folder.
 "#;
         let _ = std::fs::write(&ini, starter);
     }
@@ -269,6 +291,7 @@ pub fn load_config(dir: &Path) -> RadioConfig {
         url: String,
         path: String,
         uri: String,
+        icon: String,
         shuffle: Option<bool>,
     }
 
@@ -290,6 +313,7 @@ pub fn load_config(dir: &Path) -> RadioConfig {
                     url: String::new(),
                     path: String::new(),
                     uri: String::new(),
+                    icon: String::new(),
                     shuffle: None,
                 });
             }
@@ -339,27 +363,32 @@ pub fn load_config(dir: &Path) -> RadioConfig {
                 "path" | "folder" => st.path = v.to_string(),
                 "uri" | "playlist" => st.uri = v.to_string(),
                 "shuffle" => st.shuffle = Some(parse_bool(v)),
+                "icon" | "logo" => st.icon = v.to_string(),
                 _ => {}
             }
         }
     }
 
     let mut configured_folders: Vec<PathBuf> = Vec::new();
-    let mut has_local_spotify = false;
+    // Only a blank / missing stations.ini gets the zero-setup Spotify station; once the file has any section,
+    // removing `[station.spotify]` removes Spotify from the wheel.
+    let mut has_local_spotify = !section.is_empty();
 
     for r in raw_stations {
         let name = if r.name.is_empty() { r.id.clone() } else { r.name };
         let shuf = r.shuffle.unwrap_or(cfg.shuffle);
+        let icon = Some(r.icon).filter(|i| !i.is_empty());
         match r.kind.as_str() {
             "folder" | "local" => {
                 let p = if r.path.is_empty() { dir.join(&name) } else { PathBuf::from(&r.path) };
                 let p = if p.is_relative() { dir.join(p) } else { p };
                 configured_folders.push(p.clone());
-                cfg.stations.push(Station { id: r.id, name, kind: StationKind::Folder { path: p, shuffle: shuf } });
+                let icon = icon.or_else(|| find_folder_icon(&p));
+                cfg.stations.push(Station { id: r.id, name, kind: StationKind::Folder { path: p, shuffle: shuf }, icon });
             }
             "stream" | "radio" | "icecast" | "shoutcast" | "url" => {
                 if !r.url.is_empty() {
-                    cfg.stations.push(Station { id: r.id, name, kind: StationKind::Stream { url: r.url } });
+                    cfg.stations.push(Station { id: r.id, name, kind: StationKind::Stream { url: r.url }, icon });
                 }
             }
             "youtube" | "yt" | "ytdlp" => {
@@ -368,6 +397,7 @@ pub fn load_config(dir: &Path) -> RadioConfig {
                         id: r.id,
                         name,
                         kind: StationKind::YouTube { url: r.url, shuffle: shuf },
+                        icon,
                     });
                 }
             }
@@ -377,21 +407,21 @@ pub fn load_config(dir: &Path) -> RadioConfig {
                         id: r.id,
                         name,
                         kind: StationKind::SpotifyPlaylist { uri: normalize_spotify_uri(&r.uri) },
+                        icon,
                     });
                 } else {
                     has_local_spotify = true;
-                    cfg.stations.push(Station { id: r.id, name, kind: StationKind::SpotifyLocal });
+                    cfg.stations.push(Station { id: r.id, name, kind: StationKind::SpotifyLocal, icon });
                 }
             }
             _ => {}
         }
     }
 
-    // Ensure a zero-setup local Spotify station is always present unless explicitly defined.
     if !has_local_spotify {
         cfg.stations.insert(
             0,
-            Station { id: "spotify".into(), name: "Spotify".into(), kind: StationKind::SpotifyLocal },
+            Station { id: "spotify".into(), name: "Spotify".into(), kind: StationKind::SpotifyLocal, icon: None },
         );
     }
 
@@ -415,6 +445,7 @@ pub fn load_config(dir: &Path) -> RadioConfig {
                 cfg.stations.push(Station {
                     id,
                     name,
+                    icon: find_folder_icon(&sub),
                     kind: StationKind::Folder { path: sub, shuffle: cfg.shuffle },
                 });
             }
@@ -477,6 +508,23 @@ pub fn parse_track_filename(path: &Path) -> (String, String) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn spotify_station_is_only_added_to_a_blank_ini() {
+        let dir = std::env::temp_dir().join("bbc_custom_radio_spotify_opt_out");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let has_spotify = |cfg: &RadioConfig| cfg.stations.iter().any(|s| matches!(s.kind, StationKind::SpotifyLocal));
+
+        std::fs::write(dir.join("stations.ini"), "[settings]\nvolume = 50\n\n[station.fm]\ntype = stream\nurl = https://example.com/a.mp3\n").unwrap();
+        let cfg = load_config(&dir);
+        assert!(!has_spotify(&cfg), "removed [station.spotify] must stay removed");
+        assert_eq!(cfg.stations.len(), 1);
+
+        std::fs::write(dir.join("stations.ini"), "").unwrap();
+        assert!(has_spotify(&load_config(&dir)), "blank stations.ini keeps the zero-setup Spotify station");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn normalize_spotify_urls() {
