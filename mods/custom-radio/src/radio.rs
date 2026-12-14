@@ -96,6 +96,7 @@ struct Runtime {
     spotify_api: Arc<SpotifyApi>,
     stop_stream: Arc<AtomicBool>,
     station_gen: AtomicUsize,
+    resume: resume::Memory,
 }
 
 static RT: OnceLock<Arc<Runtime>> = OnceLock::new();
@@ -469,6 +470,7 @@ fn coordinator_thread(rt: Arc<Runtime>) {
     let mut last_spotify_repause = Instant::now();
     let mut last_spotify_poll = Instant::now() - Duration::from_secs(10);
     let mut last_wheel_progress = Instant::now();
+    let mut last_checkpoint = Instant::now();
     let mut last_gain_sent: f32 = -1.0;
     let mut last_spotify_vol_sent: i32 = -1;
     let mut last_game_station_ptr: usize = 0;
@@ -498,8 +500,9 @@ fn coordinator_thread(rt: Arc<Runtime>) {
 
     let stop_current_worker = |rt: &Arc<Runtime>, handle: &mut Option<std::thread::JoinHandle<()>>| {
         rt.stop_stream.store(true, Ordering::Release);
-        rt.sink.ring.clear();
         rt.sink.set_paused(true);
+        rt.resume.checkpoint(&rt.sink, true);
+        rt.sink.ring.clear();
         if let Some(h) = handle.take() {
             let _ = std::thread::Builder::new().name("custom-radio-reap".into()).spawn(move || {
                 let _ = h.join();
@@ -512,6 +515,11 @@ fn coordinator_thread(rt: Arc<Runtime>) {
 
         // Poll GTA 6's live Audio Settings slider & Dynamic Mixer ducking (~25 Hz, fast & safe via RPM).
         game_bridge::poll_audio_ducking();
+
+        if resume::enabled() && last_checkpoint.elapsed() >= Duration::from_secs(2) {
+            rt.resume.checkpoint(&rt.sink, false);
+            last_checkpoint = Instant::now();
+        }
 
         // 1) Drain queued commands.
         let pending: Vec<Cmd> = {
@@ -842,6 +850,8 @@ fn coordinator_thread(rt: Arc<Runtime>) {
                                 Arc::clone(&rt),
                                 station.name.clone(),
                                 Arc::clone(pl),
+                                &station.id,
+                                true,
                             ));
                         }
                         StationKind::Stream { url } => {
@@ -893,15 +903,17 @@ fn coordinator_thread(rt: Arc<Runtime>) {
                     }
                     StationKind::Folder { .. } => {
                         if let Some(pl) = folder_cache.get(&st.id) {
+                            stop_current_worker(&rt, &mut worker_handle);
                             {
                                 let mut p = pl.lock().unwrap_or_else(|e| e.into_inner());
                                 if track_delta > 0 { p.next(); } else { p.prev(); }
                             }
-                            stop_current_worker(&rt, &mut worker_handle);
                             worker_handle = Some(spawn_folder_worker(
                                 Arc::clone(&rt),
                                 st.name.clone(),
                                 Arc::clone(pl),
+                                &st.id,
+                                false,
                             ));
                         }
                     }
@@ -1037,8 +1049,10 @@ fn coordinator_thread(rt: Arc<Runtime>) {
                 }
                 if last_wheel_progress.elapsed() >= Duration::from_millis(250) {
                     last_wheel_progress = Instant::now();
-                    let pos = rt.current_seek_ms.load(Ordering::Relaxed).saturating_add(rt.sink.played_ms());
-                    let dur_now = rt.current_dur_ms.load(Ordering::Relaxed);
+                    let (pos, dur_now) = rt.resume.timing(&rt.sink).unwrap_or_else(|| {
+                        let pos = rt.current_seek_ms.load(Ordering::Relaxed).saturating_add(rt.sink.played_ms());
+                        (pos, rt.current_dur_ms.load(Ordering::Relaxed))
+                    });
                     ACTIVE_POS_MS.store(pos, Ordering::Relaxed);
                     ACTIVE_DUR_MS.store(dur_now, Ordering::Relaxed);
                     let mut np = rt.now_playing.lock().unwrap_or_else(|e| e.into_inner());
@@ -1125,11 +1139,18 @@ fn resolve_ytdlp(rt: &Runtime) -> Option<PathBuf> {
     find_tool("yt-dlp.exe", Some(&configured), &larp_root_dir())
 }
 
+mod resume;
+
 fn spawn_folder_worker(
     rt: Arc<Runtime>,
     station_name: String,
     pl: Arc<Mutex<FolderPlaylist>>,
+    station_id: &str,
+    tuning: bool,
 ) -> std::thread::JoinHandle<()> {
+    let state_path = rt.resume.path(station_id);
+    let remember = resume::enabled();
+    let initial = if tuning && remember { rt.resume.tune(&state_path, &pl) } else { 0 };
     rt.stop_stream.store(false, Ordering::Release);
     let my_gen = rt.sink.ring.generation();
     let radio_clock = rt.cfg.lock().unwrap_or_else(|e| e.into_inner()).radio_clock;
@@ -1143,7 +1164,15 @@ fn spawn_folder_worker(
                 let (file_opt, artist, title, seek_ms) = {
                     let p = pl.lock().unwrap_or_else(|e| e.into_inner());
                     let (a, t) = p.current_meta();
-                    let seek = if first_tune && radio_clock { p.radio_clock_seek_ms(180_000) } else { 0 };
+                    let seek = if !first_tune {
+                        0
+                    } else if remember {
+                        initial
+                    } else if radio_clock {
+                        p.radio_clock_seek_ms(180_000)
+                    } else {
+                        0
+                    };
                     (p.current().map(PathBuf::from), a, t, seek)
                 };
                 first_tune = false;
@@ -1165,9 +1194,9 @@ fn spawn_folder_worker(
                     artist
                 };
 
-                rt.sink.reset_played_frames();
-                rt.current_dur_ms.store(0, Ordering::Relaxed);
-                rt.current_seek_ms.store(0, Ordering::Relaxed);
+                let Some(track) = rt.resume.begin(&state_path, &path, my_gen, &rt.sink, &rt.stop_stream) else {
+                    break;
+                };
                 {
                     let mut np = rt.now_playing.lock().unwrap_or_else(|e| e.into_inner());
                     np.station = station_name.clone();
@@ -1188,9 +1217,21 @@ fn spawn_folder_worker(
                     &rt.sink.ring,
                     my_gen,
                     &rt.stop_stream,
-                    &rt.current_dur_ms,
-                    &rt.current_seek_ms,
+                    &track.duration_ms,
+                    &track.seek_ms,
                 );
+                // Decoder EOF can lead playback by the entire PCM buffer. Keep the old bookmark
+                // until that buffer has been consumed, including when paused near the end.
+                if resume::enabled() && matches!(res, Ok(true)) {
+                    while !rt.sink.ring.drained() && rt.sink.ring.generation() == my_gen
+                        && !rt.stop_stream.load(Ordering::Acquire)
+                    {
+                        std::thread::sleep(Duration::from_millis(10));
+                    }
+                }
+                if rt.sink.ring.generation() != my_gen || rt.stop_stream.load(Ordering::Acquire) {
+                    break;
+                }
                 match res {
                     Ok(true) => pl.lock().unwrap_or_else(|e| e.into_inner()).next(),
                     Ok(false) => break,
@@ -1785,6 +1826,14 @@ fn register_mod_settings() {
     );
     sdk::register_switch(
         GROUP,
+        "custom_radio.resume_local",
+        "Resume Local Stations",
+        "Save each folder station's song and position. Overrides Radio Clock for local folders on the next tune.",
+        resume::enabled,
+        resume::set_enabled,
+    );
+    sdk::register_switch(
+        GROUP,
         "custom_radio.duck_cutscenes",
         "Auto Duck (Calls, Dialogue & Cutscenes)",
         "Lower Custom Radio & Spotify automatically during phone calls, dialogue, and cutscenes.",
@@ -1879,6 +1928,7 @@ pub fn install(base: usize) {
         spotify_api,
         stop_stream: Arc::new(AtomicBool::new(false)),
         station_gen: AtomicUsize::new(0),
+        resume: resume::Memory::new(&dir),
     });
     let _ = RT.set(Arc::clone(&rt));
 

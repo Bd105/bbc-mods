@@ -103,6 +103,7 @@ url = https://streams.ilovemusic.de/iloveradio17.mp3
 ```
 
 - **Auto-detected local folders**: You can also simply create any subfolder inside `<launcher folder>\custom-radios\` (for example `custom-radios\My Custom Station\`) and drop `.mp3`, `.wav`, `.flac`, `.m4a`, `.aac`, or `.ogg` files into it — every folder with audio files automatically becomes its own Radio Station even without adding it to `stations.ini`.
+- **Resume Local Stations** in Mod Settings → Custom Radio is off by default. Enable it to resume each folder on the next tune, even after restarting. It takes precedence over Radio Clock for folders. The plugin saves progress about every two seconds and when leaving a station. Delete `custom-radios/radio-resume-*.txt` with the game closed to reset bookmarks.
 
 ### In-Game Radio Controls
 

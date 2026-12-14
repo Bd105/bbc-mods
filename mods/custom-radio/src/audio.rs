@@ -74,6 +74,10 @@ impl PcmRing {
         self.space_cv.notify_all();
     }
 
+    pub fn drained(&self) -> bool {
+        self.buf.lock().unwrap_or_else(|e| e.into_inner()).is_empty()
+    }
+
     pub fn generation(&self) -> u32 {
         self.clear_gen.load(Ordering::Acquire)
     }
@@ -390,7 +394,9 @@ unsafe fn decode_mf_inner(
 
     // Optional Radio Clock seek — modulo against true duration so short songs never seek past EOF!
     let clamped_seek = if seek_ms > 500 {
-        if real_dur_ms > 5_000 {
+        if seek_ms < real_dur_ms {
+            seek_ms
+        } else if real_dur_ms > 5_000 {
             let s = seek_ms % real_dur_ms;
             if real_dur_ms.saturating_sub(s) < 3_000 { 0 } else { s }
         } else {
@@ -403,7 +409,9 @@ unsafe fn decode_mf_inner(
     if clamped_seek > 500 {
         let pos_hns = (clamped_seek as i64).saturating_mul(10_000);
         let pv = PROPVARIANT::from(pos_hns);
-        let _ = unsafe { reader.SetCurrentPosition(&windows_core::GUID::zeroed(), &pv) };
+        if unsafe { reader.SetCurrentPosition(&windows_core::GUID::zeroed(), &pv) }.is_err() {
+            seek_out_ms.store(0, Ordering::Release);
+        }
     }
 
     let mut scratch: Vec<f32> = Vec::with_capacity(8192);
@@ -585,7 +593,9 @@ pub fn decode_local_file(
         if dur > 0 {
             dur_out_ms.store(dur, Ordering::Relaxed);
         }
-        let clamped_seek = if seek_ms > 500 && dur > 5_000 {
+        let clamped_seek = if seek_ms > 500 && seek_ms < dur {
+            seek_ms
+        } else if seek_ms > 500 && dur > 5_000 {
             let cs = seek_ms % dur;
             if dur.saturating_sub(cs) < 3_000 { 0 } else { cs }
         } else {
@@ -603,8 +613,9 @@ pub fn decode_local_file(
                 if dur > 0 {
                     dur_out_ms.store(dur, Ordering::Relaxed);
                 }
-                seek_out_ms.store(0, Ordering::Relaxed);
-                decode_with_ffmpeg(ff, &s, 0, ring, my_gen, stop)
+                let offset = if seek_ms > 500 && seek_ms < dur { seek_ms } else { 0 };
+                seek_out_ms.store(offset, Ordering::Relaxed);
+                decode_with_ffmpeg(ff, &s, offset, ring, my_gen, stop)
             } else {
                 Err(mf_err)
             }
