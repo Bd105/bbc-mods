@@ -8,8 +8,9 @@
 //! - Runs the full posture measurement, additive spine/clavicle/head deltas, 2-bone arm IK, and
 //!   shoulder/elbow/wrist helper cleanup **once per frame inside `PoseAndUpdateFused`** on the
 //!   untouched vanilla pose, caching the resulting absolute local quaternions.
-//! - Makes subsequent `crSkeleton::Update` calls in the same frame **100% idempotent** (re-writes
-//!   the cached local quaternions — zero cumulative spine/clavicle stacking!).
+//! - Lets every `crSkeleton::Update` run for real, then stamps the cached local quaternions back
+//!   on top. Skipping Update leaves pose floats at `+0x50`, and the object sort reads that slot
+//!   as a pointer.
 //! - Rebuilds object matrices using GTA 6's exact `0x144DA5740` algorithm (`get_bone_parent` +
 //!   `RVA_COMPUTE_BONE_OBJ` `0x04DA_5AE0` for `parent_slot == -1`) instead of `0x04DA_4DB0`, so
 //!   `part1+` clothing/shirt/attachment bones never snap to entity origin `(0, 0, 0)`.
@@ -18,7 +19,10 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use crate::math::{Quat, Vec3, joaat32, smoothstep};
-use crate::rva::{BASE, RVA_COMPUTE_BONE_OBJ, bone_index_from_tag, entity_skeleton, rd};
+use crate::rva::{
+    BASE, RVA_COMPUTE_BONE_OBJ, bone_index_from_tag, entity_skeleton, local_player_ped,
+    player_pose_blocked, rd,
+};
 use crate::sdk::{is_valid_ptr, now_ms};
 
 pub static ORIG_SKEL_UPDATE: AtomicUsize = AtomicUsize::new(0);
@@ -27,6 +31,10 @@ pub static ORIG_SECMO_SYNC_NODE_FLAGS: AtomicUsize = AtomicUsize::new(0);
 pub static ORIG_SECMO_INIT_NODE_FLAGS: AtomicUsize = AtomicUsize::new(0);
 
 static ACTIVE: AtomicBool = AtomicBool::new(false);
+/// Set while the player is entering or driving. Skeleton hooks must not
+/// replace the real pose: the get-in sort reads `+0x50` as a pointer, and the
+/// chainsaw's pose floats live at that offset.
+static VEHICLE_YIELD: AtomicBool = AtomicBool::new(false);
 static PLAYER_PED: AtomicUsize = AtomicUsize::new(0);
 static PLAYER_SKEL: AtomicUsize = AtomicUsize::new(0);
 
@@ -216,8 +224,10 @@ fn extract_twist_x_rad(dq: Quat) -> f32 {
 }
 
 pub fn set_equipped(ped: usize, params: SawPoseParams) {
-    if params.mode == SawAnimMode::Inactive || !is_valid_ptr(ped) {
-        stop_all();
+    if vehicle_yield() || params.mode == SawAnimMode::Inactive || !is_valid_ptr(ped) {
+        if !vehicle_yield() {
+            stop_all();
+        }
         return;
     }
     let Some(skel) = entity_skeleton(ped) else {
@@ -253,6 +263,17 @@ pub fn set_equipped(ped: usize, params: SawPoseParams) {
     }
     st.params = params;
     ACTIVE.store(true, Ordering::Release);
+}
+
+pub fn vehicle_yield() -> bool {
+    VEHICLE_YIELD.load(Ordering::Acquire)
+}
+
+pub fn set_vehicle_yield(on: bool) {
+    VEHICLE_YIELD.store(on, Ordering::Release);
+    if on {
+        stop_all();
+    }
 }
 
 pub fn stop_all() {
@@ -777,14 +798,30 @@ unsafe fn reapply_cached_pose_and_rebuild(skel: usize) -> bool {
     true
 }
 
-pub unsafe extern "win64" fn hook_skeleton_update(skel: usize) {
-    if unsafe { reapply_cached_pose_and_rebuild(skel) } {
-        return;
+fn player_skeleton_blocked(skel: usize) -> bool {
+    let Some(ped) = local_player_ped() else {
+        return false;
+    };
+    match entity_skeleton(ped) {
+        Some(player_skel) if player_skel == skel => player_pose_blocked(ped),
+        _ => false,
     }
+}
+
+pub unsafe extern "win64" fn hook_skeleton_update(skel: usize) {
+    if player_skeleton_blocked(skel) {
+        set_vehicle_yield(true);
+    }
+    // Always run the real update. It writes the pointer the object sort reads at
+    // `+0x50`. Returning early left pose floats there, and the sort used them as
+    // a pointer both in a vehicle and while sawing on foot.
     let orig = ORIG_SKEL_UPDATE.load(Ordering::Acquire);
     if orig != 0 {
         let f: unsafe extern "win64" fn(usize) = unsafe { std::mem::transmute(orig) };
         unsafe { f(skel) };
+    }
+    if !vehicle_yield() {
+        unsafe { reapply_cached_pose_and_rebuild(skel) };
     }
 }
 
@@ -793,6 +830,13 @@ pub unsafe extern "win64" fn hook_pose_and_update_fused(skel: usize, frame_data:
     if orig != 0 {
         let f: unsafe extern "win64" fn(usize, usize, usize) = unsafe { std::mem::transmute(orig) };
         unsafe { f(skel, frame_data, remap) };
+    }
+    if player_skeleton_blocked(skel) {
+        set_vehicle_yield(true);
+        return;
+    }
+    if vehicle_yield() {
+        return;
     }
 
     unsafe { solve_and_apply_chainsaw_pose(skel) };

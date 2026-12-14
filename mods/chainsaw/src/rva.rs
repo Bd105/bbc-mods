@@ -4,7 +4,7 @@
 #![allow(dead_code)]
 
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 
 use crate::math::{Vec3, pack_world_pos, unpack_world_pos};
 use crate::sdk::{is_valid_ptr, safe_read_bytes};
@@ -253,6 +253,28 @@ pub const RVA_INV_ADD_ITEM_OP_DTOR: usize = 0x02ED_1FC0;
 pub const ENTRY_INV_ADD_ITEM_OP_DTOR: &[u8] =
     &[0x41, 0x56, 0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x28, 0x48];
 pub const RVA_INV_GRANT_OP_VTABLE: usize = 0x0655_D180;
+
+/// `GetVehiclePedIsIn(ped_handle) -> CVehicle*` (`0x144DD7510`). Seated only.
+pub const RVA_GET_PED_VEHICLE: usize = 0x04DD_7510;
+pub const ENTRY_GET_PED_VEHICLE: [u8; 9] = [
+    0x48, 0x83, 0xEC, 0x28, 0xE8, 0x27, 0x00, 0x00, 0x00,
+];
+/// Handle-to-ped resolver used by `GetVehiclePedIsIn` (`0x144DD7540`).
+pub const RVA_RESOLVE_PED_HANDLE: usize = 0x04DD_7540;
+pub const ENTRY_RESOLVE_PED_HANDLE: [u8; 12] = [
+    0x89, 0xC1, 0x25, 0x00, 0x00, 0x3E, 0x00, 0x3D, 0x00, 0x00, 0x06, 0x00,
+];
+/// On the resolved ped: bit `0x10` is an enter link, bit `0x20` is seated.
+/// The protagonist door path does not set bit `0x10` before the sit-down sort.
+/// It does store the target vehicle at `+0x898` (the pointer `GetVehiclePedIsIn`
+/// returns once the seated bit is set). A live vehicle there means entry has begun.
+const PED_VEHICLE_STATE: usize = 0x10;
+const PED_VEHICLE_ENTERING: u8 = 0x10;
+const PED_VEHICLE_SEATED: u8 = 0x20;
+const PED_VEHICLE_PTR: usize = 0x898;
+/// Keep the saw pose off this long after the last seated / entering sample,
+/// so the get-out, pull-out, and warp-out clips finish before IK starts again.
+const VEHICLE_EXIT_HOLD_MS: u64 = 1_800;
 
 pub const RVA_SET_CURRENT_PED_WEAPON: usize = 0x04AA_2E50;
 pub const ENTRY_SET_CURRENT_PED_WEAPON: &[u8] =
@@ -649,6 +671,94 @@ pub fn is_game_paused() -> bool {
     let mp = rd::<u8>(b + RVA_MENU_PAUSE).unwrap_or(0) != 0;
     let sp = rd::<u32>(b + RVA_SYS_PAUSE).unwrap_or(0) != 0;
     fe || up || mp || sp
+}
+
+/// `true` when `ped` is seated in a live vehicle. The enter bit is separate;
+/// `ped_vehicle_state` covers that.
+pub fn ped_in_vehicle(ped: usize) -> bool {
+    if !is_valid_ptr(ped) {
+        return false;
+    }
+    let b = BASE.load(Ordering::Acquire);
+    if b == 0 || !check_bytes(b + RVA_GET_PED_VEHICLE, &ENTRY_GET_PED_VEHICLE) {
+        return false;
+    }
+    let Some(handle) = rd::<u32>(ped + ENT_ID_OFF) else {
+        return false;
+    };
+    if handle == 0 {
+        return false;
+    }
+    let get_veh: extern "win64" fn(u32) -> usize =
+        unsafe { std::mem::transmute(b + RVA_GET_PED_VEHICLE) };
+    let veh = get_veh(handle);
+    is_valid_ptr(veh) && rd::<u8>(veh + ENT_KIND_OFF) == Some(2)
+}
+
+/// Entering or seated. Flag bits cover the script enter and the seated state.
+/// A live vehicle at `+0x898` covers the protagonist door path, which fills
+/// that pointer before either flag bit is set.
+fn ped_vehicle_state(ped: usize) -> bool {
+    let b = BASE.load(Ordering::Acquire);
+    if b == 0 || !check_bytes(b + RVA_RESOLVE_PED_HANDLE, &ENTRY_RESOLVE_PED_HANDLE) {
+        return false;
+    }
+    let Some(handle) = rd::<u32>(ped + ENT_ID_OFF) else {
+        return false;
+    };
+    if handle == 0 {
+        return false;
+    }
+    let resolve: extern "win64" fn(u32) -> usize =
+        unsafe { std::mem::transmute(b + RVA_RESOLVE_PED_HANDLE) };
+    let resolved = resolve(handle);
+    if !is_valid_ptr(resolved) {
+        return false;
+    }
+    let flags = rd::<u8>(resolved + PED_VEHICLE_STATE).unwrap_or(0);
+    if flags & (PED_VEHICLE_ENTERING | PED_VEHICLE_SEATED) != 0 {
+        return true;
+    }
+    let veh = rd::<usize>(resolved + PED_VEHICLE_PTR).unwrap_or(0);
+    is_valid_ptr(veh) && rd::<u8>(veh + ENT_KIND_OFF) == Some(2)
+}
+
+static VEHICLE_BLOCK_FRAME: AtomicU64 = AtomicU64::new(u64::MAX);
+static VEHICLE_BLOCK_VALUE: AtomicBool = AtomicBool::new(false);
+static VEHICLE_CLEAR_AT_MS: AtomicU64 = AtomicU64::new(0);
+
+/// `true` while a vehicle clip must own the player skeleton: seated, entering,
+/// a live vehicle pointer at `+0x898` (protagonist door path), or the short tail
+/// after that state ends. Exit, pull-out, and warp stay covered by those
+/// signals plus the hold.
+/// Does not call `FindTaskActiveByType`: the ped intelligence pointer is not a task tree.
+/// Cached once per game frame so the pose hooks and the script tick agree.
+pub fn player_pose_blocked(ped: usize) -> bool {
+    if !is_valid_ptr(ped) {
+        return false;
+    }
+    let frame = game_frame_count() as u64;
+    // A true result stays for the rest of the frame. A false result is not
+    // cached: the enter bit can appear after an earlier check in the same frame.
+    if frame != 0
+        && frame == VEHICLE_BLOCK_FRAME.load(Ordering::Acquire)
+        && VEHICLE_BLOCK_VALUE.load(Ordering::Acquire)
+    {
+        return true;
+    }
+    let busy = ped_vehicle_state(ped) || ped_in_vehicle(ped);
+    let now = crate::sdk::now_ms();
+    let blocked = if busy {
+        VEHICLE_CLEAR_AT_MS.store(now.saturating_add(VEHICLE_EXIT_HOLD_MS), Ordering::Release);
+        true
+    } else {
+        now < VEHICLE_CLEAR_AT_MS.load(Ordering::Acquire)
+    };
+    if frame != 0 && blocked {
+        VEHICLE_BLOCK_VALUE.store(true, Ordering::Release);
+        VEHICLE_BLOCK_FRAME.store(frame, Ordering::Release);
+    }
+    blocked
 }
 
 pub fn local_player_ped() -> Option<usize> {

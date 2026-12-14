@@ -32,7 +32,7 @@ use crate::rva::{
     entity_interior_location, entity_right, entity_up, entity_world_pos, execute_dismemberment,
     for_each_pool_item, get_control_normal, get_disabled_control_normal,
     has_current_script_handler, has_named_ptfx_asset_loaded, is_game_paused, is_live_cobject,
-    is_weapon_equipped_on_wheel, local_player_ped, ped_current_weapon_entity_ref16,
+    is_weapon_equipped_on_wheel, local_player_ped, ped_current_weapon_entity_ref16, player_pose_blocked,
     ped_selected_weapon_hash, rd, request_chainsaw_model_stream, request_named_ptfx_asset,
     restore_weapon_permanent_flag, restore_weapon_wheel_tag, set_cobject_matrix,
     set_current_ped_weapon, set_entity_visible_ref16, set_pad_shake, set_weapon_spec_wheel_tag,
@@ -608,6 +608,25 @@ pub fn tick_script_thread() -> bool {
         rt.freeroam_ready_since_ms = 0;
         return true;
     };
+    let stow = player_pose_blocked(ped);
+    let was_yield = anim::vehicle_yield();
+    if stow != was_yield {
+        anim::set_vehicle_yield(stow);
+        if stow {
+            tracing::info!(
+                "chainsaw: stowed for vehicle transition (includes protagonist car enter, exit, pull-out, and warp)"
+            );
+        } else {
+            tracing::info!("chainsaw: on foot again, chainsaw pose allowed");
+        }
+    }
+    if stow {
+        if rt.equipped {
+            teardown_equipped(&mut rt);
+        }
+        return true;
+    }
+
     if rt.freeroam_ready_since_ms == 0 {
         rt.freeroam_ready_since_ms = now;
         return true;
