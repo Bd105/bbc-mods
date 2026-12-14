@@ -470,7 +470,7 @@ fn coordinator_thread(rt: Arc<Runtime>) {
     let mut last_spotify_repause = Instant::now();
     let mut last_spotify_poll = Instant::now() - Duration::from_secs(10);
     let mut last_wheel_progress = Instant::now();
-    let mut last_checkpoint = Instant::now();
+    let mut resume_triggers = resume::Triggers::default();
     let mut last_gain_sent: f32 = -1.0;
     let mut last_spotify_vol_sent: i32 = -1;
     let mut last_game_station_ptr: usize = 0;
@@ -515,11 +515,6 @@ fn coordinator_thread(rt: Arc<Runtime>) {
 
         // Poll GTA 6's live Audio Settings slider & Dynamic Mixer ducking (~25 Hz, fast & safe via RPM).
         game_bridge::poll_audio_ducking();
-
-        if resume::enabled() && last_checkpoint.elapsed() >= Duration::from_secs(2) {
-            rt.resume.checkpoint(&rt.sink, false);
-            last_checkpoint = Instant::now();
-        }
 
         // 1) Drain queued commands.
         let pending: Vec<Cmd> = {
@@ -1043,13 +1038,17 @@ fn coordinator_thread(rt: Arc<Runtime>) {
                 }
             } else {
                 rt.sink.set_paused(should_pause);
+                // Save on manual/automatic pause, menu entry and transition out of gameplay.
+                if resume_triggers.update(should_pause, snap.paused, snap.player_ready) {
+                    rt.resume.checkpoint(&rt.sink, false);
+                }
                 if (target_gain - last_gain_sent).abs() > 0.002 {
                     last_gain_sent = target_gain;
                     rt.sink.set_gain(target_gain);
                 }
                 if last_wheel_progress.elapsed() >= Duration::from_millis(250) {
                     last_wheel_progress = Instant::now();
-                    let (pos, dur_now) = rt.resume.timing(&rt.sink).unwrap_or_else(|| {
+                    let (pos, dur_now) = rt.resume.timing(&rt.sink, should_pause).unwrap_or_else(|| {
                         let pos = rt.current_seek_ms.load(Ordering::Relaxed).saturating_add(rt.sink.played_ms());
                         (pos, rt.current_dur_ms.load(Ordering::Relaxed))
                     });
