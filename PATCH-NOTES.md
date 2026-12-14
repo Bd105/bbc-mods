@@ -1,3 +1,25 @@
+## BBC Mods v0.7.24 + BBC Mod Manager v0.3.24 — Patch Notes
+
+### VISF — VI Sex Framework (WIP) v0.1.9 (`bbc_mods.dll` + 5 New Lucia `.panim` Packs)
+- **NEW — Playable Lucia Protagonist Support (Role-Decoupled Core & Male NPC Anatomy):**
+  - Full playable **Lucia** support alongside **Jason** (Jason's Mandy, Fappages, and Pester flows remain 100% intact): maps `actor0 = Male NPC (mr1)` and `actor1 = Lucia (fr1)` so all **135 paired positions** work seamlessly with Lucia's breast/butt jiggle physics, live **VI CBBE** presets, `lucia_01`/`lucia_02` VOFX moans, and protagonist-aware camera/POV/modal/nudge labels.
+  - **Skin-Tone-Matched Male NPC Genitals & 42-Slot Strip:** Expands stripping from 27 → VI CBBE's verified **42-slot `FULL_NAKED_STRIP`** and automatically streams, pins (`flags = 0x22`), whitelists (`0x92f4b557`), and equips skin-tone-matched `mr1` male genitals (`cs_naked_john` Caucasian, `cs_boobie_ike` Deep Brown/Black, `cs_omar_dawoud` Olive/Latino, `cs_bert` Fair/Asian) with full 6-bone erection posing (`MH_C_PenisBase..Tip`) and clean exit restoration.
+  - **Character-Swapped Mandy & Vicki Support on Lucia:** Automatically detects Character-Swapped **Mandy** (`0x806B_7D17` / `0x2D33_8191`) and **Vicki** (`0x0E90_6361` / `0x322B_75C7`) on Lucia's model and equips Mandy's exact skin-tone-matched vagina (`0x1EE1_EFB2`) + nipples (`0x768F_20FB`) or Vicki's tanned vagina (`0x0D0F_4C0D`) + chest overlays during VISF scenes.
+- **NEW — Lucia's Native Smartphone Apps (Story Contacts, Fappages Men's Edition & Pester Men's Edition):**
+  - **6 Story Contacts in Lucia's Contacts & WhatUp!:** *Dre'Quan, Boobie Ike, Brian Heder, Raul Bautista, Cal Hampton, Real Dimez* with character banter, GPS pickup / safehouse walk-up, and clean roster/companion handoff on Jason ↔ Lucia switch.
+  - **Fappages Men's Edition (10 Male Escorts)** & **Pester Men's Edition (12 Free Male Dates)** with `CONTACT_LUCIA` on the native Match screen.
+- **NEW — Male-to-Female Oral & 5 New Lucia Animation Packs (46 New Positions → 135 Positions Across 14 Packs):**
+  - Backwards-compatible `oral_role` (`none` / `female_to_male` / `male_to_female` / `mutual_69`) driving live male head/jaw/tongue tracking toward `FR1_VAGINA_IN_PELVIS` during cunnilingus, facesitting, and 69.
+  - Bundled 5 new calibrated female-oriented packs (prioritized first when playing as Lucia, also usable by Jason): `lucia_pleasure_bed` (14), `lucia_femdom_riding` (12), `lucia_furniture_pleasure` (8), `lucia_table_pleasure` (6), and `lucia_wall_pleasure` (6).
+- **NEW — All 15 Safehouses, Multi-Floor Interior Arrival & True Native Companion AI:**
+  - Mode B safehouse walk-up across all **15 verified GTA 6 safehouse zones** (including multi-floor apartments with live foyer/elevator door detection) plus `WorldProbe` floor-snapping on Mode A pickups.
+  - Upgraded companion AI to GTA 6's native **`REL_PLAYER_ALLY`** (`0xA448_EF1C`), **`PED_CONFIG_FLAG_PLAYER_ALLY_COMPANION`** (`222`), and **`SET_BLOCKING_OF_NON_TEMPORARY_EVENTS`** alongside `CPedGroup` so companions stay with you cleanly without fleeing or pulling out phones.
+
+### BBC Mod Manager v0.3.24
+- Updated built-in catalog for **VISF v0.1.9-wip** (135 positions / 14 `.panim` packs including all 5 new Lucia packs, automatically installed into `mods\intimacy\packs\`).
+
+---
+
 ## BBC Mods v0.7.23 + BBC Mod Manager v0.3.23 — Patch Notes
 
 ### VI CBBE v1.0.2 (`vi_body.dll` — Wardrobe Slider Focus Fix & In-Menu Custom Preset Creation)

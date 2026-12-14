@@ -1,5 +1,5 @@
 {
-  "version": "0.7.23",
+  "version": "0.7.24",
   "base": "LARP & VODKA (Universal)",
   "package": null,
   "previous": [],
@@ -181,10 +181,10 @@
     {
       "id": "intimacy",
       "name": "VISF — VI Sex Framework (WIP)",
-      "version": "0.1.8",
+      "version": "0.1.9",
       "tag": "WIP",
       "always_on": false,
-      "description": "WORK IN PROGRESS (WIP) — Native paired-animation & intimacy framework for GTA 6 (standalone repo: github.com/fxceless/VISF). Features Real Crib Furniture (beds, couches, chairs, tables & kitchen counters inside safehouses), Public & Alley Walls anywhere in Leonida, Parked Car Sex & Open Pickup Truck Beds (Front Seat, Backseat, Truck Bed, Car Hood, Car Trunk & Car Side with non-conflicting [X/G] & [B] prompts), Pester (GTA 6's native Tinder-parody dating app with 20 Vice City women & custom AI portraits), Fappages (native Backpages-parody app with 10 bookable Vice City escorts), Mandy (Pipework sink mission branch + Contacts & WhatUp! Bootycall), custom circular Pester & Fappages phone icons, and 89 paired positions across 9 included .panim packs with breast/booty physics, stabilized hair, safe separated exits, facial expressions, native voice audio, and orbit/POV camera. WARNING: Having other mods enabled alongside VISF may potentially cause bugs or conflicts — if you hit issues, try disabling other mods while using VISF. 1-CLICK PATCHERS BELOW: Click Apply Pester & Fappages UI Patch for all 20 AI Pester portraits + custom phone icons, and Apply Mandy Areola Patch for Mandy's matching rosy-tan chest areolas.",
+      "description": "WORK IN PROGRESS (WIP) — Native paired-animation & intimacy framework for GTA 6 supporting BOTH playable protagonists (Jason & Lucia — including Character-Swapped Mandy & Vicki; standalone repo: github.com/fxceless/VISF). Features Playable Lucia Support (6 story male contacts in Contacts & WhatUp!, Fappages Men's Edition with 10 male escorts, Pester Men's Edition with 12 male dates, skin-tone-matched male NPC genitals with 6-bone erection posing, male-to-female cunnilingus/facesitting/69 tracking, 42-slot full strip, and automatic Character-Swapped Mandy/Vicki anatomy), Jason's Mandy (Pipework sink branch + Bootycall), 20 female Pester dates & 10 female Fappages escorts, Real Crib Furniture across 15 safehouses (including multi-floor apartments), Public & Alley Walls, Parked Car Sex & Open Pickup Truck Beds, true native REL_PLAYER_ALLY + CPedGroup companion AI, customizable KB+M & controller keybinds, and 135 paired positions across 14 included .panim packs (including 5 new Lucia packs). WARNING: Having other mods enabled alongside VISF may potentially cause bugs or conflicts — if you hit issues, try disabling other mods while using VISF. 1-CLICK PATCHERS BELOW: Click Apply Pester & Fappages UI Patch for all 20 AI Pester portraits + custom phone icons, and Apply Mandy Areola Patch for Mandy's matching rosy-tan chest areolas.",
       "switches": [
         {
           "key": "intimacy.enabled",
