@@ -106,6 +106,8 @@ url = https://streams.ilovemusic.de/iloveradio17.mp3
 
 ### In-Game Radio Controls
 
+**Audio Output** in Mod Settings → Custom Radio routes local tracks and streams to the system default or a specific Windows playback device. The choice is saved in `custom-radios/radio-output.txt`. If a selected device disconnects, reconnect it or choose another output. Spotify and game audio keep their own routing.
+
 - **Smartphone Radio App** (open **Radio** on Jason's phone):
   - **A** — Play / Pause (on foot: puts Headphones on / off)
   - **D-Pad Left / Right** — Previous / Next Track
