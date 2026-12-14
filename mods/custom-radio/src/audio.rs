@@ -76,6 +76,10 @@ impl PcmRing {
         self.space_cv.notify_all();
     }
 
+    pub fn drained(&self) -> bool {
+        self.buf.lock().unwrap_or_else(|e| e.into_inner()).is_empty()
+    }
+
     pub fn generation(&self) -> u32 {
         self.clear_gen.load(Ordering::Acquire)
     }
@@ -399,7 +403,9 @@ unsafe fn decode_mf_inner(
     if clamped_seek > 500 {
         let pos_hns = (clamped_seek as i64).saturating_mul(10_000);
         let pv = PROPVARIANT::from(pos_hns);
-        let _ = unsafe { reader.SetCurrentPosition(&windows_core::GUID::zeroed(), &pv) };
+        if unsafe { reader.SetCurrentPosition(&windows_core::GUID::zeroed(), &pv) }.is_err() {
+            seek_out_ms.store(0, Ordering::Release);
+        }
     }
 
     let mut scratch: Vec<f32> = Vec::with_capacity(8192);
@@ -558,14 +564,22 @@ fn probe_ffmpeg_duration_ms(ffmpeg: &Path, input: &str) -> u64 {
     ((h * 3600.0 + m * 60.0 + s) * 1000.0).round() as u64
 }
 
-/// Radio Clock seek clamp: wraps `seek_ms` into the track length and never seeks into the last 3 seconds
-/// (or into tracks shorter than 5 seconds / of unknown length).
+/// Seek clamp shared by Radio Clock and local station resume: preserves valid in-track seeks
+/// (`500 < seek_ms < dur_ms`), wraps oversized Radio Clock seeks into tracks longer than 5 seconds
+/// (avoiding the last 3 seconds), and returns 0 otherwise.
 pub fn clamp_radio_seek_ms(seek_ms: u64, dur_ms: u64) -> u64 {
-    if seek_ms <= 500 || dur_ms <= 5_000 {
+    if seek_ms <= 500 {
         return 0;
     }
-    let s = seek_ms % dur_ms;
-    if dur_ms.saturating_sub(s) < 3_000 { 0 } else { s }
+    if seek_ms < dur_ms {
+        return seek_ms;
+    }
+    if dur_ms > 5_000 {
+        let s = seek_ms % dur_ms;
+        if dur_ms.saturating_sub(s) < 3_000 { 0 } else { s }
+    } else {
+        0
+    }
 }
 
 /// Decodes a local file. Order: built-in decoder (`symphonia`, MP3/FLAC/WAV/M4A/AAC/ALAC/OGG Vorbis — no OS codecs,
@@ -606,7 +620,7 @@ pub fn decode_local_file(
             dur_out_ms.store(dur, Ordering::Relaxed);
         }
         let clamped_seek = clamp_radio_seek_ms(seek_ms, dur);
-        seek_out_ms.store(clamped_seek, Ordering::Relaxed);
+        seek_out_ms.store(clamped_seek, Ordering::Release);
         return decode_with_ffmpeg(ff, &s, clamped_seek, ring, my_gen, stop);
     }
     decode_with_media_foundation(&s, seek_ms, ring, my_gen, stop, dur_out_ms, seek_out_ms)

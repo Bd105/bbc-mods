@@ -97,7 +97,7 @@ pub fn decode_with_symphonia(
             }
         }
     }
-    seek_out_ms.store(clamped_seek, Ordering::Relaxed);
+    seek_out_ms.store(clamped_seek, Ordering::Release);
 
     let interrupted = || stop.load(Ordering::Acquire) || ring.generation() != my_gen;
     let fail = |produced: bool, msg: String| {
