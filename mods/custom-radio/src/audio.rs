@@ -635,6 +635,9 @@ pub struct FolderPlaylist {
     pub files: Vec<PathBuf>,
     pub order: Vec<usize>,
     pub cursor: usize,
+    pub(crate) mode: crate::radio::playback::Mode,
+    pub(crate) default_shuffle: bool,
+    pub(crate) shuffle_seed: u64,
     pub started_at: Instant,
     pub track_offset_ms: u64,
 }
@@ -642,7 +645,10 @@ pub struct FolderPlaylist {
 impl FolderPlaylist {
     pub fn new(files: Vec<PathBuf>, shuffle: bool, seed: u64) -> Self {
         let order = if shuffle { shuffle_indices(files.len(), seed) } else { (0..files.len()).collect() };
-        Self { files, order, cursor: 0, started_at: Instant::now(), track_offset_ms: 0 }
+        Self {
+            files, order, cursor: 0, started_at: Instant::now(), track_offset_ms: 0,
+            mode: Default::default(), default_shuffle: shuffle, shuffle_seed: seed,
+        }
     }
 
     pub fn current(&self) -> Option<&Path> {

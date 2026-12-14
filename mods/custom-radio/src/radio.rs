@@ -85,6 +85,7 @@ enum Cmd {
     ReloadConfig,
     VolumeStep,
     VolumeDelta(i8),
+    UpdatePlayback,
     RefreshWheelLabels,
 }
 
@@ -591,6 +592,15 @@ fn coordinator_thread(rt: Arc<Runtime>, mut volume: volume::VolumeMemory) {
                         wheel::update_dynamic_labels(&np);
                     }
                 }
+                Cmd::UpdatePlayback => {
+                    let mode = playback::current();
+                    for list in folder_cache.values() {
+                        list.lock().unwrap_or_else(|e| e.into_inner()).apply_mode(mode);
+                    }
+                    if let Err(e) = playback::save(&default_radio_dir(), mode) {
+                        tracing::warn!("custom-radio: could not save playback mode: {e}");
+                    }
+                }
                 Cmd::RefreshWheelLabels => {
                     let np = rt.now_playing.lock().unwrap_or_else(|e| e.into_inner()).clone();
                     if !np.station.is_empty() {
@@ -847,6 +857,7 @@ fn coordinator_thread(rt: Arc<Runtime>, mut volume: volume::VolumeMemory) {
                                     seed,
                                 )))
                             });
+                            pl.lock().unwrap_or_else(|e| e.into_inner()).apply_mode(playback::current());
                             worker_handle = Some(spawn_folder_worker(
                                 Arc::clone(&rt),
                                 station.name.clone(),
@@ -1201,7 +1212,7 @@ fn spawn_folder_worker(
                     &rt.current_seek_ms,
                 );
                 match res {
-                    Ok(true) => pl.lock().unwrap_or_else(|e| e.into_inner()).next(),
+                    Ok(true) => pl.lock().unwrap_or_else(|e| e.into_inner()).finished_track(),
                     Ok(false) => break,
                     Err(e) => {
                         tracing::warn!("custom-radio folder decode error ({}): {e}", path.display());
@@ -1691,6 +1702,8 @@ extern "C" fn get_notify_volume_foot() -> bool { NOTIFY_VOLUME_FOOT.load(Orderin
 extern "C" fn set_notify_volume_foot(v: bool) { NOTIFY_VOLUME_FOOT.store(v, Ordering::Relaxed) }
 extern "C" fn get_notify_volume_vehicle() -> bool { NOTIFY_VOLUME_VEHICLE.load(Ordering::Relaxed) }
 extern "C" fn set_notify_volume_vehicle(v: bool) { NOTIFY_VOLUME_VEHICLE.store(v, Ordering::Relaxed) }
+pub(crate) mod playback;
+
 extern "C" fn get_shuffle() -> bool { SHUFFLE_LOCAL.load(Ordering::Relaxed) }
 extern "C" fn set_shuffle(v: bool) { SHUFFLE_LOCAL.store(v, Ordering::Relaxed) }
 
@@ -1859,6 +1872,15 @@ fn register_mod_settings() {
     );
     sdk::register_choice(
         GROUP,
+        "custom_radio.playback",
+        "Local Playback Mode",
+        "Overrides shuffle for local folders. Use existing settings restores the shuffle switch and station defaults.",
+        playback::values,
+        playback::get,
+        playback::set,
+    );
+    sdk::register_choice(
+        GROUP,
         "custom_radio.reload",
         "Reload Stations",
         "Re-scan custom-radios\\ folders and stations.ini (after using Edit-Radio-Stations.cmd) without restarting.",
@@ -1883,6 +1905,7 @@ pub fn install(base: usize) {
     NOTIFY_VOLUME_FOOT.store(cfg.notify_volume_foot, Ordering::Relaxed);
     NOTIFY_VOLUME_VEHICLE.store(cfg.notify_volume_vehicle, Ordering::Relaxed);
     SHUFFLE_LOCAL.store(cfg.shuffle, Ordering::Relaxed);
+    playback::load(&dir);
     SPOTIFY_MODE.store(cfg.spotify_mode as u8, Ordering::Relaxed);
 
     let station_count = cfg.stations.len();
