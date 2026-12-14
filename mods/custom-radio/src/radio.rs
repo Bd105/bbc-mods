@@ -1,6 +1,8 @@
 //! Custom Radio & Dual-Mode Spotify Coordinator (calibrated stock-level loudness + live GTA 6
 //! Dynamic Mixer ducking for phone calls, NPC dialogue, cutscenes, and Audio Settings sliders).
 
+mod volume;
+
 use std::collections::HashMap;
 use std::ffi::c_void;
 use std::path::PathBuf;
@@ -461,7 +463,7 @@ fn spawn_spotify_worker(rt: Arc<Runtime>) -> mpsc::Sender<SpotifyJob> {
     tx
 }
 
-fn coordinator_thread(rt: Arc<Runtime>) {
+fn coordinator_thread(rt: Arc<Runtime>, mut volume: volume::VolumeMemory) {
     let spotify_tx = spawn_spotify_worker(Arc::clone(&rt));
     let mut active_idx: usize = 0;
     let mut active_is_spotify = false;
@@ -599,6 +601,9 @@ fn coordinator_thread(rt: Arc<Runtime>) {
                     let dir = default_radio_dir();
                     let new_cfg = load_config(&dir);
                     station_icons::configure(&new_cfg.stations, &dir);
+                    if volume.change_default(new_cfg.volume_pct) {
+                        VOLUME_PCT.store(new_cfg.volume_pct, Ordering::Relaxed);
+                    }
                     let n = new_cfg.stations.len();
                     let summary: Vec<(String, StationKind)> =
                         new_cfg.stations.iter().map(|s| (s.name.clone(), s.kind.clone())).collect();
@@ -615,6 +620,9 @@ fn coordinator_thread(rt: Arc<Runtime>) {
                 }
             }
         }
+
+        // Menu, keyboard, phone and controller all update this percentage. Keep disk I/O off the UI thread.
+        volume.save_if_changed(current_volume_pct());
 
         // 2) Master disable check.
         if !is_enabled() {
@@ -1856,7 +1864,8 @@ pub fn install(base: usize) {
     let cfg = load_config(&dir);
     station_icons::configure(&cfg.stations, &dir);
 
-    VOLUME_PCT.store(cfg.volume_pct, Ordering::Relaxed);
+    let (volume, initial) = volume::VolumeMemory::load(&dir, cfg.volume_pct);
+    VOLUME_PCT.store(initial, Ordering::Relaxed);
     PLAY_ON_FOOT.store(cfg.play_on_foot, Ordering::Relaxed);
     DUCK_CUTSCENES.store(cfg.duck_in_cutscenes, Ordering::Relaxed);
     PAUSE_IN_MENU.store(cfg.pause_in_menu, Ordering::Relaxed);
@@ -1898,7 +1907,7 @@ pub fn install(base: usize) {
 
     let rt_coord = Arc::clone(&rt);
     let _ = std::thread::Builder::new().name("custom-radio-coord".into()).spawn(move || {
-        coordinator_thread(rt_coord);
+        coordinator_thread(rt_coord, volume);
     });
     let _ = std::thread::Builder::new().name("custom-radio-input".into()).spawn(input_thread);
 
