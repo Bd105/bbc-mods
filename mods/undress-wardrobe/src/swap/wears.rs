@@ -1082,11 +1082,12 @@ unsafe extern "C" fn create_entered(_regs: *mut Regs) {
     if let Ok(mut said) = GUARDED.lock() {
         said.clear();
     }
-    // Reset per-session wardrobe pack loaded flags so cross-character clothing packs are requested anew.
+    // Reset per-session wardrobe pack loaded flags so cross-character clothing packs are requested anew,
+    // and arm persisted Mandy/Vicki wardrobe pins for the active character.
     for f in &WARDROBE_PACK_LOADED {
         f.store(false, Relaxed);
     }
-    crate::wardrobe::clear_pins("session start");
+    crate::wardrobe::on_session_start();
 }
 
 /// larp-mods (Undress): asks for the lead's OWN look's files while they wear another character, so pieces defined
@@ -1246,7 +1247,7 @@ unsafe extern "C" fn tick(_regs: *mut Regs) {
         }
         let who = settings::character(lead.index).name;
         if lead.index == 0 {
-            crate::wardrobe::clear_pins("character swapped");
+            crate::wardrobe::on_character_swapped();
         }
         if now.2 {
             if !before.2 {

@@ -1,3 +1,20 @@
+## BBC Mods v0.7.28 + BBC Mod Manager v0.3.28 — Patch Notes
+
+### Undress, Character Swap & Wardrobe v1.0.3 (`bbc_mods.dll`)
+- **Fixed Mandy & Vicki Exclusive Outfits Reverting to Vanilla on Restart & Mix-and-Match:**
+  - **Tab-Scoped Mix-and-Match Unpinning:** Fixed `pin_has_new_native` and `build_pin_steps` unpinning unrelated slots when mixing Mandy/Vicki items with vanilla clothes (e.g., equipping a vanilla Top while wearing Mandy/Vicki Shorts no longer lets Lucia's underlying vanilla shorts drop the Shorts pin).
+  - **Per-Character Persistence (`wardrobe-pins.ini`):** Persists active pinned Mandy/Vicki wardrobe outfits & mix-and-match pieces separately for `[lucia]`, `[mandy]`, and `[vicki]` beside `character-swap.ini`, automatically preloading required packs (`1/2/3`) and atomically re-applying pinned pieces on game restart, save load, character swap, or switching back from Jason (while leaving temporary Undress strips untouched).
+
+### VISF — VI Sex Framework (WIP) v0.1.10 (`bbc_mods.dll` — Fixes [VISF#9](https://github.com/fxceless/VISF/issues/9))
+- **Fixed Ambient / Nudist-Beach Scenario NPCs Despawning Mid-Scene:**
+  - Detoured GTA 6's `CanPedBeDeleted` (`0x1450C1070`) and `CEntity::QueueDestroy` (`0x1409EA7E0`) to protect active non-player VISF scene and choice-modal partners from `CPedPopulation` / scenario-point recycling without leaking mission-entity slots (protection clears automatically on scene exit/unlock).
+  - Preserved native `SLOT_FEMALE_GENITALS` on already-nude ambient beach women instead of stacking a duplicate genital piece on top.
+
+### BBC Mod Manager v0.3.28
+- Updated built-in catalog for **Undress, Character Swap & Wardrobe v1.0.3** and **VISF — VI Sex Framework (WIP) v0.1.10**.
+
+---
+
 ## BBC Mods v0.7.27 + BBC Mod Manager v0.3.27 — Patch Notes
 
 ### Chainsaw Weapon (WIP) v0.1.2 (`chainsaw.dll` — Streaming Crash Fix)

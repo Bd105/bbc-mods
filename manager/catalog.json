@@ -1,5 +1,5 @@
 {
-  "version": "0.7.27",
+  "version": "0.7.28",
   "base": "LARP & VODKA (Universal)",
   "package": null,
   "previous": [],
@@ -33,7 +33,7 @@
     {
       "id": "undress-wardrobe",
       "name": "Undress, Character Swap & Wardrobe",
-      "version": "1.0.2",
+      "version": "1.0.3",
       "tag": "WARDROBE",
       "always_on": false,
       "description": "Adds a dedicated CLOTHES tab to the loadout wheel (WEAPONS | ITEMS | CLOTHES — cycle with RB/Q, toggle Top, Bra/Pasties, Bottoms, Underwear, Shoes, and Accessories live with A/Cross/Enter or D-pad Down; works in both Hold and Hold & Release loadout modes), lets Lucia play as herself, Mandy, or Vicki under Pause Menu > Mod Settings > Undress (preserving each character's own body shape, skin, nipples/areolas, and exact skin-tone-matched genitals for Lucia, Mandy, and Vicki), includes a 1-click Mandy Skin & Areola Texture Patch below (with automatic backup & restore), and adds a 'Mandy and Vicki' mix-and-match tab with 33 outfits & pieces to Lucia/Mandy/Vicki's safehouse wardrobe.",
@@ -181,7 +181,7 @@
     {
       "id": "intimacy",
       "name": "VISF — VI Sex Framework (WIP)",
-      "version": "0.1.9",
+      "version": "0.1.10",
       "tag": "WIP",
       "always_on": false,
       "description": "WORK IN PROGRESS (WIP) — Native paired-animation & intimacy framework for GTA 6 supporting BOTH playable protagonists (Jason & Lucia — including Character-Swapped Mandy & Vicki; standalone repo: github.com/fxceless/VISF). Features Playable Lucia Support (6 story male contacts in Contacts & WhatUp!, Fappages Men's Edition with 10 male escorts, Pester Men's Edition with 12 male dates, skin-tone-matched male NPC genitals with 6-bone erection posing, male-to-female cunnilingus/facesitting/69 tracking, 42-slot full strip, and automatic Character-Swapped Mandy/Vicki anatomy), Jason's Mandy (Pipework sink branch + Bootycall), 20 female Pester dates & 10 female Fappages escorts, Real Crib Furniture across 15 safehouses (including multi-floor apartments), Public & Alley Walls, Parked Car Sex & Open Pickup Truck Beds, true native REL_PLAYER_ALLY + CPedGroup companion AI, customizable KB+M & controller keybinds, and 135 paired positions across 14 included .panim packs (including 5 new Lucia packs). WARNING: Having other mods enabled alongside VISF may potentially cause bugs or conflicts — if you hit issues, try disabling other mods while using VISF. 1-CLICK PATCHERS BELOW: Click Apply Pester & Fappages UI Patch for all 20 AI Pester portraits + custom phone icons, and Apply Mandy Areola Patch for Mandy's matching rosy-tan chest areolas.",
