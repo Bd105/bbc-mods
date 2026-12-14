@@ -1777,6 +1777,15 @@ fn register_mod_settings() {
     );
     sdk::register_choice(
         GROUP,
+        "custom_radio.output",
+        "Audio Output",
+        "Choose the radio playback device. An offline selection stays silent until reconnected. Spotify uses its own output.",
+        crate::outputs::values,
+        crate::outputs::get,
+        crate::outputs::set,
+    );
+    sdk::register_choice(
+        GROUP,
         "custom_radio.volume",
         "Radio Volume",
         "Calibrated volume level for Custom Radio & Spotify (also follows Pause Menu Audio sliders & phone-call ducking).",
@@ -1878,6 +1887,7 @@ pub fn install(base: usize) {
 
     let station_count = cfg.stations.len();
     let spotify_api = Arc::new(SpotifyApi::new(&dir));
+    crate::outputs::install(&dir);
     let sink = WasapiSink::start();
 
     let rt = Arc::new(Runtime {

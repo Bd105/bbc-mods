@@ -2,7 +2,7 @@
 //! + local folder Radio Clock playback engine.
 //!
 //! Architecture:
-//! - One lightweight audio thread owns a shared-mode WASAPI `IAudioClient` / `IAudioRenderClient` on the default
+//! - One lightweight audio thread owns a shared-mode WASAPI `IAudioClient` / `IAudioRenderClient` on the selected
 //!   Windows render device, reading 48 kHz stereo `f32` PCM from a lock-free/bounded ring buffer, resampling cleanly
 //!   to the device's native mix format (`nSamplesPerSec`, `nChannels`), and applying smooth per-sample volume ramping.
 //! - A decoder worker thread decodes the active source (local file via the built-in `symphonia` decoder with
@@ -21,7 +21,7 @@ use std::time::{Duration, Instant};
 use symphonia::core::io::ReadOnlySource;
 use windows::Win32::Media::Audio::{
     AUDCLNT_SHAREMODE_SHARED, IAudioClient, IAudioRenderClient, IMMDeviceEnumerator, MMDeviceEnumerator,
-    WAVEFORMATEX, WAVEFORMATEXTENSIBLE, eConsole, eRender,
+    WAVEFORMATEX, WAVEFORMATEXTENSIBLE,
 };
 use windows::Win32::Media::MediaFoundation::{
     IMFMediaType, IMFSourceReader, MF_API_VERSION, MF_MT_AUDIO_BITS_PER_SAMPLE, MF_MT_AUDIO_NUM_CHANNELS,
@@ -187,9 +187,8 @@ fn run_wasapi_loop(
     unsafe {
         let enumerator: IMMDeviceEnumerator =
             CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL).map_err(|e| format!("MMDeviceEnumerator: {e}"))?;
-        let device = enumerator
-            .GetDefaultAudioEndpoint(eRender, eConsole)
-            .map_err(|e| format!("GetDefaultAudioEndpoint: {e}"))?;
+        let revision = crate::outputs::REVISION.load(Ordering::Acquire);
+        let device = crate::outputs::resolve(&enumerator)?;
         let client: IAudioClient = device.Activate(CLSCTX_ALL, None).map_err(|e| format!("Activate IAudioClient: {e}"))?;
         let fmt_ptr = client.GetMixFormat().map_err(|e| format!("GetMixFormat: {e}"))?;
         let fmt: WAVEFORMATEX = *fmt_ptr;
@@ -225,6 +224,10 @@ fn run_wasapi_loop(
 
         loop {
             std::thread::sleep(Duration::from_millis(10));
+            if revision != crate::outputs::REVISION.load(Ordering::Acquire) {
+                let _ = client.Stop();
+                return Ok(());
+            }
             let padding = client.GetCurrentPadding().map_err(|e| format!("GetCurrentPadding: {e}"))?;
             let avail = buf_frames.saturating_sub(padding);
             if avail == 0 {
