@@ -319,6 +319,13 @@ pub fn compute_calibrated_gain(
         dynamic_duck = dynamic_duck.min(0.20);
     }
 
+    // Native scripted conversation / phone-call ducking (`AUDIO::_IS_ANY_CONVERSATION_PLAYING(false)`):
+    // handles phone calls where Dynamic Mixer ducks a child radio category without changing `radio + 0x70`,
+    // while never double-attenuating if Dynamic Mixer already ducked lower.
+    if duck_enabled && snap.in_conversation {
+        dynamic_duck = dynamic_duck.min(0.32);
+    }
+
     (user_curve * ref_scale * game_slider * dynamic_duck).clamp(0.0, 1.0)
 }
 
@@ -2015,6 +2022,7 @@ mod tests {
             in_vehicle: true,
             paused: false,
             in_cutscene: false,
+            in_conversation: false,
             game_station_ptr: 0x1234,
             game_radio_slider: 1.0,
             game_dynamic_duck: 1.0,
@@ -2027,11 +2035,21 @@ mod tests {
         // 0.70^1.3 * 1.00 ≈ 0.629 (63% Windows session volume for Spotify at default 70%).
         assert!((0.58..=0.68).contains(&g_spotify), "g_spotify={g_spotify}");
 
-        // Lucia phone call ducks radio category by ~-14 dB (~0.20 linear).
+        // Lucia phone call ducks radio category by ~-14 dB (~0.20 linear) — must not double-duck with conversation flag.
         let mut phone_call = driving;
         phone_call.game_dynamic_duck = 0.20;
+        phone_call.in_conversation = true;
         let g_call = compute_calibrated_gain(70, false, &phone_call, true, false);
         assert!((g_call - g_drive * 0.20).abs() < 1e-4, "g_call={g_call}, g_drive={g_drive}");
+
+        // Phone call when Dynamic Mixer stays at 0.0 dB (1.0 linear): native conversation signal ducks to 0.32.
+        let mut conv_only = driving;
+        conv_only.in_conversation = true;
+        let g_conv = compute_calibrated_gain(70, false, &conv_only, true, false);
+        assert!((g_conv - g_drive * 0.32).abs() < 1e-4, "g_conv={g_conv}, g_drive={g_drive}");
+        // Turning Auto Duck off disables conversation ducking too.
+        let g_conv_off = compute_calibrated_gain(70, false, &conv_only, false, false);
+        assert!((g_conv_off - g_drive).abs() < 1e-4, "g_conv_off={g_conv_off}, g_drive={g_drive}");
 
         // Lowering Pause Menu Music/Radio slider to 50% halves volume.
         let mut half_slider = driving;

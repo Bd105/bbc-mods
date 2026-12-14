@@ -77,6 +77,14 @@ const RVA_PLAYER_PED: usize = 0x0AB5_6E38;
 const RVA_PED_VEHICLE: usize = 0x04DD_7510;
 const ENTRY_PED_VEHICLE: &[u8] = &[0x48, 0x83, 0xEC, 0x28, 0xE8, 0x27, 0x00, 0x00, 0x00];
 
+// Native `AUDIO::_IS_ANY_CONVERSATION_PLAYING(bool)` (`0x0FE6A1905D353621` -> `0x144BF5520` -> `0x1421467E0`):
+// checks `g_ScriptedConversationMgr` (`0x14AB739C0`) for active phone calls / scripted conversations.
+const RVA_SCRIPTED_CONV_MGR: usize = 0x0AB7_39C0;
+const RVA_IS_ANY_CONVERSATION_PLAYING: usize = 0x0214_67E0;
+const ENTRY_IS_ANY_CONVERSATION_PLAYING: &[u8] = &[
+    0x56, 0x57, 0x48, 0x83, 0xEC, 0x28, 0x89, 0xC8, 0x48, 0x8B, 0x0D, 0xD1, 0xD1, 0xA2, 0x08,
+];
+
 const RVA_UI_FRONTEND_ACTIVE: usize = 0x0984_8C01;
 const RVA_USER_PAUSE: usize = 0x0ABB_E2E0;
 const RVA_MENU_PAUSE: usize = 0x0ABB_E2E1;
@@ -88,6 +96,8 @@ static BASE: AtomicUsize = AtomicUsize::new(0);
 static ORIG_SET_OUTPUT_VOLUMES: AtomicUsize = AtomicUsize::new(0);
 static HAVE_PED_VEHICLE: AtomicBool = AtomicBool::new(false);
 static HAVE_GET_RADIO_STATION: AtomicBool = AtomicBool::new(false);
+static HAVE_IS_ANY_CONVERSATION_PLAYING: AtomicBool = AtomicBool::new(false);
+static LAST_LOGGED_CONVERSATION: AtomicBool = AtomicBool::new(false);
 
 static MUTE_GAME_RADIO: AtomicBool = AtomicBool::new(false);
 
@@ -104,6 +114,7 @@ const BIT_IN_VEHICLE: u8 = 1 << 0;
 const BIT_PAUSED: u8 = 1 << 1;
 const BIT_CUTSCENE: u8 = 1 << 2;
 const BIT_PLAYER_READY: u8 = 1 << 3;
+const BIT_CONVERSATION: u8 = 1 << 4;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct GameSnapshot {
@@ -111,6 +122,8 @@ pub struct GameSnapshot {
     pub in_vehicle: bool,
     pub paused: bool,
     pub in_cutscene: bool,
+    /// Active phone call or scripted conversation (`AUDIO::_IS_ANY_CONVERSATION_PLAYING(false)`).
+    pub in_conversation: bool,
     pub game_station_ptr: usize,
     /// User's live Pause Menu > Settings > Audio (Music/Radio × Master) linear gain `[0.0..1.0]`.
     pub game_radio_slider: f32,
@@ -133,6 +146,7 @@ pub fn snapshot() -> GameSnapshot {
         in_vehicle: (b & BIT_IN_VEHICLE) != 0,
         paused: (b & BIT_PAUSED) != 0,
         in_cutscene: (b & BIT_CUTSCENE) != 0,
+        in_conversation: (b & BIT_CONVERSATION) != 0,
         game_station_ptr: LAST_GAME_STATION_PTR.load(Ordering::Acquire),
         game_radio_slider: f32::from_bits(GAME_RADIO_SLIDER_BITS.load(Ordering::Relaxed)),
         game_dynamic_duck: f32::from_bits(GAME_DYNAMIC_DUCK_BITS.load(Ordering::Relaxed)),
@@ -350,6 +364,10 @@ pub fn install(base: usize) -> bool {
     };
     HAVE_PED_VEHICLE.store(check(RVA_PED_VEHICLE, ENTRY_PED_VEHICLE), Ordering::Release);
     HAVE_GET_RADIO_STATION.store(check(RVA_GET_PLAYER_RADIO_STATION, ENTRY_GET_PLAYER_RADIO_STATION), Ordering::Release);
+    HAVE_IS_ANY_CONVERSATION_PLAYING.store(
+        check(RVA_IS_ANY_CONVERSATION_PLAYING, ENTRY_IS_ANY_CONVERSATION_PLAYING),
+        Ordering::Release,
+    );
 
     if !check(RVA_SET_OUTPUT_VOLUMES, ENTRY_SET_OUTPUT_VOLUMES) {
         tracing::warn!("custom-radio: SetOutputVolumes bytes differ at {:#x}; radio mute hook skipped", base + RVA_SET_OUTPUT_VOLUMES);
@@ -366,9 +384,10 @@ pub fn install(base: usize) -> bool {
     } {
         Ok(()) => {
             tracing::info!(
-                "custom-radio: 1/1 audio submix hook placed (ped_veh={}, radio_getter={})",
+                "custom-radio: 1/1 audio submix hook placed (ped_veh={}, radio_getter={}, conv_getter={})",
                 HAVE_PED_VEHICLE.load(Ordering::Relaxed),
-                HAVE_GET_RADIO_STATION.load(Ordering::Relaxed)
+                HAVE_GET_RADIO_STATION.load(Ordering::Relaxed),
+                HAVE_IS_ANY_CONVERSATION_PLAYING.load(Ordering::Relaxed)
             );
             true
         }
@@ -504,6 +523,20 @@ pub fn poll_from_script_tick() {
             if unsafe { get_veh(ped_id) } != 0 {
                 bits |= BIT_IN_VEHICLE;
             }
+        }
+    }
+
+    if HAVE_IS_ANY_CONVERSATION_PLAYING.load(Ordering::Relaxed)
+        && read::<usize>(base + RVA_SCRIPTED_CONV_MGR).is_some_and(|m| m > 0x10000)
+    {
+        let is_conv: unsafe extern "win64" fn(u8) -> u8 =
+            unsafe { std::mem::transmute(base + RVA_IS_ANY_CONVERSATION_PLAYING) };
+        let playing = unsafe { is_conv(0) } != 0;
+        if playing {
+            bits |= BIT_CONVERSATION;
+        }
+        if LAST_LOGGED_CONVERSATION.swap(playing, Ordering::Relaxed) != playing {
+            tracing::info!("custom-radio conversation ducking: active={playing}");
         }
     }
 
