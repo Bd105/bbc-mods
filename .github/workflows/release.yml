@@ -143,17 +143,33 @@ jobs:
           $zip = "dist/bbc-mods-universal-$ver.zip"
           $assets = @("dist/catalog.json", $zip, "dist/BBC-Mod-Manager.exe", "dist/Mandy-Areola-Patcher.exe", "dist/Pester-UI-Patcher.exe", "dist/VI-Body-Preset-Installer.exe")
           if (Test-Path "dist/PATCH-NOTES.txt") { $assets += "dist/PATCH-NOTES.txt" }
+          $notesFile = $null
+          if (Test-Path "PATCH-NOTES.md") {
+            # Post ONLY the latest release section (everything before the first `---` divider) so
+            # GitHub release posts never dump the entire cumulative history.
+            $latestLines = @()
+            foreach ($line in (Get-Content -Path "PATCH-NOTES.md" -Encoding UTF8)) {
+              if ($line.Trim() -eq "---" -and $latestLines.Count -gt 0) { break }
+              $latestLines += $line
+            }
+            $latestBody = ($latestLines -join "`n").Trim()
+            if ($latestBody.Length -gt 0) {
+              $latestBody += "`n`n*Full history: [PATCH-NOTES.md](https://github.com/fxceless/bbc-mods/blob/main/PATCH-NOTES.md)*`n"
+              Set-Content -Path "dist/RELEASE-NOTES.md" -Value $latestBody -Encoding UTF8 -NoNewline
+              $notesFile = "dist/RELEASE-NOTES.md"
+            }
+          }
           $exists = gh release view $tag 2>$null
           if ($LASTEXITCODE -eq 0) {
             gh release upload $tag @assets --clobber
-            if (Test-Path "PATCH-NOTES.md") {
-              gh release edit $tag --notes-file "PATCH-NOTES.md"
+            if ($notesFile) {
+              gh release edit $tag --notes-file $notesFile
             }
           } else {
-            if (Test-Path "PATCH-NOTES.md") {
+            if ($notesFile) {
               gh release create $tag @assets `
                 --title "BBC Mods $tag (Universal + Mod Manager v${{ steps.ver.outputs.manager_version }})" `
-                --notes-file "PATCH-NOTES.md"
+                --notes-file $notesFile
             } else {
               gh release create $tag @assets `
                 --title "BBC Mods $tag (Universal + Mod Manager v${{ steps.ver.outputs.manager_version }})" `
