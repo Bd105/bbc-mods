@@ -601,6 +601,7 @@ pub fn verify_all_entries(base: usize) -> bool {
             || *rva == RVA_SECMO_INIT_NODE_FLAGS
             || *rva == RVA_UNLOCK
             || *rva == RVA_LOCALIZED_TEXT_RESOLVE
+            || *rva == RVA_QUEUE_DESTROY_OBJECT
         {
             check_bytes_or_detoured(base + *rva, entry)
         } else {

@@ -1,3 +1,14 @@
+## BBC Mods v0.7.32 + BBC Mod Manager v0.3.32 — Patch Notes
+
+### Chainsaw Weapon (WIP) v0.1.3 (`mods/chainsaw.dll` — VISF Coexistence Fix)
+- **Fixed Chainsaw Skipping All Hooks Alongside VISF `v0.1.10+`:**
+  - Added `RVA_QUEUE_DESTROY_OBJECT` (`+0x9EA7E0`) to `chainsaw.dll`'s `check_bytes_or_detoured` allowlist in `verify_all_entries()` so VISF's `CEntity::QueueDestroy` NPC-despawn protection detour (`E9`) no longer triggers a `74/75` prologue mismatch that disabled the Chainsaw mod.
+
+### BBC Mod Manager v0.3.32
+- Updated built-in catalog for **Chainsaw Weapon (WIP) v0.1.3**.
+
+---
+
 ## BBC Mods v0.7.31 + BBC Mod Manager v0.3.31 — Patch Notes
 
 ### Universal Loader (`xinput1_4.dll`) & Mod Settings v0.2.2 (`bbc_mods.dll` — LarpCity v1.4 Compatibility, Fixes #32)
