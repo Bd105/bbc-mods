@@ -1,3 +1,24 @@
+## BBC Mods v0.7.34 + BBC Mod Manager v0.3.34 — Patch Notes
+
+### VISF — VI Sex Framework (WIP) v0.1.11 (`bbc_mods.dll`) — **[EXTREME WIP] Lucia Street Escort, Stripper Pole & Street Twerk**
+> **EXTREME WIP:** This new female-side Street Escort, Stripper Pole Dancing, and Street Twerk section is an early experimental work in progress — it works end-to-end, but still has animation quirks (such as front-seat clipping in smaller cars and pole/street animations still being tuned).
+
+- **Stripper Pole Dancing (EXTREME WIP — Lucia, Mandy & Vicki):**
+  - Walk up to real stripper poles (including Lucia's Crosstown apartment pole `nm16_apt1b_lounge_pole_tidy` and strip-club poles) for native `CUiPrompt` controls (**`[Y / E]`** Dance on Pole / Next Move, **`[X / G]`** Strip Top → Strip Naked → Restore Outfit, **`[B]`** Stop Dancing) with VI CBBE & jiggle physics.
+- **Street Twerk & Paid Client Pickups (EXTREME WIP):**
+  - Press **`T`** (Keyboard) or **`LB + D-Pad Down`** (Controller — *note: if also using VI OBody on controller, rebind OBody's combo under Pause Menu → Mod Settings → OBody: NPC Switcher*) outdoors near a street to twerk and attract a passing male driver (or spawn a persistent client if traffic is empty).
+  - The client pulls over, exits, walks up for GTA 6's native rate negotiation modal (**`$200`** Keep Outfit / **`$350`** Nude / Wave Off), walks back to his driver seat, waits for you to board passenger via **`[Y / E]`** (*Get In Passenger Seat* — zero carjacking via native Taxi/RydeMe passenger flags), and drives you to a secluded spot (or pull over anytime via **`[X / G]`** *Tell Client to Park Here*).
+- **Secluded-Spot Car & Street Paid Sessions + Real Cash Payout (EXTREME WIP):**
+  - Once parked at the secluded spot, start inside the car (**`[X / G]`** *Front Seat with Client*, **`[B]`** *Backseat / Truck Bed with Client*) **OR** walk out of the car so the client exits and follows you on foot (`CPedGroup`) for paid **Car Hood / Car Trunk / Truck Bed / Car Side**, **Wall**, or open **Street** scenes (**`[Y / E]`**).
+  - Completing any secluded-spot scene credits real persisted cash (**`+$200` / `+$350`** via `CInventory::AddItemAutoResolve` + native HUD cash refresh), restores outfits, and sends the client back to his car to drive away.
+- **Direct `CPed::Destroy` & `CVehicle::Destroy` Despawn Protection + Car Cabin Clearance Tuning:**
+  - Detoured `CPed::Destroy` (`0x14124D700`) and `CVehicle::Destroy` (`0x142363D20`) so ambient traffic clients never despawn mid-scene, and added downward `WorldProbe` roof + sloped-windshield clearance clamping to `CarFront` / `CarRear`.
+
+### BBC Mod Manager v0.3.34
+- Updated built-in catalog for **VISF — VI Sex Framework (WIP) v0.1.11** (noting **[EXTREME WIP]** status for Lucia Street Escort, Stripper Pole Dancing & Street Twerk).
+
+---
+
 ## BBC Mods v0.7.33 + BBC Mod Manager v0.3.33 — Patch Notes
 
 ### VI CBBE v1.2.0 (`mods/vi_body.dll` — VI OBody Native Real-Time NPC Body Switcher & World Auto-Distribution)

@@ -1,5 +1,5 @@
 {
-  "version": "0.7.33",
+  "version": "0.7.34",
   "base": "LARP & VODKA (Universal)",
   "package": null,
   "previous": [],
@@ -195,10 +195,10 @@
     {
       "id": "intimacy",
       "name": "VISF — VI Sex Framework (WIP)",
-      "version": "0.1.10",
+      "version": "0.1.11",
       "tag": "WIP",
       "always_on": false,
-      "description": "WORK IN PROGRESS (WIP) — Native paired-animation & intimacy framework for GTA 6 supporting BOTH playable protagonists (Jason & Lucia — including Character-Swapped Mandy & Vicki; standalone repo: github.com/fxceless/VISF). Features Playable Lucia Support (6 story male contacts in Contacts & WhatUp!, Fappages Men's Edition with 10 male escorts, Pester Men's Edition with 12 male dates, skin-tone-matched male NPC genitals with 6-bone erection posing, male-to-female cunnilingus/facesitting/69 tracking, 42-slot full strip, and automatic Character-Swapped Mandy/Vicki anatomy), Jason's Mandy (Pipework sink branch + Bootycall), 20 female Pester dates & 10 female Fappages escorts, Real Crib Furniture across 15 safehouses (including multi-floor apartments), Public & Alley Walls, Parked Car Sex & Open Pickup Truck Beds, true native REL_PLAYER_ALLY + CPedGroup companion AI, customizable KB+M & controller keybinds, and 135 paired positions across 14 included .panim packs (including 5 new Lucia packs). WARNING: Having other mods enabled alongside VISF may potentially cause bugs or conflicts — if you hit issues, try disabling other mods while using VISF. 1-CLICK PATCHERS BELOW: Click Apply Pester & Fappages UI Patch for all 20 AI Pester portraits + custom phone icons, and Apply Mandy Areola Patch for Mandy's matching rosy-tan chest areolas.",
+      "description": "WORK IN PROGRESS (WIP) — Native paired-animation & intimacy framework for GTA 6 supporting BOTH playable protagonists (Jason & Lucia — including Character-Swapped Mandy & Vicki; standalone repo: github.com/fxceless/VISF). NEW [EXTREME WIP] Lucia Street Escort, Stripper Pole Dancing & Street Twerk: walk up to real stripper poles (including Lucia's apartment pole) to dance/strip with native CUiPrompts, OR press T (keyboard) / LB + D-Pad Down (controller) outdoors to twerk and attract a passing male client who pulls over, exits, negotiates ($200 Keep Outfit / $350 Nude), waits for you to board passenger ([Y / E]), and drives you to a secluded spot — once parked, start inside the car (Front Seat / Backseat / Truck Bed) OR step out so he follows you on foot for paid Car Hood, Trunk, Side, Wall, or Street scenes with real persisted cash payout (EXTREME WIP note: smaller cars can still clip in front-seat positions and several animations are still being refined; if also using VI OBody on controller, rebind OBody's combo under Mod Settings). Also includes Playable Lucia Support (6 story male contacts, Fappages Men's Edition, Pester Men's Edition, skin-tone-matched male genitals, 42-slot strip, Character-Swapped Mandy/Vicki anatomy), Jason's Mandy (Pipework + Bootycall), 20 female Pester dates & 10 female Fappages escorts, Real Crib Furniture across 15 safehouses, Public & Alley Walls, Parked Car Sex & Open Pickup Truck Beds, customizable KB+M & controller keybinds, and 135 paired positions across 14 .panim packs. WARNING: Having other mods enabled alongside VISF may potentially cause bugs or conflicts — if you hit issues, try disabling other mods while using VISF. 1-CLICK PATCHERS BELOW: Apply Pester & Fappages UI Patch + Apply Mandy Areola Patch.",
       "switches": [
         {
           "key": "intimacy.enabled",
