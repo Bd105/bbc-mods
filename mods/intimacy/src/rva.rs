@@ -1272,6 +1272,8 @@ pub const PAD_LEFT_STICK_Y_OFF: usize = 0x49C;
 pub const PAD_RIGHT_STICK_X_OFF: usize = 0x4A0;
 pub const PAD_RIGHT_STICK_Y_OFF: usize = 0x4A4;
 pub const PAD_BUTTONS_OFF: usize = 0x4A8;
+/// `ioPad::m_curButtons` (`u32`), copied from `[pad + 0x4A8]` at `0x1407A4655` and read by `ioPadGameInput::GetBtn` (`0x1451A4683`).
+pub const PAD_CUR_BUTTONS_OFF: usize = 0x30;
 
 /// Verified in-image `.rdata` `ioEffect` vtables whose `vtable[1]` returns the effect kind (`2`, `3`, `5`, `8`).
 pub const RVA_EFFECT_VTBL_OFF: usize = 0x065F_0AD0;

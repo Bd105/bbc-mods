@@ -68,6 +68,39 @@ fn get_fn() -> Option<XInputGetStateFn> {
     })
 }
 
+#[inline]
+fn stick_reach_sq(x: i16, y: i16) -> i64 {
+    let xi = x as i64;
+    let yi = y as i64;
+    xi * xi + yi * yi
+}
+
+/// Merges two live controller states (e.g. an idle virtual XInput slot plus a live HID DualSense
+/// via `ioPad`) so neither shadows the other.
+pub(crate) fn merge_gamepads(a: XInputGamepad, b: XInputGamepad) -> XInputGamepad {
+    let (thumb_lx, thumb_ly) =
+        if stick_reach_sq(b.thumb_lx, b.thumb_ly) > stick_reach_sq(a.thumb_lx, a.thumb_ly) {
+            (b.thumb_lx, b.thumb_ly)
+        } else {
+            (a.thumb_lx, a.thumb_ly)
+        };
+    let (thumb_rx, thumb_ry) =
+        if stick_reach_sq(b.thumb_rx, b.thumb_ry) > stick_reach_sq(a.thumb_rx, a.thumb_ry) {
+            (b.thumb_rx, b.thumb_ry)
+        } else {
+            (a.thumb_rx, a.thumb_ry)
+        };
+    XInputGamepad {
+        buttons: a.buttons | b.buttons,
+        left_trigger: a.left_trigger.max(b.left_trigger),
+        right_trigger: a.right_trigger.max(b.right_trigger),
+        thumb_lx,
+        thumb_ly,
+        thumb_rx,
+        thumb_ry,
+    }
+}
+
 pub struct PadState {
     prev_mask: u32,
     cur_mask: u32,
@@ -105,23 +138,32 @@ impl PadState {
         m
     }
 
-    /// Polls XInput controllers `0..4`, falling back to the title's live `ioPad` (DualSense /
-    /// DualShock over HID) when no XInput pad is connected, and updates button edge state.
-    pub fn poll(&mut self) {
+    /// Polls XInput controllers `0..4` and merges the title's live `ioPad` (DualSense / DualShock
+    /// over HID) unless `suppress_iopad` is active for foreground KB+M play.
+    pub fn poll(&mut self, suppress_iopad: bool, foreground: bool) {
         self.prev_mask = self.cur_mask;
+        let mut merged: Option<XInputGamepad> = None;
         if let Some(f) = get_fn() {
             for idx in 0..4u32 {
                 let mut st = XInputState::default();
                 let err = unsafe { f(idx, &mut st) };
                 if err == 0 {
-                    self.cur = st.gamepad;
-                    self.cur_mask = Self::compute_mask(&st.gamepad);
-                    self.connected = true;
-                    return;
+                    merged = Some(match merged {
+                        Some(cur) => merge_gamepads(cur, st.gamepad),
+                        None => st.gamepad,
+                    });
                 }
             }
         }
-        if let Some(gp) = crate::dualsense::read_iopad_gamepad() {
+        if suppress_iopad {
+            crate::dualsense::drain_latched_edges();
+        } else if let Some(ds_gp) = crate::dualsense::read_iopad_gamepad(foreground) {
+            merged = Some(match merged {
+                Some(cur) => merge_gamepads(cur, ds_gp),
+                None => ds_gp,
+            });
+        }
+        if let Some(gp) = merged {
             self.cur = gp;
             self.cur_mask = Self::compute_mask(&gp);
             self.connected = true;
@@ -296,5 +338,25 @@ mod tests {
         assert!(!state(BTN_LT, BTN_LT | BTN_Y).bind_pressed_ex(0, BTN_Y, BTN_LT));
         // Singular LB still works even when BTN_LB is in exclude_mods.
         assert!(state(0, BTN_LB).bind_pressed_ex(0, BTN_LB, BTN_LB | BTN_RB));
+    }
+
+    #[test]
+    fn merge_gamepads_combines_idle_xinput_with_active_iopad() {
+        let idle_xinput = XInputGamepad::default();
+        let dualsense = XInputGamepad {
+            buttons: BTN_A as u16,
+            left_trigger: 180,
+            right_trigger: 240,
+            thumb_lx: -12000,
+            thumb_ly: 25000,
+            thumb_rx: 9000,
+            thumb_ry: -4000,
+        };
+        let combined = merge_gamepads(idle_xinput, dualsense);
+        assert_eq!(combined.buttons, BTN_A as u16);
+        assert_eq!(combined.left_trigger, 180);
+        assert_eq!(combined.right_trigger, 240);
+        assert_eq!((combined.thumb_lx, combined.thumb_ly), (-12000, 25000));
+        assert_eq!((combined.thumb_rx, combined.thumb_ry), (9000, -4000));
     }
 }

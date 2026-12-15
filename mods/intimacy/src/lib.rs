@@ -451,6 +451,14 @@ fn is_kb_prompt_active(
     kb_now || (last_kb_ms != 0 && now_ms.saturating_sub(last_kb_ms) <= 150)
 }
 
+/// Suppresses `ioPad` polling while foreground keyboard/mouse keys are held (plus an 80 ms
+/// release tail) so Vodka's `bindings.ini` KB+M -> GameInput synthesis never double-fires
+/// controller binds or flips `ACTIVE_INPUT_KBM` while using KB+M.
+#[inline]
+fn should_suppress_iopad(foreground: bool, kb_any: bool, now_ms: u64, last_kb_ms: u64) -> bool {
+    foreground && (kb_any || (last_kb_ms != 0 && now_ms.saturating_sub(last_kb_ms) < 80))
+}
+
 /// Decides whether the game's native `CUiPrompt` trigger for a crib slot (`0` = Spend Time, `1` = Send Home)
 /// should be accepted on this frame:
 /// - On keyboard (`kb_active`), allow native default `[F]`/`[Space]` only when that slot has no custom KB key.
@@ -1287,41 +1295,49 @@ fn tick_frame() {
         }
     }
 
-    if !game_is_foreground() {
+    let foreground = game_is_foreground();
+    let game_paused = rva::is_game_paused();
+    let binds = keybinds::current();
+    let (wheel_delta, mouse_active) = if foreground {
+        (mouse::take_bind_wheel(), mouse::take_mouse_activity())
+    } else {
         mouse::set_capture(false);
         let _ = mouse::take_bind_wheel();
         let _ = mouse::take_mouse_activity();
-        if let Ok(mut keys) = KEYS.lock() {
-            keys.clear();
-        }
-        mute_dualsense_outputs();
-        bootycall::tick_frame(false, false, false, false, false);
-        strip_club::tick_frame(false, false, active);
-        escort::tick_frame(false, false, active, false);
-        flirt::tick_frame(false, false, active);
-        return;
-    }
-
-    let game_paused = rva::is_game_paused();
-    let binds = keybinds::current();
-    let wheel_delta = mouse::take_bind_wheel();
-    let mouse_active = mouse::take_mouse_activity();
+        (0, false)
+    };
 
     let Ok(mut keys) = KEYS.lock() else { return };
     let Ok(mut pad) = PAD.lock() else { return };
-    keys.poll_frame(wheel_delta);
-    pad.poll();
-
-    let kb_any = keys.any_keyboard_key_held();
-    let pad_any = pad.any_input_active();
-    if pad_any {
-        ACTIVE_INPUT_KBM.store(false, Ordering::Relaxed);
-    } else if kb_any || mouse_active {
-        ACTIVE_INPUT_KBM.store(true, Ordering::Relaxed);
+    if foreground {
+        keys.poll_frame(wheel_delta);
+    } else {
+        keys.clear();
     }
 
-    let kb_move_held = active && !game_paused && keys.action_held(&binds, keybinds::Action::MoveMod);
-    let want_mouse = active
+    let kb_any = foreground && keys.any_keyboard_key_held();
+    let stamp = now.max(1);
+    if kb_any {
+        LAST_KB_KEY_MS.store(stamp, Ordering::Relaxed);
+    }
+    let suppress_iopad = should_suppress_iopad(
+        foreground,
+        kb_any,
+        stamp,
+        LAST_KB_KEY_MS.load(Ordering::Relaxed),
+    );
+    pad.poll(suppress_iopad, foreground);
+
+    let pad_any = pad.any_input_active();
+    if kb_any || mouse_active {
+        ACTIVE_INPUT_KBM.store(true, Ordering::Relaxed);
+    } else if pad_any {
+        ACTIVE_INPUT_KBM.store(false, Ordering::Relaxed);
+    }
+
+    let kb_move_held = foreground && active && !game_paused && keys.action_held(&binds, keybinds::Action::MoveMod);
+    let want_mouse = foreground
+        && active
         && !game_paused
         && ((camera::enabled() && camera::mode() == camera::CamMode::Orbit) || kb_move_held);
     mouse::set_capture(want_mouse);
@@ -1389,12 +1405,8 @@ fn tick_frame() {
         && ((dismiss_kb_is_combo && dismiss_kb_pressed) || (dismiss_p.modifier != 0 && dismiss_pad_pressed));
     let pad_now = pad.any_button_held();
     let pad_prev = pad.prev_any_button_held();
-    let stamp = now.max(1);
     if pad_now || pad_prev {
         LAST_PAD_BTN_MS.store(stamp, Ordering::Relaxed);
-    }
-    if kb_any {
-        LAST_KB_KEY_MS.store(stamp, Ordering::Relaxed);
     }
     let kb_active = is_kb_prompt_active(
         stamp,
@@ -3112,10 +3124,19 @@ mod device_view_tests {
 
 #[cfg(test)]
 mod tests {
-    use super::{is_kb_prompt_active, should_allow_native_crib_slot};
+    use super::{is_kb_prompt_active, should_allow_native_crib_slot, should_suppress_iopad};
     use crate::gamepad::{BTN_LB, BTN_LT, BTN_X, BTN_Y, PadState};
     use crate::keybinds::PadBind;
     use crate::prompt::slots_share_physical_button;
+
+    #[test]
+    fn unfocused_window_keeps_iopad_live_while_foreground_kbm_suppresses_it() {
+        assert!(!should_suppress_iopad(false, false, 1000, 995));
+        assert!(!should_suppress_iopad(false, true, 1000, 1000));
+        assert!(should_suppress_iopad(true, true, 1000, 1000));
+        assert!(should_suppress_iopad(true, false, 1050, 1000));
+        assert!(!should_suppress_iopad(true, false, 1080, 1000));
+    }
 
     #[test]
     fn kb_prompt_active_never_fires_on_controller_release_frame() {

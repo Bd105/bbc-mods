@@ -22,9 +22,9 @@ use crate::gamepad::{
     BTN_LTHUMB, BTN_RB, BTN_RTHUMB, BTN_START, BTN_X, BTN_Y, XInputGamepad,
 };
 use crate::rva::{
-    PAD_BUTTONS_OFF, PAD_CONNECTED_OFF, PAD_LEFT_STICK_X_OFF, PAD_LEFT_STICK_Y_OFF,
-    PAD_LEFT_TRIGGER_OFF, PAD_RIGHT_STICK_X_OFF, PAD_RIGHT_STICK_Y_OFF, PAD_RIGHT_TRIGGER_OFF,
-    RVA_EFFECT_VTBL_FEEDBACK, RVA_EFFECT_VTBL_OFF, RVA_EFFECT_VTBL_SLOPE,
+    PAD_BUTTONS_OFF, PAD_CONNECTED_OFF, PAD_CUR_BUTTONS_OFF, PAD_LEFT_STICK_X_OFF,
+    PAD_LEFT_STICK_Y_OFF, PAD_LEFT_TRIGGER_OFF, PAD_RIGHT_STICK_X_OFF, PAD_RIGHT_STICK_Y_OFF,
+    PAD_RIGHT_TRIGGER_OFF, RVA_EFFECT_VTBL_FEEDBACK, RVA_EFFECT_VTBL_OFF, RVA_EFFECT_VTBL_SLOPE,
     RVA_EFFECT_VTBL_VIBRATION, RVA_PAD_APPLY, RVA_PAD_APPLY_SLOT, RVA_PAD_UPDATE_SLOT,
     is_valid_ptr, rd,
 };
@@ -37,6 +37,14 @@ static PAD_HOOK_OK: AtomicBool = AtomicBool::new(false);
 static EFFECT_VTBLS_OK: AtomicBool = AtomicBool::new(false);
 static LOGGED_PAD_CAPTURE: AtomicBool = AtomicBool::new(false);
 static LOGGED_FIRST_INPUT: AtomicBool = AtomicBool::new(false);
+static SNAP_CONNECTED: AtomicBool = AtomicBool::new(false);
+static SNAP_BUTTONS: AtomicU32 = AtomicU32::new(0);
+static LAST_UPDATE_BITS: AtomicU32 = AtomicU32::new(0);
+static LATCHED_BUTTON_EDGES: AtomicU32 = AtomicU32::new(0);
+static SNAP_TRIGGERS: AtomicU32 = AtomicU32::new(0);
+static SNAP_LEFT_STICK: AtomicU32 = AtomicU32::new(0);
+static SNAP_RIGHT_STICK: AtomicU32 = AtomicU32::new(0);
+static LOGGED_UPDATE_INPUT: AtomicBool = AtomicBool::new(false);
 static LAST_STATE: Mutex<(IntimacyTriggerState, u32)> =
     Mutex::new((IntimacyTriggerState::Off, 0));
 
@@ -170,21 +178,104 @@ unsafe fn write_vtable_slot(addr: usize, value: usize) -> Result<(), String> {
     Ok(())
 }
 
-unsafe extern "win64" fn hook_pad_update(pad: usize) {
+#[inline]
+const fn pack_u8_pair(a: u8, b: u8) -> u32 {
+    (a as u32) | ((b as u32) << 8)
+}
+
+#[inline]
+const fn unpack_u8_pair(packed: u32) -> (u8, u8) {
+    ((packed & 0xFF) as u8, ((packed >> 8) & 0xFF) as u8)
+}
+
+#[inline]
+const fn pack_i16_pair(x: i16, y: i16) -> u32 {
+    ((x as u16) as u32) | (((y as u16) as u32) << 16)
+}
+
+#[inline]
+const fn unpack_i16_pair(packed: u32) -> (i16, i16) {
+    (
+        (packed & 0xFFFF) as u16 as i16,
+        ((packed >> 16) & 0xFFFF) as u16 as i16,
+    )
+}
+
+#[inline]
+fn read_trigger_u8(pad: usize, off: usize) -> u8 {
+    match unsafe { rd::<f32>(pad + off) } {
+        Some(v) if v.is_finite() => {
+            let c = v.clamp(0.0, 1.0);
+            if c < 0.02 { 0 } else { (c * 255.0).round() as u8 }
+        }
+        _ => 0,
+    }
+}
+
+#[inline]
+fn read_axis_i16(pad: usize, off: usize, negate: bool) -> i16 {
+    match unsafe { rd::<f32>(pad + off) } {
+        Some(v) if v.is_finite() => {
+            let signed = if negate { -v } else { v }.clamp(-1.0, 1.0);
+            (signed * 32767.0).round() as i16
+        }
+        _ => 0,
+    }
+}
+
+#[inline]
+fn latch_rising_edges(prev_bits: &AtomicU32, latched: &AtomicU32, raw_bits: u32) {
+    let prev = prev_bits.swap(raw_bits, Ordering::AcqRel);
+    let rising = raw_bits & !prev;
+    if rising != 0 {
+        latched.fetch_or(rising, Ordering::AcqRel);
+    }
+}
+
+unsafe extern "win64" fn hook_pad_update(pad: usize, arg2: usize) {
     let orig = ORIG_PAD_UPDATE.load(Ordering::Acquire);
     if orig != 0 {
-        let f: unsafe extern "win64" fn(usize) = unsafe { std::mem::transmute(orig) };
-        unsafe { f(pad) };
+        let f: unsafe extern "win64" fn(usize, usize) = unsafe { std::mem::transmute(orig) };
+        unsafe { f(pad, arg2) };
     }
     if is_valid_ptr(pad) {
         let connected = unsafe { rd::<u8>(pad + PAD_CONNECTED_OFF) }.unwrap_or(0) != 0;
         if connected {
-            PS_PAD.store(pad, Ordering::Release);
-            if !LOGGED_PAD_CAPTURE.swap(true, Ordering::AcqRel) {
-                tracing::info!("intimacy[ds]: captured live ioPad @ {pad:#x} (connected=1)");
+            let raw_4a8 = unsafe { rd::<u32>(pad + PAD_BUTTONS_OFF) }.unwrap_or(0);
+            let raw_30 = unsafe { rd::<u32>(pad + PAD_CUR_BUTTONS_OFF) }.unwrap_or(0);
+            let raw_bits = raw_4a8 | raw_30;
+            let cur_pad = PS_PAD.load(Ordering::Acquire);
+            let is_active_pad = cur_pad == 0 || cur_pad == pad || raw_bits != 0;
+            if is_active_pad {
+                PS_PAD.store(pad, Ordering::Release);
+                latch_rising_edges(&LAST_UPDATE_BITS, &LATCHED_BUTTON_EDGES, raw_bits);
+                SNAP_BUTTONS.store(raw_bits, Ordering::Release);
+                let lt = read_trigger_u8(pad, PAD_LEFT_TRIGGER_OFF);
+                let rt = read_trigger_u8(pad, PAD_RIGHT_TRIGGER_OFF);
+                SNAP_TRIGGERS.store(pack_u8_pair(lt, rt), Ordering::Release);
+                let lx = read_axis_i16(pad, PAD_LEFT_STICK_X_OFF, false);
+                let ly = read_axis_i16(pad, PAD_LEFT_STICK_Y_OFF, true);
+                SNAP_LEFT_STICK.store(pack_i16_pair(lx, ly), Ordering::Release);
+                let rx = read_axis_i16(pad, PAD_RIGHT_STICK_X_OFF, false);
+                let ry = read_axis_i16(pad, PAD_RIGHT_STICK_Y_OFF, true);
+                SNAP_RIGHT_STICK.store(pack_i16_pair(rx, ry), Ordering::Release);
+                SNAP_CONNECTED.store(true, Ordering::Release);
+                if !LOGGED_PAD_CAPTURE.swap(true, Ordering::AcqRel) {
+                    tracing::info!("intimacy[ds]: captured live ioPad @ {pad:#x} (connected=1)");
+                }
+                if raw_bits != 0 && !LOGGED_UPDATE_INPUT.swap(true, Ordering::AcqRel) {
+                    let xinput = translate_iopad_buttons(raw_bits);
+                    tracing::info!(
+                        "intimacy[ds]: first ioPad::Update button press observed (pad={pad:#x}, raw4a8={raw_4a8:#x}, raw30={raw_30:#x}, xinput={xinput:#x})"
+                    );
+                }
             }
         } else if PS_PAD.load(Ordering::Acquire) == pad {
             PS_PAD.store(0, Ordering::Release);
+            SNAP_CONNECTED.store(false, Ordering::Release);
+            SNAP_BUTTONS.store(0, Ordering::Release);
+            LAST_UPDATE_BITS.store(0, Ordering::Release);
+            LATCHED_BUTTON_EDGES.store(0, Ordering::Release);
         }
     }
 }
@@ -302,51 +393,67 @@ pub const fn translate_iopad_buttons(bits: u32) -> u16 {
     out as u16
 }
 
-/// Reads the full controller state from the title's live `ioPad` object when XInput has no pad.
-pub fn read_iopad_gamepad() -> Option<XInputGamepad> {
+/// Discards any rising `ioPad` button edges accumulated while keyboard/mouse input was active.
+#[inline]
+pub fn drain_latched_edges() {
+    LATCHED_BUTTON_EDGES.store(0, Ordering::Release);
+}
+
+/// Reads the controller state captured from `ioPad::Update` (plus direct fallback when needed)
+/// so PlayStation DualSense / DualShock pads and brief taps between render frames are preserved.
+pub fn read_iopad_gamepad(foreground: bool) -> Option<XInputGamepad> {
+    let snap_connected = SNAP_CONNECTED.load(Ordering::Acquire);
     let pad = PS_PAD.load(Ordering::Acquire);
-    if !is_valid_ptr(pad) {
-        return None;
-    }
-    let connected = unsafe { rd::<u8>(pad + PAD_CONNECTED_OFF) }.unwrap_or(0);
-    if connected == 0 {
+    let pad_live = is_valid_ptr(pad)
+        && unsafe { rd::<u8>(pad + PAD_CONNECTED_OFF) }.unwrap_or(0) != 0;
+    if !snap_connected && !pad_live {
         return None;
     }
 
-    let read_trigger = |off: usize| -> u8 {
-        match unsafe { rd::<f32>(pad + off) } {
-            Some(v) if v.is_finite() => {
-                let c = v.clamp(0.0, 1.0);
-                if c < 0.02 { 0 } else { (c * 255.0).round() as u8 }
-            }
-            _ => 0,
-        }
+    let latched = LATCHED_BUTTON_EDGES.swap(0, Ordering::AcqRel);
+    let snap_bits = if snap_connected {
+        SNAP_BUTTONS.load(Ordering::Acquire)
+    } else {
+        0
     };
-    let read_axis = |off: usize, negate: bool| -> i16 {
-        match unsafe { rd::<f32>(pad + off) } {
-            Some(v) if v.is_finite() => {
-                let signed = if negate { -v } else { v }.clamp(-1.0, 1.0);
-                (signed * 32767.0).round() as i16
-            }
-            _ => 0,
-        }
+    let live_bits = if pad_live {
+        let raw_4a8 = unsafe { rd::<u32>(pad + PAD_BUTTONS_OFF) }.unwrap_or(0);
+        let raw_30 = unsafe { rd::<u32>(pad + PAD_CUR_BUTTONS_OFF) }.unwrap_or(0);
+        raw_4a8 | raw_30
+    } else {
+        0
     };
-
-    let bits = unsafe { rd::<u32>(pad + PAD_BUTTONS_OFF) }.unwrap_or(0);
+    let bits = snap_bits | live_bits | latched;
     let buttons = translate_iopad_buttons(bits);
     if bits != 0 && !LOGGED_FIRST_INPUT.swap(true, Ordering::AcqRel) {
         tracing::info!(
-            "intimacy[ds]: first ioPad button input observed (raw={bits:#x}, xinput={buttons:#x})"
+            "intimacy[ds]: first ioPad button consumed by poll (raw={bits:#x}, xinput={buttons:#x}, fg={foreground})"
         );
     }
+
+    let (left_trigger, right_trigger, thumb_lx, thumb_ly, thumb_rx, thumb_ry) = if snap_connected {
+        let (lt, rt) = unpack_u8_pair(SNAP_TRIGGERS.load(Ordering::Acquire));
+        let (lx, ly) = unpack_i16_pair(SNAP_LEFT_STICK.load(Ordering::Acquire));
+        let (rx, ry) = unpack_i16_pair(SNAP_RIGHT_STICK.load(Ordering::Acquire));
+        (lt, rt, lx, ly, rx, ry)
+    } else {
+        (
+            read_trigger_u8(pad, PAD_LEFT_TRIGGER_OFF),
+            read_trigger_u8(pad, PAD_RIGHT_TRIGGER_OFF),
+            read_axis_i16(pad, PAD_LEFT_STICK_X_OFF, false),
+            read_axis_i16(pad, PAD_LEFT_STICK_Y_OFF, true),
+            read_axis_i16(pad, PAD_RIGHT_STICK_X_OFF, false),
+            read_axis_i16(pad, PAD_RIGHT_STICK_Y_OFF, true),
+        )
+    };
     Some(XInputGamepad {
         buttons,
-        left_trigger: read_trigger(PAD_LEFT_TRIGGER_OFF),
-        right_trigger: read_trigger(PAD_RIGHT_TRIGGER_OFF),
-        thumb_lx: read_axis(PAD_LEFT_STICK_X_OFF, false),
-        thumb_ly: read_axis(PAD_LEFT_STICK_Y_OFF, true),
-        thumb_rx: read_axis(PAD_RIGHT_STICK_X_OFF, false),
-        thumb_ry: read_axis(PAD_RIGHT_STICK_Y_OFF, true),
+        left_trigger,
+        right_trigger,
+        thumb_lx,
+        thumb_ly,
+        thumb_rx,
+        thumb_ry,
     })
 }
 
@@ -560,5 +667,36 @@ mod tests {
             classify_trigger_state(true, false, true, false, false, 1.8, 1.0),
             IntimacyTriggerState::ActiveRhythm { tier: 2 }
         );
+    }
+
+    #[test]
+    fn pack_unpack_triggers_and_sticks_roundtrip() {
+        assert_eq!(unpack_u8_pair(pack_u8_pair(0, 255)), (0, 255));
+        assert_eq!(unpack_u8_pair(pack_u8_pair(128, 42)), (128, 42));
+        assert_eq!(
+            unpack_i16_pair(pack_i16_pair(-32768, 32767)),
+            (-32768, 32767)
+        );
+        assert_eq!(unpack_i16_pair(pack_i16_pair(-1, -12345)), (-1, -12345));
+        assert_eq!(unpack_i16_pair(pack_i16_pair(0, 512)), (0, 512));
+    }
+
+    #[test]
+    fn rising_edge_latch_preserves_brief_tap_between_polls() {
+        let prev = AtomicU32::new(0);
+        let latched = AtomicU32::new(0);
+        let cross = 1u32 << 6;
+
+        // Brief press then release between render polls stays latched for consumption.
+        latch_rising_edges(&prev, &latched, cross);
+        latch_rising_edges(&prev, &latched, 0);
+        assert_eq!(latched.swap(0, Ordering::AcqRel), cross);
+        assert_eq!(latched.load(Ordering::Acquire), 0);
+
+        // Holding across ticks latches only the initial rising edge, never while held.
+        latch_rising_edges(&prev, &latched, cross);
+        assert_eq!(latched.swap(0, Ordering::AcqRel), cross);
+        latch_rising_edges(&prev, &latched, cross);
+        assert_eq!(latched.load(Ordering::Acquire), 0);
     }
 }
