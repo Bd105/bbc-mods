@@ -868,7 +868,7 @@ fn start_scene(
     };
     scene_toast(
         "INTIMACY",
-        &format!("{anchor_tag}{pack_tag}{stage_label}{outfit_tag} [1/{stage_total}] | LB+D-Pad: stage/pack | RB+Stick: move | LB+B: exit"),
+        &format!("{anchor_tag}{pack_tag}{stage_label}{outfit_tag} [1/{stage_total}] | L1/LB+D-Pad: stage/pack | R1/RB+Stick: move | L1/LB+Circle/B: exit"),
         6.0,
     );
     tracing::info!(

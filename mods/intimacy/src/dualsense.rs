@@ -35,6 +35,8 @@ static PS_PAD: AtomicUsize = AtomicUsize::new(0);
 static GAME_APPLY_GEN: AtomicU32 = AtomicU32::new(0);
 static PAD_HOOK_OK: AtomicBool = AtomicBool::new(false);
 static EFFECT_VTBLS_OK: AtomicBool = AtomicBool::new(false);
+static LOGGED_PAD_CAPTURE: AtomicBool = AtomicBool::new(false);
+static LOGGED_FIRST_INPUT: AtomicBool = AtomicBool::new(false);
 static LAST_STATE: Mutex<(IntimacyTriggerState, u32)> =
     Mutex::new((IntimacyTriggerState::Off, 0));
 
@@ -178,6 +180,9 @@ unsafe extern "win64" fn hook_pad_update(pad: usize) {
         let connected = unsafe { rd::<u8>(pad + PAD_CONNECTED_OFF) }.unwrap_or(0) != 0;
         if connected {
             PS_PAD.store(pad, Ordering::Release);
+            if !LOGGED_PAD_CAPTURE.swap(true, Ordering::AcqRel) {
+                tracing::info!("intimacy[ds]: captured live ioPad @ {pad:#x} (connected=1)");
+            }
         } else if PS_PAD.load(Ordering::Acquire) == pad {
             PS_PAD.store(0, Ordering::Release);
         }
@@ -328,8 +333,14 @@ pub fn read_iopad_gamepad() -> Option<XInputGamepad> {
     };
 
     let bits = unsafe { rd::<u32>(pad + PAD_BUTTONS_OFF) }.unwrap_or(0);
+    let buttons = translate_iopad_buttons(bits);
+    if bits != 0 && !LOGGED_FIRST_INPUT.swap(true, Ordering::AcqRel) {
+        tracing::info!(
+            "intimacy[ds]: first ioPad button input observed (raw={bits:#x}, xinput={buttons:#x})"
+        );
+    }
     Some(XInputGamepad {
-        buttons: translate_iopad_buttons(bits),
+        buttons,
         left_trigger: read_trigger(PAD_LEFT_TRIGGER_OFF),
         right_trigger: read_trigger(PAD_RIGHT_TRIGGER_OFF),
         thumb_lx: read_axis(PAD_LEFT_STICK_X_OFF, false),

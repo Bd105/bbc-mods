@@ -1261,7 +1261,10 @@ pub const RVA_PAD_UPDATE: usize = 0x007A_4150;
 pub const RVA_PAD_UPDATE_SLOT: usize = 0x065F_1CD0;
 pub const RVA_PAD_APPLY: usize = 0x00C1_6250;
 pub const RVA_PAD_APPLY_SLOT: usize = 0x065F_1CF0;
-pub const PAD_CONNECTED_OFF: usize = 0x28;
+/// `ioPad::m_isConnected` (`u8`), written every frame by `ioPad::SetConnected` (`0x141BCF170`)
+/// and checked at `0x1407A464C` (`cmp byte ptr [rsi + 0x45C], 1`); `+0x28` is skipped if
+/// `[0x149AB1CD8]` callback is NULL.
+pub const PAD_CONNECTED_OFF: usize = 0x045C;
 pub const PAD_LEFT_TRIGGER_OFF: usize = 0x48;
 pub const PAD_RIGHT_TRIGGER_OFF: usize = 0x4C;
 pub const PAD_LEFT_STICK_X_OFF: usize = 0x498;
