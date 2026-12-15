@@ -54,6 +54,7 @@ fn update_sculpt_draft(mut f: impl FnMut(&mut BodyPreset)) {
     let slot = sculpt_slot();
     let mut draft = current_draft_for_sculpt();
     f(&mut draft);
+    draft.gender = if slot.is_male() { BodyGender::Male } else { BodyGender::Female };
     // Keep built-in starter presets untouched by saving Pause Menu slider edits under `<Character> Custom`.
     let custom_name = format!("{} Custom", slot.display_name());
     if draft.name != custom_name {
@@ -75,18 +76,26 @@ extern "C" fn set_npcs(v: bool) { state::set_apply_to_npcs(v); }
 extern "C" fn get_uncapped() -> bool { current_draft_for_sculpt().uncapped }
 extern "C" fn set_uncapped(v: bool) { update_sculpt_draft(|p| p.uncapped = v); }
 
-// --- Per-character Auto-Load preset pickers ---
-extern "C" fn values_presets(ctx: *mut c_void, push: CValuesPush) {
-    for (_, name) in state::preset_list_with_stock() {
+// --- Per-character Auto-Load preset pickers (strictly gender-isolated) ---
+extern "C" fn values_female_presets(ctx: *mut c_void, push: CValuesPush) {
+    for (_, name) in state::preset_list_for_slot(CharacterSlot::Lucia) {
+        push_str(ctx, push, &name);
+    }
+}
+extern "C" fn values_male_presets(ctx: *mut c_void, push: CValuesPush) {
+    for (_, name) in state::preset_list_for_slot(CharacterSlot::Jason) {
         push_str(ctx, push, &name);
     }
 }
 fn get_char_preset_idx(slot: CharacterSlot) -> usize {
     let cur = state::assigned_slug(slot);
-    state::preset_list_with_stock().iter().position(|(s, _)| s == &cur).unwrap_or(0)
+    state::preset_list_for_slot(slot)
+        .iter()
+        .position(|(s, _)| s == &cur)
+        .unwrap_or(0)
 }
 fn set_char_preset_idx(slot: CharacterSlot, idx: usize) {
-    let list = state::preset_list_with_stock();
+    let list = state::preset_list_for_slot(slot);
     if let Some((slug, _)) = list.get(idx) {
         state::clear_ingame_draft_for(slot);
         state::assign_preset_slug(slot, slug.clone());
@@ -259,10 +268,10 @@ pub fn register_all() {
     let g1 = "Body Studio";
     sdk::register_switch(g1, "vi_body.enabled", "Enable Body Studio", "Auto-load custom body morphs & presets onto Mandy, Vicky, Lucia, and Jason.", get_enabled, set_enabled);
     sdk::register_switch(g1, "vi_body.npcs", "Apply To World & VISF NPCs", "Also apply assigned presets onto world, cutscene, and VISF NPCs.", get_npcs, set_npcs);
-    sdk::register_choice(g1, "vi_body.mandy", "Mandy Auto-Load Preset", "Body preset automatically loaded onto Mandy.", values_presets, get_mandy, set_mandy);
-    sdk::register_choice(g1, "vi_body.vicky", "Vicky Auto-Load Preset", "Body preset automatically loaded onto Vicky.", values_presets, get_vicky, set_vicky);
-    sdk::register_choice(g1, "vi_body.lucia", "Lucia Auto-Load Preset", "Body preset automatically loaded onto Lucia.", values_presets, get_lucia, set_lucia);
-    sdk::register_choice(g1, "vi_body.jason", "Jason Auto-Load Preset", "Body preset automatically loaded onto Jason (includes male anatomy).", values_presets, get_jason, set_jason);
+    sdk::register_choice(g1, "vi_body.mandy", "Mandy Auto-Load Preset", "Female body preset automatically loaded onto Mandy.", values_female_presets, get_mandy, set_mandy);
+    sdk::register_choice(g1, "vi_body.vicky", "Vicky Auto-Load Preset", "Female body preset automatically loaded onto Vicky.", values_female_presets, get_vicky, set_vicky);
+    sdk::register_choice(g1, "vi_body.lucia", "Lucia Auto-Load Preset", "Female body preset automatically loaded onto Lucia.", values_female_presets, get_lucia, set_lucia);
+    sdk::register_choice(g1, "vi_body.jason", "Jason Auto-Load Preset", "Male body preset automatically loaded onto Jason (includes male anatomy).", values_male_presets, get_jason, set_jason);
     sdk::register_choice(g1, "vi_body.target", "Sculpt Target Character", "Which character the Body slider tabs below edit live.", values_sculpt_target, get_sculpt_target, set_sculpt_target);
     sdk::register_choice(g1, "vi_body.normals", "Skin Normal / Abs Tier", "Select Smooth, Athletic, Six-Pack Abs, or Heavy sculpted skin normals.", values_normal_tier, get_normal_tier, set_normal_tier);
     sdk::register_switch(g1, "vi_body.uncapped", "Uncapped Slider Limits", "Allow extreme slider ranges beyond Rockstar's vanilla clamps.", get_uncapped, set_uncapped);

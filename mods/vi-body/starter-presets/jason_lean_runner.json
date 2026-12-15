@@ -1,0 +1,37 @@
+{
+  "schema_version": 1,
+  "name": "Jason Lean Runner",
+  "author": "VI Body Studio",
+  "gender": "male",
+  "description": "Slim, wiry athletic build for Jason with clean tone and zero excess bulk.",
+  "uncapped": false,
+  "normal_tier": "athletic",
+  "skin_wetness": 0.0,
+  "normal_strength": 1.0,
+  "morphs": {
+    "gcmuscleback": 0.4,
+    "gcmusclebelly": 0.55,
+    "gcmusclebiceps": 0.35,
+    "gcmusclecalf": 0.5,
+    "gcmusclechest": 0.4,
+    "gcmusclemuffin": 0.45,
+    "gcmuscleshoulder": 0.35,
+    "gcmusclethigh": 0.45,
+    "gcweightbelly": -0.65,
+    "gcweightchest": -0.35,
+    "gcweightmuffin": -0.65,
+    "gcweightshoulder": -0.25,
+    "gcweightthigh": -0.3,
+    "gcweightupperarm": -0.35
+  },
+  "bones": {
+    "penis_length": 1.0,
+    "penis_girth": 1.0,
+    "penis_head": 1.0,
+    "scrotum_size": 1.0,
+    "breast_bone_scale": 1.0,
+    "butt_bone_scale": 1.0,
+    "waist_bone_scale": 1.0,
+    "thigh_bone_scale": 1.0
+  }
+}

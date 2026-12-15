@@ -1,0 +1,39 @@
+{
+  "schema_version": 1,
+  "name": "Jason Shredded Athletic",
+  "author": "VI Body Studio",
+  "gender": "male",
+  "description": "Chiseled athletic physique for Jason: defined six-pack abs, sculpted pecs, broad delts & lean waist.",
+  "uncapped": false,
+  "normal_tier": "six_pack_abs",
+  "skin_wetness": 0.0,
+  "normal_strength": 1.0,
+  "morphs": {
+    "gcmuscleback": 0.85,
+    "gcmusclebelly": 0.95,
+    "gcmusclebiceps": 0.85,
+    "gcmusclebutt": 0.7,
+    "gcmusclecalf": 0.65,
+    "gcmusclechest": 0.85,
+    "gcmuscleforearm": 0.65,
+    "gcmusclemuffin": 0.85,
+    "gcmuscleneck": 0.55,
+    "gcmuscleshoulder": 0.8,
+    "gcmusclethigh": 0.75,
+    "gcmuscletriceps": 0.8,
+    "gcmuscleupperarm": 0.8,
+    "gcweightbelly": -0.55,
+    "gcweightmuffin": -0.55,
+    "gcweightshoulder": 0.25
+  },
+  "bones": {
+    "penis_length": 1.0,
+    "penis_girth": 1.0,
+    "penis_head": 1.0,
+    "scrotum_size": 1.0,
+    "breast_bone_scale": 1.0,
+    "butt_bone_scale": 1.0,
+    "waist_bone_scale": 1.0,
+    "thigh_bone_scale": 1.0
+  }
+}

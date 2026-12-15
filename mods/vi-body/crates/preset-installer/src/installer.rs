@@ -12,7 +12,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use body_core::cbbe_import::{self, WeightTarget};
-use body_core::{BodyGender, BodyPreset, BodyStore, CharacterAssignments, builtin_starter_presets, slugify};
+use body_core::{BodyPreset, BodyStore, CharacterAssignments, builtin_starter_presets, slugify};
 use serde::{Deserialize, Serialize};
 
 use crate::zip_xml;
@@ -166,17 +166,15 @@ pub fn detect_default_store_dir() -> Option<PathBuf> {
     None
 }
 
-/// Seeds female built-in starter presets ONLY if the target store has ZERO presets installed.
+/// Seeds built-in starter presets ONLY if the target store has ZERO presets installed.
 /// Never touches existing presets or existing `assignments.json`.
 pub fn ensure_starters_if_empty(store: &BodyStore) -> Result<usize, String> {
     fs::create_dir_all(store.presets_dir()).map_err(|e| format!("create presets dir: {e}"))?;
     let mut seeded = 0usize;
     if store.list_preset_slugs().is_empty() {
         for (slug, preset) in builtin_starter_presets() {
-            if !matches!(preset.gender, BodyGender::Male) {
-                store.save_preset(&slug, &preset)?;
-                seeded += 1;
-            }
+            store.save_preset(&slug, &preset)?;
+            seeded += 1;
         }
     }
     if !store.assignments_path().is_file() {
@@ -248,7 +246,10 @@ fn parse_presets_from_file(
             Ok(bytes) => {
                 let text = zip_xml::decode_text_bytes(&bytes);
                 match serde_json::from_str::<BodyPreset>(&text) {
-                    Ok(preset) if !preset.name.trim().is_empty() && !preset.morphs.is_empty() => {
+                    Ok(preset)
+                        if !preset.name.trim().is_empty()
+                            && (!preset.morphs.is_empty() || !preset.bones.is_neutral()) =>
+                    {
                         let slug = slugify(&preset.name);
                         out.push((slug, preset));
                     }
@@ -276,7 +277,9 @@ fn parse_presets_from_file(
                 }
                 for entry in jsons {
                     if let Ok(preset) = serde_json::from_str::<BodyPreset>(&entry.text) {
-                        if !preset.name.trim().is_empty() && !preset.morphs.is_empty() {
+                        if !preset.name.trim().is_empty()
+                            && (!preset.morphs.is_empty() || !preset.bones.is_neutral())
+                        {
                             let slug = slugify(&preset.name);
                             out.push((slug, preset));
                         }
@@ -392,7 +395,7 @@ pub fn import_paths_additive(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use body_core::CharacterSlot;
+    use body_core::{BodyGender, CharacterSlot};
 
     fn temp_store(tag: &str) -> (PathBuf, BodyStore) {
         let dir = std::env::temp_dir().join(format!(
@@ -469,13 +472,14 @@ mod tests {
         .unwrap();
 
         let rep = import_paths_additive(&store, &[xml_path], WeightTarget::Big100, false);
-        assert!(rep.seeded_starters >= 4, "should seed female starters when empty");
+        assert!(rep.seeded_starters >= 10, "should seed both female and male starters when empty");
         assert_eq!(rep.added, 1);
         assert!(store.load_preset("fresh_cbbe").is_ok());
         assert!(store.load_preset("cbbe_curvy_hourglass").is_ok());
-        assert!(
-            store.load_preset("jason_shredded_endowed").is_err(),
-            "female-only focus: do not seed male starter presets"
+        assert!(store.load_preset("jason_shredded_athletic").is_ok());
+        assert_eq!(
+            store.load_preset("jason_shredded_athletic").unwrap().gender,
+            BodyGender::Male
         );
 
         let _ = fs::remove_dir_all(&dir);

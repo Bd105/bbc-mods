@@ -1,0 +1,39 @@
+{
+  "schema_version": 1,
+  "name": "Jason Hung Alpha",
+  "author": "VI Body Studio",
+  "gender": "male",
+  "description": "Sculpted athletic physique for Jason paired with enhanced male anatomy bone scaling (composes on top of VISF).",
+  "uncapped": false,
+  "normal_tier": "six_pack_abs",
+  "skin_wetness": 0.0,
+  "normal_strength": 1.0,
+  "morphs": {
+    "gcmuscleback": 0.9,
+    "gcmusclebelly": 0.95,
+    "gcmusclebiceps": 0.9,
+    "gcmusclebutt": 0.75,
+    "gcmusclecalf": 0.7,
+    "gcmusclechest": 0.9,
+    "gcmuscleforearm": 0.7,
+    "gcmusclemuffin": 0.85,
+    "gcmuscleneck": 0.65,
+    "gcmuscleshoulder": 0.85,
+    "gcmusclethigh": 0.8,
+    "gcmuscletriceps": 0.85,
+    "gcmuscleupperarm": 0.85,
+    "gcweightbelly": -0.5,
+    "gcweightmuffin": -0.5,
+    "gcweightshoulder": 0.3
+  },
+  "bones": {
+    "penis_length": 1.35,
+    "penis_girth": 1.25,
+    "penis_head": 1.15,
+    "scrotum_size": 1.2,
+    "breast_bone_scale": 1.0,
+    "butt_bone_scale": 1.0,
+    "waist_bone_scale": 1.0,
+    "thigh_bone_scale": 1.0
+  }
+}

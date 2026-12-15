@@ -570,7 +570,7 @@ function renderMods() {
     d.append(actions);
   }
   if (m.id === "vi-body") {
-    d.append(el("div", "section-title", "CBBE / BodySlide Preset Installer (Women Only)"));
+    d.append(el("div", "section-title", "CBBE / HIMBO / BodySlide Preset Installer"));
     const actions = el("div", "actions-row");
     const instBtn = el("button", "btn primary", "Open Preset Installer");
     instBtn.disabled = !S.root;
@@ -585,7 +585,7 @@ function renderMods() {
     actions.append(instBtn);
     zones[1].push({
       el: instBtn,
-      help: "Opens VI-Body-Preset-Installer.exe to drag & drop Skyrim CBBE / 3BA / BHUNP / UNP / OBody .xml or .zip presets (adds onto your installed library without overwriting).",
+      help: "Opens VI-Body-Preset-Installer.exe to drag & drop Skyrim CBBE / 3BA / BHUNP / UNP / HIMBO / OBody .xml or .zip presets (adds onto your installed library without overwriting).",
       act: openInstaller,
       disabled: !S.root,
     });

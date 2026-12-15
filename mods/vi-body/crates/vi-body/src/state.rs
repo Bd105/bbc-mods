@@ -159,12 +159,12 @@ pub fn effective_preset(slot: CharacterSlot) -> Option<BodyPreset> {
     let m = STATE.get()?;
     let st = m.lock().unwrap_or_else(|e| e.into_inner());
     if let Some((draft_slot, ref p)) = st.ingame_draft {
-        if draft_slot == slot {
+        if draft_slot == slot && p.is_compatible_with(slot) {
             return Some(p.clone());
         }
     }
     if let Some(ref lp) = st.live_preview {
-        if lp.active && lp.target == slot {
+        if lp.active && lp.target == slot && lp.preset.is_compatible_with(slot) {
             return Some(lp.preset.clone());
         }
     }
@@ -172,15 +172,21 @@ pub fn effective_preset(slot: CharacterSlot) -> Option<BodyPreset> {
     if slug.is_empty() {
         return None;
     }
-    st.presets.get(slug).cloned()
+    st.presets
+        .get(slug)
+        .filter(|p| p.is_compatible_with(slot))
+        .cloned()
 }
 
-pub fn preset_list_with_stock() -> Vec<(String, String)> {
+/// Returns `[("", "Vanilla Stock (Off)")]` plus ONLY presets compatible with `slot`'s gender:
+/// - `Jason` (male): strictly Male presets (never Female presets).
+/// - `Lucia` / `Mandy` / `Vicky` (female): strictly Female presets (never Male presets).
+pub fn preset_list_for_slot(slot: CharacterSlot) -> Vec<(String, String)> {
     let mut out = vec![(String::new(), "Vanilla Stock (Off)".to_owned())];
     if let Some(m) = STATE.get() {
         let st = m.lock().unwrap_or_else(|e| e.into_inner());
         for (slug, p) in &st.presets {
-            if !matches!(p.gender, body_core::BodyGender::Male) {
+            if p.is_compatible_with(slot) {
                 out.push((slug.clone(), p.name.clone()));
             }
         }
@@ -207,6 +213,18 @@ pub fn load_preset_by_slug(slug: &str) -> Option<BodyPreset> {
 pub fn assign_preset_slug(slot: CharacterSlot, slug: String) {
     if let Some(m) = STATE.get() {
         let mut st = m.lock().unwrap_or_else(|e| e.into_inner());
+        if !slug.is_empty() {
+            if let Some(p) = st.presets.get(&slug) {
+                if !p.is_compatible_with(slot) {
+                    tracing::warn!(
+                        "vi_body [blocked]: refused incompatible preset {slug:?} ({:?}) for {}",
+                        p.gender,
+                        slot.display_name()
+                    );
+                    return;
+                }
+            }
+        }
         st.assignments.set_preset(slot, slug.clone());
         if let Err(e) = st.store.save_assignments(&st.assignments) {
             tracing::warn!("vi_body: failed to save assignments.json: {e}");
@@ -275,9 +293,15 @@ pub fn next_new_preset_name(slot: CharacterSlot) -> String {
 pub fn save_and_assign_preset(slot: CharacterSlot, preset: &BodyPreset) -> Result<String, String> {
     let m = STATE.get().ok_or_else(|| "state not initialized".to_owned())?;
     let mut st = m.lock().unwrap_or_else(|e| e.into_inner());
-    let slug = body_core::slugify(&preset.name);
-    st.store.save_preset(&slug, preset)?;
-    st.presets.insert(slug.clone(), preset.clone());
+    let mut to_save = preset.clone();
+    to_save.gender = if slot.is_male() {
+        body_core::BodyGender::Male
+    } else {
+        body_core::BodyGender::Female
+    };
+    let slug = body_core::slugify(&to_save.name);
+    st.store.save_preset(&slug, &to_save)?;
+    st.presets.insert(slug.clone(), to_save);
     st.assignments.set_preset(slot, slug.clone());
     st.store.save_assignments(&st.assignments)?;
     st.last_fingerprint = st.store.fingerprint();
@@ -310,7 +334,7 @@ pub fn save_new_preset_and_assign(
     to_save.name = new_name.clone();
     to_save.author = "Custom (In-Game)".to_owned();
     to_save.gender = if slot.is_male() {
-        body_core::BodyGender::Universal
+        body_core::BodyGender::Male
     } else {
         body_core::BodyGender::Female
     };

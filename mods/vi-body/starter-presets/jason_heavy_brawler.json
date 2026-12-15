@@ -1,0 +1,41 @@
+{
+  "schema_version": 1,
+  "name": "Jason Heavy Brawler",
+  "author": "VI Body Studio",
+  "gender": "male",
+  "description": "Thick powerlifter / brawler frame for Jason using GTA 6's native heavy male normal maps.",
+  "uncapped": false,
+  "normal_tier": "heavy",
+  "skin_wetness": 0.0,
+  "normal_strength": 1.0,
+  "morphs": {
+    "gcmuscleback": 0.75,
+    "gcmusclebiceps": 0.6,
+    "gcmusclechest": 0.7,
+    "gcmuscleneck": 0.65,
+    "gcmuscleshoulder": 0.8,
+    "gcmusclethigh": 0.6,
+    "gcmuscleupperarm": 0.7,
+    "gcweightback": 0.75,
+    "gcweightbelly": 0.75,
+    "gcweightcalf": 0.55,
+    "gcweightchest": 0.75,
+    "gcweightforearm": 0.5,
+    "gcweighthip": 0.45,
+    "gcweightmuffin": 0.65,
+    "gcweightneck": 0.55,
+    "gcweightshoulder": 0.75,
+    "gcweightthigh": 0.65,
+    "gcweightupperarm": 0.65
+  },
+  "bones": {
+    "penis_length": 1.0,
+    "penis_girth": 1.0,
+    "penis_head": 1.0,
+    "scrotum_size": 1.0,
+    "breast_bone_scale": 1.0,
+    "butt_bone_scale": 1.0,
+    "waist_bone_scale": 1.0,
+    "thigh_bone_scale": 1.0
+  }
+}

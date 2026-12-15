@@ -1,3 +1,19 @@
+## BBC Mods v0.7.30 + BBC Mod Manager v0.3.30 — Patch Notes
+
+### VI CBBE — Body Studio & Naked Wardrobe v1.1.0 (`mods/vi_body.dll` — Jason WIP)
+- **Native Jason Safehouse Wardrobe `BODY STUDIO` & `OUTFITS → Naked` (WIP):**
+  - Injects natively into **both** GTA 6 Safehouse Wardrobe catalog roots: Jason (`0x5843_69CB`) and Lucia / Mandy / Vicki (`0xD1F7_F979`).
+  - Jason's `BODY STUDIO` tab provides **34 male-only rows** (musculature + male anatomy: penis length/girth/head & scrotum size, skin normal tier, uncapped limits, and in-menu Save/Create/Delete Preset).
+  - Native `OUTFITS → Naked` works cleanly on Jason as well as Lucia, Mandy, and Vicki, including equipping Naked and tabbing straight back to `BODY STUDIO` to sculpt live at 60 FPS.
+- **Strict Male / Female Preset & Slider Isolation:**
+  - Female presets (`Lucia`, `Mandy`, `Vicky`) can no longer appear on or apply to `Jason`, and male presets (`Jason`) can no longer appear on or apply to `Lucia`, `Mandy`, or `Vicky` across Wardrobe `BODY STUDIO`, Pause Menu → `Mod Settings` → `Body Studio`, and `VI-Body-Preset-Installer.exe`.
+- **5 Built-In Jason Male Starter Presets** (`Jason Muscular Bulk`, `Jason Shredded Athletic`, `Jason Heavy Brawler`, `Jason Lean Runner`, `Jason Hung Alpha`) bundled alongside the 7 female starter presets (auto-seeded additively without touching existing user presets).
+
+### BBC Mod Manager v0.3.30
+- Updated built-in catalog & UI for **VI CBBE v1.1.0** (Lucia, Mandy, Vicki & Jason WIP + HIMBO preset installer support).
+
+---
+
 ## BBC Mods v0.7.29 + BBC Mod Manager v0.3.29 — Patch Notes
 
 ### BBC Mod Manager v0.3.29 (Mod Auto-Update Fix)

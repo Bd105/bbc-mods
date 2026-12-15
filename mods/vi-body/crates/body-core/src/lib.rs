@@ -76,6 +76,17 @@ pub enum BodyGender {
     Universal,
 }
 
+impl BodyGender {
+    /// Strict gender check against a target character slot.
+    pub const fn matches_slot(self, slot: CharacterSlot) -> bool {
+        match self {
+            Self::Female => !slot.is_male(),
+            Self::Male => slot.is_male(),
+            Self::Universal => true,
+        }
+    }
+}
+
 /// Native GTA 6 `0x31266ed5` body normal/cavity map definition tier.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -185,7 +196,7 @@ pub const NATIVE_MORPH_CHANNELS: &[NativeMorphChannel] = &[
         label: "Breast Size",
         category: SliderCategory::BreastsChest,
         female: true,
-        male: true,
+        male: false,
         expr_hash: 0x70B0_D600,
         pos_rig_hash: 0x377B_0101,
         neg_rig_hash: Some(0x48F9_0678),
@@ -199,7 +210,7 @@ pub const NATIVE_MORPH_CHANNELS: &[NativeMorphChannel] = &[
         label: "Breast Height (Perk / Sag)",
         category: SliderCategory::BreastsChest,
         female: true,
-        male: true,
+        male: false,
         expr_hash: 0xB51B_08C2,
         pos_rig_hash: 0xF9BC_636E,
         neg_rig_hash: Some(0x12B6_DD5F),
@@ -213,7 +224,7 @@ pub const NATIVE_MORPH_CHANNELS: &[NativeMorphChannel] = &[
         label: "Breast Spacing (Close / Wide)",
         category: SliderCategory::BreastsChest,
         female: true,
-        male: true,
+        male: false,
         expr_hash: 0x2651_EB30,
         pos_rig_hash: 0xB3E7_142F,
         neg_rig_hash: Some(0x36C8_00C8),
@@ -901,6 +912,38 @@ impl BodyPreset {
             && self.bones.is_neutral()
             && matches!(self.normal_tier, NormalTier::Auto)
     }
+
+    /// Enforces strict male/female separation:
+    /// - `BodyGender::Female` presets can NEVER apply to Jason (male).
+    /// - `BodyGender::Male` presets can NEVER apply to Lucia / Mandy / Vicky (female).
+    /// - Legacy `BodyGender::Universal` presets created for Jason (name starting with `"Jason"` or
+    ///   non-neutral male anatomy bones) are restricted to male slots, and those with female breast
+    ///   morphs/bones are restricted to female slots.
+    pub fn is_compatible_with(&self, slot: CharacterSlot) -> bool {
+        match self.gender {
+            BodyGender::Female => !slot.is_male(),
+            BodyGender::Male => slot.is_male(),
+            BodyGender::Universal => {
+                let has_male_bones = (self.bones.penis_length - 1.0).abs() >= 0.005
+                    || (self.bones.penis_girth - 1.0).abs() >= 0.005
+                    || (self.bones.penis_head - 1.0).abs() >= 0.005
+                    || (self.bones.scrotum_size - 1.0).abs() >= 0.005;
+                let lower = self.name.trim().to_ascii_lowercase();
+                let named_male = lower.starts_with("jason ") || lower == "jason" || lower.contains("himbo");
+                if has_male_bones || named_male {
+                    return slot.is_male();
+                }
+                let has_female_chest = self.get_morph("gcbreasts").abs() >= 0.005
+                    || self.get_morph("gccleavage").abs() >= 0.005
+                    || self.get_morph("gcplasticbreasts").abs() >= 0.005
+                    || (self.bones.breast_bone_scale - 1.0).abs() >= 0.005;
+                if has_female_chest {
+                    return !slot.is_male();
+                }
+                true
+            }
+        }
+    }
 }
 
 /// Per-character auto-load mapping (`mods/body_studio/assignments.json`).
@@ -1138,6 +1181,139 @@ pub fn builtin_starter_presets() -> Vec<(String, BodyPreset)> {
         out.push(("vicky_custom".into(), p));
     }
 
+    // --- Male Starter Presets (Jason — strictly isolated to Male slots) ---
+
+    // 8. Jason Shredded Athletic (Male)
+    {
+        let mut p = BodyPreset::stock("Jason Shredded Athletic", BodyGender::Male);
+        p.description = "Chiseled athletic physique for Jason: defined six-pack abs, sculpted pecs, broad delts & lean waist.".into();
+        p.normal_tier = NormalTier::SixPackAbs;
+        p.set_morph("gcmusclechest", 0.85);
+        p.set_morph("gcmuscleshoulder", 0.80);
+        p.set_morph("gcweightshoulder", 0.25);
+        p.set_morph("gcmuscleback", 0.85);
+        p.set_morph("gcmuscleneck", 0.55);
+        p.set_morph("gcmuscleupperarm", 0.80);
+        p.set_morph("gcmusclebiceps", 0.85);
+        p.set_morph("gcmuscletriceps", 0.80);
+        p.set_morph("gcmuscleforearm", 0.65);
+        p.set_morph("gcmusclebelly", 0.95);
+        p.set_morph("gcmusclemuffin", 0.85);
+        p.set_morph("gcweightbelly", -0.55);
+        p.set_morph("gcweightmuffin", -0.55);
+        p.set_morph("gcmusclebutt", 0.70);
+        p.set_morph("gcmusclethigh", 0.75);
+        p.set_morph("gcmusclecalf", 0.65);
+        out.push(("jason_shredded_athletic".into(), p));
+    }
+
+    // 9. Jason Muscular Bulk (Male)
+    {
+        let mut p = BodyPreset::stock("Jason Muscular Bulk", BodyGender::Male);
+        p.description = "Heavy gym / bodybuilder mass for Jason: thick pecs, wide lats & traps, big arms and strong quads.".into();
+        p.uncapped = true;
+        p.normal_tier = NormalTier::SixPackAbs;
+        p.set_morph("gcmusclechest", 1.20);
+        p.set_morph("gcweightchest", 0.40);
+        p.set_morph("gcmuscleshoulder", 1.15);
+        p.set_morph("gcweightshoulder", 0.55);
+        p.set_morph("gcmuscleback", 1.15);
+        p.set_morph("gcweightback", 0.35);
+        p.set_morph("gcmuscleneck", 0.90);
+        p.set_morph("gcweightneck", 0.30);
+        p.set_morph("gcmuscleupperarm", 1.15);
+        p.set_morph("gcweightupperarm", 0.35);
+        p.set_morph("gcmusclebiceps", 1.20);
+        p.set_morph("gcmuscletriceps", 1.10);
+        p.set_morph("gcmuscleforearm", 0.95);
+        p.set_morph("gcweightforearm", 0.25);
+        p.set_morph("gcmusclebelly", 0.85);
+        p.set_morph("gcmusclemuffin", 0.75);
+        p.set_morph("gcweightbelly", -0.20);
+        p.set_morph("gcweightmuffin", -0.25);
+        p.set_morph("gcmusclebutt", 0.85);
+        p.set_morph("gcmusclethigh", 1.05);
+        p.set_morph("gcweightthigh", 0.35);
+        p.set_morph("gcmusclecalf", 0.90);
+        out.push(("jason_muscular_bulk".into(), p));
+    }
+
+    // 10. Jason Lean Runner (Male)
+    {
+        let mut p = BodyPreset::stock("Jason Lean Runner", BodyGender::Male);
+        p.description = "Slim, wiry athletic build for Jason with clean tone and zero excess bulk.".into();
+        p.normal_tier = NormalTier::Athletic;
+        p.set_morph("gcmusclechest", 0.40);
+        p.set_morph("gcweightchest", -0.35);
+        p.set_morph("gcmuscleshoulder", 0.35);
+        p.set_morph("gcweightshoulder", -0.25);
+        p.set_morph("gcmuscleback", 0.40);
+        p.set_morph("gcmusclebiceps", 0.35);
+        p.set_morph("gcweightupperarm", -0.35);
+        p.set_morph("gcmusclebelly", 0.55);
+        p.set_morph("gcmusclemuffin", 0.45);
+        p.set_morph("gcweightbelly", -0.65);
+        p.set_morph("gcweightmuffin", -0.65);
+        p.set_morph("gcweightthigh", -0.30);
+        p.set_morph("gcmusclethigh", 0.45);
+        p.set_morph("gcmusclecalf", 0.50);
+        out.push(("jason_lean_runner".into(), p));
+    }
+
+    // 11. Jason Heavy Brawler (Male)
+    {
+        let mut p = BodyPreset::stock("Jason Heavy Brawler", BodyGender::Male);
+        p.description = "Thick powerlifter / brawler frame for Jason using GTA 6's native heavy male normal maps.".into();
+        p.normal_tier = NormalTier::Heavy;
+        p.set_morph("gcmusclechest", 0.70);
+        p.set_morph("gcweightchest", 0.75);
+        p.set_morph("gcmuscleshoulder", 0.80);
+        p.set_morph("gcweightshoulder", 0.75);
+        p.set_morph("gcmuscleback", 0.75);
+        p.set_morph("gcweightback", 0.75);
+        p.set_morph("gcmuscleneck", 0.65);
+        p.set_morph("gcweightneck", 0.55);
+        p.set_morph("gcmuscleupperarm", 0.70);
+        p.set_morph("gcweightupperarm", 0.65);
+        p.set_morph("gcmusclebiceps", 0.60);
+        p.set_morph("gcweightforearm", 0.50);
+        p.set_morph("gcweightbelly", 0.75);
+        p.set_morph("gcweightmuffin", 0.65);
+        p.set_morph("gcweighthip", 0.45);
+        p.set_morph("gcweightthigh", 0.65);
+        p.set_morph("gcmusclethigh", 0.60);
+        p.set_morph("gcweightcalf", 0.55);
+        out.push(("jason_heavy_brawler".into(), p));
+    }
+
+    // 12. Jason Hung Alpha (Male — Athletic + Enhanced Anatomy)
+    {
+        let mut p = BodyPreset::stock("Jason Hung Alpha", BodyGender::Male);
+        p.description = "Sculpted athletic physique for Jason paired with enhanced male anatomy bone scaling (composes on top of VISF).".into();
+        p.normal_tier = NormalTier::SixPackAbs;
+        p.set_morph("gcmusclechest", 0.90);
+        p.set_morph("gcmuscleshoulder", 0.85);
+        p.set_morph("gcweightshoulder", 0.30);
+        p.set_morph("gcmuscleback", 0.90);
+        p.set_morph("gcmuscleneck", 0.65);
+        p.set_morph("gcmuscleupperarm", 0.85);
+        p.set_morph("gcmusclebiceps", 0.90);
+        p.set_morph("gcmuscletriceps", 0.85);
+        p.set_morph("gcmuscleforearm", 0.70);
+        p.set_morph("gcmusclebelly", 0.95);
+        p.set_morph("gcmusclemuffin", 0.85);
+        p.set_morph("gcweightbelly", -0.50);
+        p.set_morph("gcweightmuffin", -0.50);
+        p.set_morph("gcmusclebutt", 0.75);
+        p.set_morph("gcmusclethigh", 0.80);
+        p.set_morph("gcmusclecalf", 0.70);
+        p.bones.penis_length = 1.35;
+        p.bones.penis_girth = 1.25;
+        p.bones.penis_head = 1.15;
+        p.bones.scrotum_size = 1.20;
+        out.push(("jason_hung_alpha".into(), p));
+    }
+
     out
 }
 
@@ -1219,13 +1395,22 @@ impl BodyStore {
         write_json_atomic(&self.garment_refit_path(), cfg)
     }
 
-    /// Creates directories and writes built-in starter presets if the presets folder is empty.
+    /// Creates directories and writes missing built-in starter presets additively:
+    /// - Seeds built-in female starters if the folder has 0 female presets.
+    /// - Seeds built-in male starters if the folder has 0 male presets (so upgrades from
+    ///   Women-Only v1.0.2 automatically gain Jason's starters without touching existing presets!).
     pub fn ensure_initialized(&self) -> Result<(), String> {
         fs::create_dir_all(self.presets_dir()).map_err(|e| format!("create presets dir: {e}"))?;
-        let existing = self.list_preset_slugs();
-        if existing.is_empty() {
+        let existing = self.load_all_presets();
+        let has_female = existing.values().any(|p| p.gender == BodyGender::Female);
+        let has_male = existing.values().any(|p| p.gender == BodyGender::Male);
+        if !has_female || !has_male {
             for (slug, preset) in builtin_starter_presets() {
-                let _ = self.save_preset(&slug, &preset);
+                let want = (preset.gender == BodyGender::Female && !has_female)
+                    || (preset.gender == BodyGender::Male && !has_male);
+                if want && !existing.contains_key(&slug) {
+                    let _ = self.save_preset(&slug, &preset);
+                }
             }
         }
         if !self.assignments_path().is_file() {
@@ -1414,5 +1599,58 @@ mod tests {
         auto_heavy.set_morph("gcweightmuffin", 0.8);
         auto_heavy.set_morph("gcweightchest", 0.8);
         assert_eq!(auto_heavy.resolved_normal_tier(), NormalTier::Heavy);
+
+        // Strict male/female preset isolation
+        let fem = presets.iter().find(|(_, p)| p.gender == BodyGender::Female).unwrap();
+        let mal = presets.iter().find(|(_, p)| p.gender == BodyGender::Male).unwrap();
+        assert!(fem.1.is_compatible_with(CharacterSlot::Lucia));
+        assert!(fem.1.is_compatible_with(CharacterSlot::Mandy));
+        assert!(fem.1.is_compatible_with(CharacterSlot::Vicky));
+        assert!(!fem.1.is_compatible_with(CharacterSlot::Jason));
+        assert!(mal.1.is_compatible_with(CharacterSlot::Jason));
+        assert!(!mal.1.is_compatible_with(CharacterSlot::Lucia));
+        assert!(!mal.1.is_compatible_with(CharacterSlot::Mandy));
+        assert!(!mal.1.is_compatible_with(CharacterSlot::Vicky));
+    }
+
+    #[test]
+    fn ensure_initialized_seeds_missing_male_starters_additively() {
+        let dir = std::env::temp_dir().join(format!(
+            "vi_body_core_additive_test_{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        let store = BodyStore::new(dir.clone());
+        fs::create_dir_all(store.presets_dir()).unwrap();
+
+        // Simulate an existing v1.0.2 female-only install with one custom female preset.
+        let mut custom = BodyPreset::stock("My Lucia Custom", BodyGender::Female);
+        custom.set_morph("gcbreasts", 0.77);
+        store.save_preset("my_lucia_custom", &custom).unwrap();
+
+        // Running ensure_initialized should seed all built-in male starters WITHOUT overwriting
+        // or deleting existing female presets (and without adding extra female starters since a
+        // female preset already exists).
+        store.ensure_initialized().unwrap();
+
+        let loaded = store.load_all_presets();
+        assert_eq!(
+            loaded.get("my_lucia_custom").unwrap().get_morph("gcbreasts"),
+            0.77
+        );
+        let male_count = loaded
+            .values()
+            .filter(|p| p.gender == BodyGender::Male)
+            .count();
+        assert!(male_count >= 5, "should seed all male starter presets additively");
+        assert!(loaded.contains_key("jason_shredded_athletic"));
+        assert!(loaded.contains_key("jason_hung_alpha"));
+        assert_eq!(
+            loaded.values().filter(|p| p.gender == BodyGender::Female).count(),
+            1,
+            "should not touch or re-seed female presets when female presets already exist"
+        );
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }

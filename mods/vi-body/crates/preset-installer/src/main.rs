@@ -3,7 +3,7 @@
 //!
 //! - Drag & drop or browse `.xml`, `.zip`, `.json`, or preset pack folders.
 //! - Strictly additive: keeps all your existing installed presets & assignments untouched (only
-//!   seeds built-in female starter presets if your presets folder is empty).
+//!   seeds built-in starter presets if your presets folder is empty).
 //! - Instant live sync: updates `mods/body_studio/` atomically so `vi_body.dll` picks up new
 //!   presets and character assignments within 200 ms — no game restart needed.
 
@@ -26,10 +26,11 @@ use crate::installer::{
     save_config,
 };
 
-const FEMALE_SLOTS: [CharacterSlot; 3] = [
+const ALL_SLOTS: [CharacterSlot; 4] = [
     CharacterSlot::Lucia,
     CharacterSlot::Mandy,
     CharacterSlot::Vicky,
+    CharacterSlot::Jason,
 ];
 
 struct PresetInstallerApp {
@@ -129,6 +130,20 @@ impl PresetInstallerApp {
         let Some(ref dir) = self.store_dir else {
             return;
         };
+        if !slug.is_empty() {
+            if let Some(p) = self.presets.get(&slug) {
+                if !p.is_compatible_with(slot) {
+                    self.status_text = format!(
+                        "Cannot assign {:?} preset \"{}\" to {} — male and female presets are strictly separated.",
+                        p.gender,
+                        p.name,
+                        slot.display_name()
+                    );
+                    self.status_is_err = true;
+                    return;
+                }
+            }
+        }
         let store = BodyStore::new(dir.clone());
         self.assignments.set_preset(slot, slug.clone());
         match store.save_assignments(&self.assignments) {
@@ -163,7 +178,7 @@ impl PresetInstallerApp {
             Ok(()) => {
                 // If any character was pointing at the deleted preset, cleanly reset that character to Vanilla.
                 let mut changed_assign = false;
-                for slot in FEMALE_SLOTS {
+                for slot in ALL_SLOTS {
                     if self.assignments.preset_for(slot) == slug {
                         self.assignments.set_preset(slot, String::new());
                         changed_assign = true;
@@ -193,7 +208,7 @@ impl PresetInstallerApp {
             Ok(n) => {
                 self.reload_store();
                 self.status_text = if n > 0 {
-                    format!("Installed {n} built-in female starter preset(s).")
+                    format!("Installed {n} built-in starter preset(s) (Female & Male).")
                 } else {
                     "You already have presets installed — nothing overwritten.".into()
                 };
@@ -208,11 +223,19 @@ impl PresetInstallerApp {
 }
 
 fn preset_stats_summary(p: &BodyPreset) -> String {
-    let bust = (p.get_morph("gcbreasts") * 100.0).round() as i32;
-    let hips = (p.get_morph("gchipwidth") * 100.0).round() as i32;
-    let butt = ((p.get_morph("gcweightbutt") + p.get_morph("gcbutt")) * 50.0).round() as i32;
-    let waist = (p.get_morph("gcweightmuffin") * 100.0).round() as i32;
-    format!("Bust {bust:+}%  ·  Waist {waist:+}%  ·  Hips {hips:+}%  ·  Butt {butt:+}%")
+    if p.gender == BodyGender::Male {
+        let chest = (p.get_morph("gcmusclechest") * 100.0).round() as i32;
+        let abs = (p.get_morph("gcmusclebelly") * 100.0).round() as i32;
+        let arms = (p.get_morph("gcmusclebiceps") * 100.0).round() as i32;
+        let len = (p.bones.penis_length * 100.0).round() as i32;
+        format!("Pecs {chest:+}%  ·  Abs {abs:+}%  ·  Arms {arms:+}%  ·  Anatomy {len}%")
+    } else {
+        let bust = (p.get_morph("gcbreasts") * 100.0).round() as i32;
+        let hips = (p.get_morph("gchipwidth") * 100.0).round() as i32;
+        let butt = ((p.get_morph("gcweightbutt") + p.get_morph("gcbutt")) * 50.0).round() as i32;
+        let waist = (p.get_morph("gcweightmuffin") * 100.0).round() as i32;
+        format!("Bust {bust:+}%  ·  Waist {waist:+}%  ·  Hips {hips:+}%  ·  Butt {butt:+}%")
+    }
 }
 
 impl eframe::App for PresetInstallerApp {
@@ -254,13 +277,13 @@ impl eframe::App for PresetInstallerApp {
                     );
                     ui.add_space(6.0);
                     ui.label(
-                        RichText::new("Women Edition (Lucia · Mandy · Vicky)")
+                        RichText::new("Lucia · Mandy · Vicky · Jason")
                             .size(12.5)
                             .color(accent),
                     );
                 });
                 ui.label(
-                    RichText::new("Convert & add Skyrim CBBE / 3BA / BHUNP / UNP / OBody presets straight into GTA 6 Wardrobe → BODY STUDIO.")
+                    RichText::new("Convert & add Skyrim CBBE / 3BA / BHUNP / UNP / HIMBO presets straight into GTA 6 Wardrobe → BODY STUDIO.")
                         .size(12.0)
                         .color(muted),
                 );
@@ -349,7 +372,7 @@ impl eframe::App for PresetInstallerApp {
                             let title = if hovering_files {
                                 "Release to Add Preset(s) to Your Library!"
                             } else {
-                                "2. Drop Skyrim CBBE / 3BA / BHUNP / UNP / OBody Files Here"
+                                "2. Drop Skyrim CBBE / 3BA / BHUNP / UNP / HIMBO / OBody Files Here"
                             };
                             ui.label(
                                 RichText::new(title)
@@ -442,7 +465,7 @@ impl eframe::App for PresetInstallerApp {
 
                 ui.add_space(10.0);
 
-                // --- Step 3: Character Auto-Load (Women Only) ---
+                // --- Step 3: Character Auto-Load (Strict Gender Separation) ---
                 Frame::new()
                     .fill(card_bg)
                     .corner_radius(CornerRadius::same(8))
@@ -453,7 +476,7 @@ impl eframe::App for PresetInstallerApp {
                             ui.label(RichText::new("3. Active Character Bodies (Auto-Loads In-Game)").strong().color(Color32::WHITE));
                             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                                 ui.label(
-                                    RichText::new("Women only for now — Jason coming later")
+                                    RichText::new("Female & Male presets strictly separated")
                                         .size(11.0)
                                         .color(muted),
                                 );
@@ -461,20 +484,26 @@ impl eframe::App for PresetInstallerApp {
                         });
                         ui.add_space(6.0);
 
-                        let female_presets: Vec<(String, String)> = self
-                            .presets
-                            .iter()
-                            .filter(|(_, p)| !matches!(p.gender, BodyGender::Male))
-                            .map(|(slug, p)| (slug.clone(), p.name.clone()))
-                            .collect();
-
                         let mut pending_assign: Option<(CharacterSlot, String)> = None;
                         egui::Grid::new("char_assign_grid")
                             .num_columns(3)
                             .spacing([12.0, 6.0])
                             .show(ui, |ui| {
-                                for slot in FEMALE_SLOTS {
-                                    let cur_slug = self.assignments.preset_for(slot).to_string();
+                                for slot in ALL_SLOTS {
+                                    let compat_presets: Vec<(String, String)> = self
+                                        .presets
+                                        .iter()
+                                        .filter(|(_, p)| p.is_compatible_with(slot))
+                                        .map(|(slug, p)| (slug.clone(), p.name.clone()))
+                                        .collect();
+                                    let raw_slug = self.assignments.preset_for(slot).to_string();
+                                    let cur_slug = if raw_slug.is_empty()
+                                        || compat_presets.iter().any(|(s, _)| s == &raw_slug)
+                                    {
+                                        raw_slug
+                                    } else {
+                                        String::new()
+                                    };
                                     let cur_label = if cur_slug.is_empty() {
                                         "Vanilla Stock".to_string()
                                     } else {
@@ -491,7 +520,7 @@ impl eframe::App for PresetInstallerApp {
                                             if ui.selectable_label(cur_slug.is_empty(), "Vanilla Stock").clicked() {
                                                 pending_assign = Some((slot, String::new()));
                                             }
-                                            for (slug, name) in &female_presets {
+                                            for (slug, name) in &compat_presets {
                                                 if ui.selectable_label(&cur_slug == slug, name).clicked() {
                                                     pending_assign = Some((slot, slug.clone()));
                                                 }
@@ -517,14 +546,10 @@ impl eframe::App for PresetInstallerApp {
                     .stroke(Stroke::new(1.0, Color32::from_rgb(48, 52, 64)))
                     .inner_margin(12.0)
                     .show(ui, |ui| {
-                        let female_count = self
-                            .presets
-                            .values()
-                            .filter(|p| !matches!(p.gender, BodyGender::Male))
-                            .count();
+                        let total_count = self.presets.len();
                         ui.horizontal(|ui| {
                             ui.label(
-                                RichText::new(format!("Installed Presets ({female_count})"))
+                                RichText::new(format!("Installed Presets ({total_count})"))
                                     .strong()
                                     .color(Color32::WHITE),
                             );
@@ -545,7 +570,6 @@ impl eframe::App for PresetInstallerApp {
                         let rows: Vec<(String, BodyPreset)> = self
                             .presets
                             .iter()
-                            .filter(|(_, p)| !matches!(p.gender, BodyGender::Male))
                             .filter(|(slug, p)| {
                                 filter.is_empty()
                                     || p.name.to_ascii_lowercase().contains(&filter)
@@ -564,14 +588,16 @@ impl eframe::App for PresetInstallerApp {
                                     ui.add_space(16.0);
                                     ui.vertical_centered(|ui| {
                                         ui.label(
-                                            RichText::new("No female presets installed yet. Drop a CBBE / 3BA .xml or .zip above!")
+                                            RichText::new("No presets installed yet. Drop a CBBE / 3BA / HIMBO .xml or .zip above!")
                                                 .color(muted),
                                         );
                                     });
                                     return;
                                 }
+                                let male_blue = Color32::from_rgb(88, 165, 245);
                                 for (slug, preset) in &rows {
                                     let is_new = self.newly_imported.contains(slug);
+                                    let is_male = preset.gender == BodyGender::Male;
                                     Frame::new()
                                         .fill(Color32::from_rgb(33, 36, 45))
                                         .corner_radius(CornerRadius::same(6))
@@ -581,6 +607,17 @@ impl eframe::App for PresetInstallerApp {
                                                 ui.vertical(|ui| {
                                                     ui.horizontal(|ui| {
                                                         ui.label(RichText::new(&preset.name).strong().color(Color32::WHITE));
+                                                        ui.label(
+                                                            RichText::new(if is_male { " MALE " } else { " FEMALE " })
+                                                                .size(10.0)
+                                                                .strong()
+                                                                .color(Color32::WHITE)
+                                                                .background_color(if is_male {
+                                                                    Color32::from_rgb(44, 88, 145)
+                                                                } else {
+                                                                    Color32::from_rgb(130, 48, 92)
+                                                                }),
+                                                        );
                                                         if is_new {
                                                             ui.label(
                                                                 RichText::new(" NEW ")
@@ -615,7 +652,10 @@ impl eframe::App for PresetInstallerApp {
                                                     }
 
                                                     ui.add_space(6.0);
-                                                    for &slot in FEMALE_SLOTS.iter().rev() {
+                                                    for &slot in ALL_SLOTS.iter().rev() {
+                                                        if !preset.is_compatible_with(slot) {
+                                                            continue;
+                                                        }
                                                         let active = self.assignments.preset_for(slot) == slug;
                                                         let btn = egui::Button::new(
                                                             RichText::new(slot.display_name()).size(11.0).color(if active {
@@ -625,7 +665,7 @@ impl eframe::App for PresetInstallerApp {
                                                             }),
                                                         )
                                                         .fill(if active {
-                                                            accent
+                                                            if slot.is_male() { male_blue } else { accent }
                                                         } else {
                                                             Color32::from_rgb(46, 50, 62)
                                                         });
@@ -654,9 +694,9 @@ impl eframe::App for PresetInstallerApp {
 fn main() -> eframe::Result<()> {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_title("VI Body Preset Installer (GTA 6 — Women Edition)")
-            .with_inner_size([740.0, 680.0])
-            .with_min_inner_size([640.0, 560.0])
+            .with_title("VI Body Preset Installer (GTA 6 — Female & Male)")
+            .with_inner_size([740.0, 720.0])
+            .with_min_inner_size([640.0, 580.0])
             .with_drag_and_drop(true),
         ..Default::default()
     };

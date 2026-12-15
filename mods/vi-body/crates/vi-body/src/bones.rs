@@ -223,8 +223,10 @@ pub fn refresh_tracked_skeletons(
                 scrotum_idx[i] = bone_index_from_tag(skel, tag).unwrap_or(-1);
             }
         }
-        for (i, &tag) in BREAST_TAGS.iter().enumerate() {
-            breast_idx[i] = bone_index_from_tag(skel, tag).unwrap_or(-1);
+        if !slot.is_male() {
+            for (i, &tag) in BREAST_TAGS.iter().enumerate() {
+                breast_idx[i] = bone_index_from_tag(skel, tag).unwrap_or(-1);
+            }
         }
         for (i, &tag) in BUTT_TAGS.iter().enumerate() {
             butt_idx[i] = bone_index_from_tag(skel, tag).unwrap_or(-1);
@@ -546,7 +548,7 @@ unsafe fn apply_bones_to_skel(skel: usize, entry: &TrackedSkel) {
     }
 
     // 2. Optional Hyper Body Bones (only runs when user explicitly moves a hyper slider away from 1.0).
-    if (b.breast_bone_scale - 1.0).abs() > 0.005 {
+    if !entry.is_male && (b.breast_bone_scale - 1.0).abs() > 0.005 {
         let s = b.breast_bone_scale.clamp(0.55, 2.20);
         for &bidx in &entry.breast_idx {
             if bidx >= 0 {

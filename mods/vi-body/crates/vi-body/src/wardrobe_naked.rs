@@ -364,6 +364,13 @@ fn item_def_exists(item: u32) -> bool {
     def != 0
 }
 
+/// Returns all clothing/accessory item hashes currently worn by `ped` (used by `wardrobe_studio`
+/// to guarantee `Body Studio` and `OUTFITS -> Naked` always carry owned `ItemRef`s for the active
+/// protagonist — both Jason and Lucia — in any chapter or save).
+pub(crate) fn worn_item_hashes(ped: usize) -> Vec<u32> {
+    worn(ped).into_iter().map(|p| p.item).collect()
+}
+
 /// Reads every currently worn piece from a ped's `CPedVariation` component (`+0x160` count, `+0x168` pages).
 fn worn(ped: usize) -> Vec<WornPiece> {
     let b = base();
