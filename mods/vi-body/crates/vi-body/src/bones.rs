@@ -16,7 +16,7 @@
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
-use body_core::{BodyPreset, BoneSculpt, CharacterSlot, GarmentRefitConfig};
+use body_core::{BodyPreset, BoneSculpt, GarmentRefitConfig};
 
 use crate::detour;
 use crate::rva::{
@@ -118,7 +118,7 @@ const GM_THIGH_TAGS: [u32; 14] = [
     0x5D3F_9F0D, // GM_U01_R_Thigh01_O
 ];
 
-const MAX_TRACKED_SKELS: usize = 16;
+const MAX_TRACKED_SKELS: usize = 64;
 
 #[derive(Clone, Copy)]
 struct TrackedSkel {
@@ -191,13 +191,13 @@ pub fn needs_garment_refit(preset: &BodyPreset, refit: &GarmentRefitConfig) -> b
 
 /// Updates the active skeleton table from the script-thread scanner (called every ~150 ms or on preset change).
 pub fn refresh_tracked_skeletons(
-    entries: &[(usize, CharacterSlot, BodyPreset)],
+    entries: &[(usize, bool, BodyPreset)],
     refit: &GarmentRefitConfig,
 ) {
     let mut next: Vec<TrackedSkel> = Vec::with_capacity(entries.len().min(MAX_TRACKED_SKELS));
-    for (skel, slot, preset) in entries.iter().take(MAX_TRACKED_SKELS) {
+    for (skel, is_male, preset) in entries.iter().take(MAX_TRACKED_SKELS) {
         let skel = *skel;
-        let slot = *slot;
+        let is_male = *is_male;
         let bones = preset.bones;
         let gm = garment_zone_offsets_m(preset, refit);
         let gm_active = gm.iter().any(|&v| v.abs() > 0.0005);
@@ -215,7 +215,7 @@ pub fn refresh_tracked_skeletons(
         let mut gm_waist_idx = [-1i32; 16];
         let mut gm_thigh_idx = [-1i32; 14];
 
-        if slot.is_male() {
+        if is_male {
             for (i, &tag) in PENIS_CHAIN_TAGS.iter().enumerate() {
                 penis_idx[i] = bone_index_from_tag(skel, tag).unwrap_or(-1);
             }
@@ -223,7 +223,7 @@ pub fn refresh_tracked_skeletons(
                 scrotum_idx[i] = bone_index_from_tag(skel, tag).unwrap_or(-1);
             }
         }
-        if !slot.is_male() {
+        if !is_male {
             for (i, &tag) in BREAST_TAGS.iter().enumerate() {
                 breast_idx[i] = bone_index_from_tag(skel, tag).unwrap_or(-1);
             }
@@ -254,7 +254,7 @@ pub fn refresh_tracked_skeletons(
 
         next.push(TrackedSkel {
             skel,
-            is_male: slot.is_male(),
+            is_male,
             bones,
             gm_chest_scale: gm[0],
             gm_butt_scale: gm[1],

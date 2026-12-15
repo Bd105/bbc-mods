@@ -1,3 +1,20 @@
+## BBC Mods v0.7.33 + BBC Mod Manager v0.3.33 — Patch Notes
+
+### VI CBBE v1.2.0 (`mods/vi_body.dll` — VI OBody Native Real-Time NPC Body Switcher & World Auto-Distribution)
+- **VI OBody Native Floating NPC Preset Switcher (`O` on Keyboard / `LB + D-Pad Down` on Controller):**
+  - Stare directly at any female NPC in free-roam (street NPCs, club/Fappages NPCs, story characters — or yourself when playing as Lucia, Mandy, or Vicki) and press **`O`** or **`LB + D-Pad Down`** to open GTA 6's native translucent floating scrollable CBBE preset window (`generic_dynamic_list`) while keeping the NPC live in 3D right in front of you.
+  - Scrolling previews every installed CBBE preset live in real time (`EV_ITEM_FOCUSED`) with native Keyboard, Mouse, Xbox, and DualSense controls; **`A` / `Enter` / Click** commits and closes cleanly, **`B` / `Esc`** cancels and restores her exact original vanilla/pre-preview body shape.
+  - Includes **Hold Targeted NPC Still**, `Random Installed CBBE Preset`, `Save Preset For This NPC Model` (persisted in `mods/body_studio/obody.json`), `Switch Target`, and `Vanilla Stock (Reset)`.
+- **Optional World Auto-Distribution & Pause Menu → `Mod Settings` → `OBody: NPC Switcher`:**
+  - Customize Keyboard Keybind, Controller Combo, Max Stare Range (`6–20 m`), Hold Targeted NPC Still, **World Auto-Distribution (Female NPCs)**, and Clear Saved NPC Models live in-game.
+- **Strict Male / Female Preset Isolation Preserved:**
+  - Enforced across every OBody preview, per-instance override, saved model assignment, and auto-distribution path alongside Jason Wardrobe Body Studio (WIP).
+
+### BBC Mod Manager v0.3.33
+- Updated built-in catalog for **VI CBBE v1.2.0** (adds **VI OBody Real-Time NPC Switcher** & **VI OBody World Auto-Distribution** switches).
+
+---
+
 ## BBC Mods v0.7.32 + BBC Mod Manager v0.3.32 — Patch Notes
 
 ### Chainsaw Weapon (WIP) v0.1.3 (`mods/chainsaw.dll` — VISF Coexistence Fix)

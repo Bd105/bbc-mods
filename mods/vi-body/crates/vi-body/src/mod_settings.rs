@@ -258,6 +258,105 @@ def_bone_slider!(get_butt_bone, set_butt_bone, butt_bone_scale, 0.60, 1.90);
 def_bone_slider!(get_waist_bone, set_waist_bone, waist_bone_scale, 0.65, 1.60);
 def_bone_slider!(get_thigh_bone, set_thigh_bone, thigh_bone_scale, 0.70, 1.75);
 
+// --- OBody NPC Switcher & World Auto-Distribution Mod Settings ---
+const KB_KEY_OPTIONS: &[(&str, i32, i32)] = &[
+    ("O (Default)", 0x4F, 0),
+    ("K", 0x4B, 0),
+    ("L", 0x4C, 0),
+    ("B", 0x42, 0),
+    ("N", 0x4E, 0),
+    ("J", 0x4A, 0),
+    ("U", 0x55, 0),
+    ("F6", 0x75, 0),
+    ("F8", 0x77, 0),
+    ("Alt + O", 0x4F, 0x12),
+    ("Disabled", 0, 0),
+];
+
+const PAD_COMBO_OPTIONS: &[(&str, u16, u16)] = &[
+    ("LB + D-Pad Down (Default)", 0x0100, 0x0002),
+    ("RB + D-Pad Down", 0x0200, 0x0002),
+    ("LB + D-Pad Up", 0x0100, 0x0001),
+    ("LB + Right Stick Click", 0x0100, 0x0080),
+    ("RB + Right Stick Click", 0x0200, 0x0080),
+    ("Disabled", 0, 0),
+];
+
+extern "C" fn get_obody_enabled() -> bool { state::obody_config().enabled }
+extern "C" fn set_obody_enabled(v: bool) { state::update_obody_config(|c| c.enabled = v); }
+extern "C" fn get_obody_hold() -> bool { state::obody_config().hold_npc_still }
+extern "C" fn set_obody_hold(v: bool) { state::update_obody_config(|c| c.hold_npc_still = v); }
+extern "C" fn get_obody_autodist() -> bool { state::obody_config().auto_distribute }
+extern "C" fn set_obody_autodist(v: bool) { state::update_obody_config(|c| c.auto_distribute = v); }
+
+extern "C" fn values_obody_kb(ctx: *mut c_void, push: CValuesPush) {
+    for &(label, _, _) in KB_KEY_OPTIONS {
+        push_str(ctx, push, label);
+    }
+}
+extern "C" fn get_obody_kb() -> usize {
+    let c = state::obody_config();
+    KB_KEY_OPTIONS
+        .iter()
+        .position(|&(_, vk, m)| vk == c.kb_key_vk && m == c.kb_modifier_vk)
+        .unwrap_or(0)
+}
+extern "C" fn set_obody_kb(i: usize) {
+    if let Some(&(_, vk, m)) = KB_KEY_OPTIONS.get(i) {
+        state::update_obody_config(|c| {
+            c.kb_key_vk = vk;
+            c.kb_modifier_vk = m;
+        });
+    }
+}
+
+extern "C" fn values_obody_pad(ctx: *mut c_void, push: CValuesPush) {
+    for &(label, _, _) in PAD_COMBO_OPTIONS {
+        push_str(ctx, push, label);
+    }
+}
+extern "C" fn get_obody_pad() -> usize {
+    let c = state::obody_config();
+    PAD_COMBO_OPTIONS
+        .iter()
+        .position(|&(_, m, b)| m == c.pad_modifier && b == c.pad_button)
+        .unwrap_or(0)
+}
+extern "C" fn set_obody_pad(i: usize) {
+    if let Some(&(_, m, b)) = PAD_COMBO_OPTIONS.get(i) {
+        state::update_obody_config(|c| {
+            c.pad_modifier = m;
+            c.pad_button = b;
+        });
+    }
+}
+
+extern "C" fn values_obody_range(ctx: *mut c_void, push: CValuesPush) {
+    for m in (6..=20).step_by(2) {
+        let s = format!("{m} m");
+        push_str(ctx, push, &s);
+    }
+}
+extern "C" fn get_obody_range() -> usize {
+    let d = state::obody_config().max_target_dist_m.round().clamp(6.0, 20.0) as i32;
+    ((d - 6) / 2).clamp(0, 7) as usize
+}
+extern "C" fn set_obody_range(i: usize) {
+    let m = (6 + (i.min(7) as i32) * 2) as f32;
+    state::update_obody_config(|c| c.max_target_dist_m = m);
+}
+
+extern "C" fn values_obody_clear_models(ctx: *mut c_void, push: CValuesPush) {
+    push_str(ctx, push, "Ready");
+    push_str(ctx, push, "Clear All Saved NPC Models");
+}
+extern "C" fn get_obody_clear_models() -> usize { 0 }
+extern "C" fn set_obody_clear_models(i: usize) {
+    if i == 1 {
+        state::update_obody_config(|c| c.npc_model_assignments.clear());
+    }
+}
+
 pub fn register_all() {
     if !sdk::has_mod_settings_sdk() {
         tracing::info!("vi_body: Pause Menu Mod Settings SDK not exported by host DLL");
@@ -314,5 +413,15 @@ pub fn register_all() {
     sdk::register_choice(g4, "vi_body.phead", "Jason Glans / Head Size", "Multiplicative MH_C_PenisHead scale.", values_bone_pct, get_penis_head, set_penis_head);
     sdk::register_choice(g4, "vi_body.scrot", "Jason Scrotum / Balls", "Multiplicative MH_C_Scrotum & testicles scale.", values_bone_pct, get_scrotum, set_scrotum);
 
-    tracing::info!("vi_body: registered 4 native Pause Menu > Mod Settings tabs");
+    // Tab 5: VI OBody (Real-Time NPC Switcher & Optional World Auto-Distribution)
+    let g5 = "OBody: NPC Switcher";
+    sdk::register_switch(g5, "vi_body.obody.on", "Enable OBody NPC Switcher", "Stare at any female NPC and press your keybind to open the native CBBE preset list window.", get_obody_enabled, set_obody_enabled);
+    sdk::register_choice(g5, "vi_body.obody.kb", "Keyboard Keybind", "Key to open the live OBody preset list while staring at an NPC (default: O).", values_obody_kb, get_obody_kb, set_obody_kb);
+    sdk::register_choice(g5, "vi_body.obody.pad", "Controller Combo", "Controller button combo to open OBody live (default: LB + D-Pad Down).", values_obody_pad, get_obody_pad, set_obody_pad);
+    sdk::register_switch(g5, "vi_body.obody.hold", "Hold Targeted NPC Still", "Pause the targeted NPC's walking while you browse CBBE presets so she stays in front of you.", get_obody_hold, set_obody_hold);
+    sdk::register_choice(g5, "vi_body.obody.range", "Max Stare Range", "Maximum distance in meters for staring at an NPC to target her.", values_obody_range, get_obody_range, set_obody_range);
+    sdk::register_switch(g5, "vi_body.obody.autodist", "World Auto-Distribution (Female NPCs)", "Optional OBody NG style random CBBE preset distribution across spawned female street & club NPCs.", get_obody_autodist, set_obody_autodist);
+    sdk::register_choice(g5, "vi_body.obody.clear", "Clear Saved NPC Models", "Step Right to clear all persistent 'Save Preset For This NPC Model' overrides.", values_obody_clear_models, get_obody_clear_models, set_obody_clear_models);
+
+    tracing::info!("vi_body: registered 5 native Pause Menu > Mod Settings tabs (incl. OBody)");
 }

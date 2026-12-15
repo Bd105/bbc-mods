@@ -12,6 +12,7 @@ pub static TLS_INDEX: AtomicU32 = AtomicU32::new(u32::MAX);
 
 // --- Verified detours (all prologues byte-verified against `game_scarlett_master.exe` 1.0.2.1) ---
 pub const RVA_APPLY_BODYSHAPE: usize = 0x0118_2D30;
+pub const RVA_APPLY_BODYSHAPE_FLOATS: usize = 0x0118_3650;
 pub const ENTRY_APPLY_BODYSHAPE: &[u8] = &[
     0x41, 0x56, 0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x28, 0x83, 0xB9, 0x60, 0x01, 0x00, 0x00, 0x00,
 ];
@@ -66,6 +67,57 @@ pub const RVA_SET_RIG_FLOAT: usize = 0x04F9_5310;
 pub const RVA_GET_ENTITY_SKELETON: usize = 0x04E2_58A0;
 pub const RVA_GET_BONE_IDX_FROM_TAG: usize = 0x0007_46E0;
 pub const RVA_GET_ENTITY_BONE_POS: usize = 0x00AA_A700;
+pub const RVA_GET_PED_COMP: usize = 0x00FE_83B0;
+pub const RVA_IS_PED_DEAD_OR_DYING: usize = 0x04E2_3920;
+
+/// `aiTaskTree::UpdateTask(tree, task, dt) -> i32` (`0x14044BE70`, 12-byte RIP-free prologue).
+/// Used to gently hold ONLY the single targeted OBody NPC in place while browsing presets.
+pub const RVA_AI_TASK_UPDATE: usize = 0x0044_BE70;
+pub const ENTRY_AI_TASK_UPDATE: &[u8] =
+    &[0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53];
+
+/// Verified synchronous physics `WorldProbe` raycast primitives (1.0.2.1).
+pub const RVA_WORLD_PROBE_CTOR: usize = 0x051A_E520;
+pub const RVA_WORLD_PROBE_GET: usize = 0x04FE_BB80;
+pub const RVA_WORLD_PROBE_SET_SE: usize = 0x051A_E4B0;
+pub const RVA_WORLD_PROBE_SET_RES: usize = 0x04F6_5500;
+pub const RVA_WORLD_PROBE_SUBMIT: usize = 0x0141_ABE0;
+pub const WORLD_PROBE_FLAGS_MAP: u64 = 0x0004;
+pub const WORLD_PROBE_TYPE_FLAGS: u64 = 0x0040_0000;
+
+/// Verified GTA 6 `CUIAppManager` & native `generic_dynamic_list` (`0x2848_F83F`) UIApp RVAs (1.0.2.1).
+pub const RVA_UIAPP_MGR_PTR: usize = 0x0999_ABD8;
+pub const RVA_UIAPP_IS_ACTIVE: usize = 0x0006_E5D0;
+pub const RVA_LAUNCH_UIAPP_BY_HASH_WITH_ENTRY: usize = 0x01DB_5050;
+pub const RVA_REQUEST_UIAPP_TRANSITION: usize = 0x044D_0A50;
+pub const RVA_UIAPP_CLOSE_BY_HASH: usize = 0x0230_8A30;
+pub const RVA_UIAPP_CLOSE: usize = 0x022F_D260;
+pub const RVA_PLAY_SOUND_FRONTEND: usize = 0x043D_D870;
+
+pub const GENERIC_DYNAMIC_LIST_APP_HASH: u32 = 0x2848_F83F;
+pub const PAUSE_MENU_APP_HASH: u32 = 0x01C4_6AD2;
+pub const MAP_APP_HASH: u32 = 0x8646_B488;
+pub const CELLPHONE_APP_HASH: u32 = 0xC44A_10D7;
+pub const SHOP_MENU_APP_HASH: u32 = 0x4CE0_2008;
+
+/// Verified Pure-C++ `rage::parStructure`, `UIDataModel`, and `rage::fwuiDynamicList` RVAs (1.0.2.1).
+pub const RVA_PAR_MANAGER_PTR: usize = 0x0ABC_D240;
+pub const RVA_PAR_REGISTER_STATIC: usize = 0x00C8_84B0;
+pub const RVA_PAR_ATTR_BINDING_RW: usize = 0x0686_4BD0;
+pub const RVA_PAR_ATTR_BINDING_RW_VTABLE: usize = 0x061B_5A60;
+pub const RVA_UI_DATAMODEL_MGR_PTR: usize = 0x09E2_4DA8;
+pub const RVA_CREATE_PAR_DATAMODEL_NODE: usize = 0x014E_7310;
+pub const RVA_PAR_DATAMODEL_BIND: usize = 0x01B1_8240;
+pub const RVA_UI_DATAMODEL_REGISTER_ROOT: usize = 0x01B1_8260;
+pub const RVA_UI_DATAMODEL_BUILD_PATH: usize = 0x0038_77D0;
+pub const RVA_UI_DATAMODEL_NOTIFY_PROP: usize = 0x0078_7A70;
+pub const RVA_DYNAMIC_LIST_GET_PAR_STRUCT: usize = 0x058B_30C0;
+pub const RVA_DYNAMIC_LIST_CTOR: usize = 0x05BD_CD10;
+pub const RVA_DYNAMIC_LIST_VTABLE: usize = 0x0662_5810;
+pub const RVA_PURECALL_STUB: usize = 0x05F4_0510;
+pub const RVA_DYNAMIC_LIST_RESIZE: usize = 0x05BA_9AB0;
+pub const RVA_DYNAMIC_LIST_SET_ELEMENT: usize = 0x0230_E370;
+pub const RVA_DYNAMIC_LIST_GET_SLOT: usize = 0x0230_3950;
 
 pub const RVA_PUT_PIECE: usize = 0x0385_0C10;
 pub const RVA_LOCK: usize = 0x0000_4B40;
@@ -121,11 +173,36 @@ pub const JASON_BODYLOWERS: &[u32] = &[0xA653_999B, 0x2578_9079, 0x6D06_9BF3, 0x
 
 pub const ENT_MODEL_INFO_OFF: usize = 0x20;
 pub const ENT_KIND_OFF: usize = 0x30;
+pub const ENT_FLAGS_OFF: usize = 0x34;
 pub const ENT_RIGHT_OFF: usize = 0x40;
 pub const ENT_FWD_OFF: usize = 0x50;
 pub const ENT_UP_OFF: usize = 0x60;
 pub const ENT_POS_OFF: usize = 0x70;
 pub const ENT_HANDLE_OFF: usize = 0x9C;
+
+/// `CBaseModelInfo` / `CPedModelInfo` verified offsets (`0x1433AB076..0x1433AB0A2`, `0x144EAD9F0`).
+pub const MI_KEY64_OFF: usize = 0x60;
+pub const MI_SPECIES_OFF: usize = 0x264;
+pub const MI_GENDER_FLAGS_OFF: usize = 0x294;
+const SPECIES_HUMAN_HASH: u32 = 0xF6A7_0676;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PedGender {
+    Female,
+    Male,
+    NonHumanoid,
+}
+
+impl PedGender {
+    #[inline]
+    pub fn is_female(self) -> bool {
+        matches!(self, Self::Female)
+    }
+    #[inline]
+    pub fn is_male(self) -> bool {
+        matches!(self, Self::Male)
+    }
+}
 
 #[inline]
 pub fn base() -> usize {
@@ -204,26 +281,27 @@ impl Vec3 {
     }
 }
 
-/// Unpacks GTA 6's quantized 32-bit fixed-point world coordinates (`[u32; 4]`) to meters (`Vec3`).
+const SECTOR_SIZE: f32 = 32.0;
+
+/// Unpacks RAGE 9's 16-byte sector world position (`x + sx*32, y + sy*32, z`, verified live in VISF).
 #[inline]
 pub fn unpack_world_pos(raw: [u32; 4]) -> Vec3 {
-    const SCALE: f32 = 1.0 / 65536.0;
-    Vec3::new(
-        (raw[0] as i32) as f32 * SCALE,
-        (raw[1] as i32) as f32 * SCALE,
-        (raw[2] as i32) as f32 * SCALE,
-    )
+    let lx = f32::from_bits(raw[0]);
+    let ly = f32::from_bits(raw[1]);
+    let z = f32::from_bits(raw[2]);
+    let sx = (raw[3] & 0xFFFF) as i16 as f32;
+    let sy = (raw[3] >> 16) as i16 as f32;
+    Vec3::new(lx + sx * SECTOR_SIZE, ly + sy * SECTOR_SIZE, z)
 }
 
 #[inline]
 pub fn pack_world_pos(v: Vec3) -> [u32; 4] {
-    const SCALE: f32 = 65536.0;
-    [
-        (v.x * SCALE).round() as i32 as u32,
-        (v.y * SCALE).round() as i32 as u32,
-        (v.z * SCALE).round() as i32 as u32,
-        0,
-    ]
+    let sx = (v.x / SECTOR_SIZE).floor() as i32;
+    let sy = (v.y / SECTOR_SIZE).floor() as i32;
+    let lx = v.x - (sx as f32) * SECTOR_SIZE;
+    let ly = v.y - (sy as f32) * SECTOR_SIZE;
+    let packed_sec = ((sx as i16 as u16) as u32) | (((sy as i16 as u16) as u32) << 16);
+    [lx.to_bits(), ly.to_bits(), v.z.to_bits(), packed_sec]
 }
 
 pub fn local_player_ped() -> Option<usize> {
@@ -280,6 +358,274 @@ pub fn bone_index_from_tag(skel: usize, tag: u32) -> Option<i32> {
     let mut idx = -1i32;
     let ok = unsafe { f(skel, tag, &mut idx) };
     (ok != 0 && idx >= 0).then_some(idx)
+}
+
+/// Calls `GetEntityBonePosition(ent, tag, &mut out) -> u8` (`0x140AAA700`).
+pub fn entity_bone_world_pos(ent: usize, tag: u32) -> Option<Vec3> {
+    let b = base();
+    if b == 0 || !is_valid_ptr(ent) {
+        return None;
+    }
+    #[repr(align(16))]
+    struct Aligned4([f32; 4]);
+    let mut out = Aligned4([0.0; 4]);
+    let f: unsafe extern "system" fn(usize, u32, *mut [f32; 4]) -> u8 =
+        unsafe { std::mem::transmute(b + RVA_GET_ENTITY_BONE_POS) };
+    let ok = unsafe { f(ent, tag, &mut out.0) };
+    (ok != 0 && out.0[0].is_finite() && out.0[1].is_finite() && out.0[2].is_finite())
+        .then_some(Vec3::new(out.0[0], out.0[1], out.0[2]))
+}
+
+/// Returns the ped's `CPedModelInfo` 64-bit model key (`[CBaseModelInfo + 0x60]`).
+pub fn ped_model_key64(ped: usize) -> Option<u64> {
+    let mi = unsafe { rd::<usize>(ped + ENT_MODEL_INFO_OFF)? };
+    if !is_valid_ptr(mi) {
+        return None;
+    }
+    unsafe { rd::<u64>(mi + MI_KEY64_OFF) }.filter(|&k| k != 0)
+}
+
+/// Classifies any live `CPed*` using GTA 6's exact verified `CPedModelInfo` checks
+/// (`0x1433AB076..0x1433AB0A2` & `0x144EAD9F0`):
+/// - `[mi + 0x264]` (`species`): `0` or `0xF6A7_0676` = human, anything else = animal/non-human.
+/// - `[mi + 0x294]` bit 2 (`0x04`): `0` = Female (`0x6D15_5A1B`), `1` = Male (`0x1C2B_2213`).
+pub fn ped_gender(ped: usize) -> PedGender {
+    let Some(mi) = (unsafe { rd::<usize>(ped + ENT_MODEL_INFO_OFF) }).filter(|&p| is_valid_ptr(p)) else {
+        return PedGender::NonHumanoid;
+    };
+    let species = unsafe { rd::<u32>(mi + MI_SPECIES_OFF) }.unwrap_or(1);
+    if species != 0 && species != SPECIES_HUMAN_HASH {
+        return PedGender::NonHumanoid;
+    }
+    let flags = unsafe { rd::<u8>(mi + MI_GENDER_FLAGS_OFF) }.unwrap_or(0);
+    if (flags & 0x04) != 0 {
+        PedGender::Male
+    } else {
+        PedGender::Female
+    }
+}
+
+#[inline]
+pub fn entity_is_visible(ent: usize) -> bool {
+    is_valid_ptr(ent) && (unsafe { rd::<u32>(ent + ENT_FLAGS_OFF) }.unwrap_or(0) & 1) != 0
+}
+
+pub fn is_ped_dead_or_dying(ped: usize) -> bool {
+    let b = base();
+    if b == 0 || !is_valid_ptr(ped) {
+        return true;
+    }
+    let Some(handle) = (unsafe { rd::<u32>(ped + ENT_HANDLE_OFF) }) else {
+        return true;
+    };
+    let f: unsafe extern "system" fn(u32) -> u8 =
+        unsafe { std::mem::transmute(b + RVA_IS_PED_DEAD_OR_DYING) };
+    unsafe { f(handle) != 0 }
+}
+
+/// Resolves a live ped's `CPedVariation` / `ped_cloth_comp` pointer (`0x140FE83B0`, slot `+7`).
+pub fn get_ped_cloth_comp(ped: usize) -> Option<usize> {
+    let b = base();
+    if b == 0 || !is_valid_ptr(ped) {
+        return None;
+    }
+    let handle = unsafe { rd::<u32>(ped + ENT_HANDLE_OFF)? };
+    let f: unsafe extern "system" fn(u32) -> usize =
+        unsafe { std::mem::transmute(b + RVA_GET_PED_COMP) };
+    let comp = unsafe { f(handle) };
+    is_valid_ptr(comp).then_some(comp)
+}
+
+/// Verifies a previously captured `(ped, handle)` is still live in `RVA_PED_POOL`.
+pub fn is_ped_handle_live(ped: usize, expected_handle: u32) -> bool {
+    let b = base();
+    if b == 0 || !is_valid_ptr(ped) {
+        return false;
+    }
+    unsafe {
+        let Some(pool) = rd::<usize>(b + RVA_PED_POOL) else { return false };
+        let (Some(items), Some(stride), Some(count), Some(gen_ptr), Some(mask)) = (
+            rd::<usize>(pool),
+            rd::<u32>(pool + 8),
+            rd::<u32>(pool + 0x0C),
+            rd::<usize>(pool + 0x28),
+            rd::<u32>(pool + 0x30),
+        ) else {
+            return false;
+        };
+        if !is_valid_ptr(items) || !is_valid_ptr(gen_ptr) || stride == 0 || ped < items {
+            return false;
+        }
+        let off = ped - items;
+        if off % (stride as usize) != 0 {
+            return false;
+        }
+        let idx = off / (stride as usize);
+        if idx >= (count as usize) {
+            return false;
+        }
+        let Some(g) = rd::<u32>(gen_ptr + idx * 4) else { return false };
+        (mask & !g) == 0
+            && rd::<u8>(ped + ENT_KIND_OFF) == Some(3)
+            && rd::<u32>(ped + ENT_HANDLE_OFF) == Some(expected_handle)
+    }
+}
+
+/// Synchronous `WorldProbe` raycast against static map/wall geometry (`WORLD_PROBE_FLAGS_MAP = 0x4`).
+/// Returns `true` if no static wall blocks the segment `start -> end`.
+pub fn has_line_of_sight(start: Vec3, end: Vec3) -> bool {
+    let b = base();
+    if b == 0
+        || !start.x.is_finite()
+        || !start.y.is_finite()
+        || !start.z.is_finite()
+        || !end.x.is_finite()
+        || !end.y.is_finite()
+        || !end.z.is_finite()
+    {
+        return true;
+    }
+    #[repr(C, align(16))]
+    struct ProbeDesc([u8; 0x520]);
+    #[repr(C, align(16))]
+    struct ProbeHit([u8; 0x40]);
+    #[repr(C, align(16))]
+    struct AlignedVec4([f32; 4]);
+
+    let mut desc = ProbeDesc([0u8; 0x520]);
+    let mut hit = ProbeHit([0u8; 0x40]);
+    let s4 = AlignedVec4([start.x, start.y, start.z, 0.0]);
+    let e4 = AlignedVec4([end.x, end.y, end.z, 0.0]);
+
+    let ctor: unsafe extern "system" fn(*mut u8) = unsafe { std::mem::transmute(b + RVA_WORLD_PROBE_CTOR) };
+    let get_probe: unsafe extern "system" fn(*mut u8) -> *mut u8 =
+        unsafe { std::mem::transmute(b + RVA_WORLD_PROBE_GET) };
+    let set_se: unsafe extern "system" fn(*mut u8, *const AlignedVec4, *const AlignedVec4) =
+        unsafe { std::mem::transmute(b + RVA_WORLD_PROBE_SET_SE) };
+    let set_res: unsafe extern "system" fn(*mut u8, *mut u8, u32, u32) =
+        unsafe { std::mem::transmute(b + RVA_WORLD_PROBE_SET_RES) };
+    let submit: unsafe extern "system" fn(*mut u8, u64, u64, u64) -> i32 =
+        unsafe { std::mem::transmute(b + RVA_WORLD_PROBE_SUBMIT) };
+
+    unsafe {
+        std::ptr::write_unaligned(hit.0.as_mut_ptr().add(0x20) as *mut u64, 0xFFFF_FFFF_0000_0000u64);
+        std::ptr::write_unaligned(hit.0.as_mut_ptr().add(0x28) as *mut u16, 0xFFFFu16);
+        ctor(desc.0.as_mut_ptr());
+        let probe = get_probe(desc.0.as_mut_ptr());
+        set_se(probe, &s4, &e4);
+        set_res(probe, hit.0.as_mut_ptr(), 1, 0);
+        let hits = submit(desc.0.as_mut_ptr(), WORLD_PROBE_FLAGS_MAP, WORLD_PROBE_TYPE_FLAGS, 0);
+        hits == 0
+    }
+}
+
+/// Checks whether a GTA 6 native `UIApp` (`app_hash`) is currently active (`0x14006E5D0`).
+pub fn is_uiapp_active(app_hash: u32) -> bool {
+    let b = base();
+    if b == 0 {
+        return false;
+    }
+    let Some(mgr) = (unsafe { rd::<usize>(b + RVA_UIAPP_MGR_PTR) }).filter(|&p| is_valid_ptr(p)) else {
+        return false;
+    };
+    let entries = unsafe { rd::<usize>(mgr + 0x20) }.unwrap_or(0);
+    let count = unsafe { rd::<u16>(mgr + 0x28) }.unwrap_or(0);
+    if !is_valid_ptr(entries) || count == 0 {
+        return false;
+    }
+    let f: unsafe extern "system" fn(usize, u16, u32) -> u8 =
+        unsafe { std::mem::transmute(b + RVA_UIAPP_IS_ACTIVE) };
+    unsafe { f(entries, count, app_hash) != 0 }
+}
+
+/// Finds a registered `UIApp*` inside `g_UIAppMgr`'s sorted array (`+0x20`, stride 16: `{u32 hash, u32 pad, usize ptr}`).
+pub fn find_uiapp_ptr(app_hash: u32) -> Option<usize> {
+    let b = base();
+    if b == 0 {
+        return None;
+    }
+    let mgr = unsafe { rd::<usize>(b + RVA_UIAPP_MGR_PTR)? };
+    if !is_valid_ptr(mgr) {
+        return None;
+    }
+    let entries = unsafe { rd::<usize>(mgr + 0x20)? };
+    let count = unsafe { rd::<u16>(mgr + 0x28)? } as usize;
+    if !is_valid_ptr(entries) || count == 0 || count > 256 {
+        return None;
+    }
+    for i in 0..count {
+        let h = unsafe { rd::<u32>(entries + i * 16)? };
+        if h == app_hash {
+            let ptr = unsafe { rd::<usize>(entries + i * 16 + 8)? };
+            return is_valid_ptr(ptr).then_some(ptr);
+        }
+    }
+    None
+}
+
+/// Launches a native GTA 6 `UIApp` via `UIAPPS::LAUNCH_UIAPP_BY_HASH_WITH_ENTRY` (`0x141DB5050`).
+pub fn launch_uiapp(app_hash: u32, entry_hash: u32) -> u32 {
+    let b = base();
+    if b == 0 {
+        return 3;
+    }
+    let f: unsafe extern "system" fn(u32, u32) -> u32 =
+        unsafe { std::mem::transmute(b + RVA_LAUNCH_UIAPP_BY_HASH_WITH_ENTRY) };
+    unsafe { f(app_hash, entry_hash) }
+}
+
+/// Requests a state transition on an active `UIApp` (`0x1444D0A50`).
+pub fn request_uiapp_transition(app_hash: u32, trans_hash: u32) -> bool {
+    let b = base();
+    if b == 0 {
+        return false;
+    }
+    let f: unsafe extern "system" fn(u32, u32) -> u8 =
+        unsafe { std::mem::transmute(b + RVA_REQUEST_UIAPP_TRANSITION) };
+    unsafe { f(app_hash, trans_hash) != 0 }
+}
+
+/// Reads a `UIApp`'s live state byte (`[app + 0x3A]`: `1` = closed/idle, `2` = active, `3` = transitioning).
+pub fn uiapp_state(app_hash: u32) -> Option<u8> {
+    let app = find_uiapp_ptr(app_hash)?;
+    unsafe { rd::<u8>(app + 0x3A) }
+}
+
+/// Thread-safe Rockstar `UIAppMgr::CloseAllAppsExcept(mgr, exempt_hash, immediate, force)` (`0x142308A30`).
+/// Passing `exempt_hash = 0` closes ALL active UIApps (including `generic_dynamic_list`) safely on the UI thread.
+pub fn close_all_uiapps_except(exempt_hash: u32, immediate: bool, force: bool) -> bool {
+    let b = base();
+    if b == 0 {
+        return false;
+    }
+    let Some(mgr) = (unsafe { rd::<usize>(b + RVA_UIAPP_MGR_PTR) }).filter(|&p| is_valid_ptr(p)) else {
+        return false;
+    };
+    let f: unsafe extern "win64" fn(usize, u32, u8, u8) =
+        unsafe { std::mem::transmute(b + RVA_UIAPP_CLOSE_BY_HASH) };
+    unsafe { f(mgr, exempt_hash, u8::from(immediate), u8::from(force)) };
+    true
+}
+
+/// Closes a native GTA 6 `UIApp` cleanly: first tries `REQUEST_UIAPP_TRANSITION_BY_HASH(app_hash, back)`,
+/// and falls back to `UIAppMgr::CloseAllAppsExcept(mgr, 0, immediate=1, force=1)` if transition fails.
+pub fn close_uiapp(app_hash: u32) -> bool {
+    const TRANS_BACK: u32 = 0x3741_8674;
+    if request_uiapp_transition(app_hash, TRANS_BACK) {
+        return true;
+    }
+    close_all_uiapps_except(0, true, true)
+}
+
+/// Plays a native GTA 6 frontend UI sound (`0x1443DD870`).
+pub fn play_sound_frontend(sound_hash: u32, soundset: &'static std::ffi::CStr) {
+    let b = base();
+    if b == 0 {
+        return;
+    }
+    let f: unsafe extern "system" fn(u32, *const i8, u32) =
+        unsafe { std::mem::transmute(b + RVA_PLAY_SOUND_FRONTEND) };
+    unsafe { f(sound_hash, soundset.as_ptr(), 0) };
 }
 
 pub fn lookup_model(key: u64) -> Option<(u32, usize)> {
@@ -524,9 +870,9 @@ pub fn identify_ped(ped: usize) -> Option<CharacterSlot> {
     None
 }
 
-/// Walks the verified GTA 6 ped pool (`0x14ABB6918`) and calls `f(ped, pos, slot)` for every live
-/// Mandy, Vicky, Lucia, or Jason ped (including the player).
-pub fn for_each_tracked_ped<F: FnMut(usize, Vec3, CharacterSlot)>(mut f: F) {
+/// Walks the verified GTA 6 ped pool (`0x14ABB6918`) and calls `f(ped, handle, pos, model_key, gender, story_slot)`
+/// for every live humanoid `CPed` (player, story NPCs, strippers, and ambient street/beach NPCs).
+pub fn for_each_live_human_ped<F: FnMut(usize, u32, Vec3, u64, PedGender, Option<CharacterSlot>)>(mut f: F) {
     let b = base();
     if b == 0 {
         return;
@@ -557,13 +903,28 @@ pub fn for_each_tracked_ped<F: FnMut(usize, Vec3, CharacterSlot)>(mut f: F) {
             if !is_valid_ptr(ped) || rd::<u8>(ped + ENT_KIND_OFF) != Some(3) {
                 continue;
             }
-            if let Some(slot) = identify_ped(ped) {
-                if let Some(pos) = entity_world_pos(ped) {
-                    f(ped, pos, slot);
-                }
+            let gender = ped_gender(ped);
+            if matches!(gender, PedGender::NonHumanoid) {
+                continue;
+            }
+            let handle = rd::<u32>(ped + ENT_HANDLE_OFF).unwrap_or(0);
+            let model_key = ped_model_key64(ped).unwrap_or(0);
+            let slot = identify_ped(ped);
+            if let Some(pos) = entity_world_pos(ped) {
+                f(ped, handle, pos, model_key, gender, slot);
             }
         }
     }
+}
+
+/// Walks the verified GTA 6 ped pool (`0x14ABB6918`) and calls `f(ped, pos, slot)` for every live
+/// Mandy, Vicky, Lucia, or Jason ped (including the player).
+pub fn for_each_tracked_ped<F: FnMut(usize, Vec3, CharacterSlot)>(mut f: F) {
+    for_each_live_human_ped(|ped, _, pos, _, _, slot| {
+        if let Some(s) = slot {
+            f(ped, pos, s);
+        }
+    });
 }
 
 /// Posts a native GTA 6 Type 1 on-screen feed toast (`0x14225C6F0`, exact VISF-verified ABI).

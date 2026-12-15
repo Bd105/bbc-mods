@@ -1,5 +1,5 @@
 {
-  "version": "0.7.32",
+  "version": "0.7.33",
   "base": "LARP & VODKA (Universal)",
   "package": null,
   "previous": [],
@@ -156,16 +156,16 @@
     },
     {
       "id": "vi-body",
-      "name": "VI CBBE — Body Studio & Naked Wardrobe (Lucia, Mandy, Vicki & Jason WIP)",
-      "version": "1.1.0",
+      "name": "VI CBBE — Body Studio, OBody NPC Switcher & Naked Wardrobe",
+      "version": "1.2.0",
       "tag": "BODY",
       "always_on": false,
-      "description": "Supports Lucia, Mandy, Vicki, and Jason (WIP) with strict male/female preset & slider isolation (standalone repo: github.com/fxceless/VICBBE). Adds a native BODY STUDIO tab directly inside BOTH Lucia's and Jason's Safehouse Wardrobes with real-time 3D body sliders (31 female-only rows for Lucia/Mandy/Vicki; 34 male-only musculature + anatomy rows for Jason; zero cross-gender preset leakage), instant live preset cycling, in-menu Save New Preset / Save Preset / Delete Custom Preset buttons, sculpted skin normals, and a native Naked option right under OUTFITS for all 4 characters (strips all 42 clothes, underwear, footwear, hats & jewelry with built-in standalone pack streaming + genital whitelisting for Lucia, Mandy & Vicki — stays naked when switching to Body Studio and on exit). Apply the 1-click Mandy Areola Patch below once for Mandy's matching chest areolas (required for both VI CBBE and VISF). Includes a 12-preset starter pack (7 female + 5 Jason male presets) plus VI-Body-Preset-Installer.exe to drag & drop any Skyrim CBBE / 3BA / BHUNP / UNP / HIMBO / OBody .xml or .zip preset without overwriting your existing presets.",
+      "description": "Supports Lucia, Mandy, Vicki, Jason (WIP), and all Female World NPCs via VI OBody with strict male/female preset & slider isolation (standalone repo: github.com/fxceless/VICBBE). Includes VI OBody: stare at any female NPC in free-roam (or open on yourself as Lucia/Mandy/Vicki) and press O (keyboard) or LB + D-Pad Down (controller) to open GTA 6's native floating scrollable CBBE preset window with instant live 3D morph previews, hold-NPC-still, A/Enter/Click to apply, B/Esc to cancel/revert, Save Preset For This NPC Model, Random, Switch Target, Vanilla Stock, and optional World Auto-Distribution under Pause Menu > Mod Settings > OBody: NPC Switcher. Also adds a native BODY STUDIO tab directly inside BOTH Lucia's and Jason's Safehouse Wardrobes with real-time 3D body sliders (31 female-only rows; 34 male-only musculature + anatomy rows for Jason), instant live preset cycling, in-menu Save New Preset / Save Preset / Delete Custom Preset buttons, sculpted skin normals, and a native Naked option right under OUTFITS for all 4 characters. Apply the 1-click Mandy Areola Patch below once for Mandy's matching chest areolas (required for both VI CBBE and VISF). Includes a 12-preset starter pack (7 female + 5 Jason male presets) plus VI-Body-Preset-Installer.exe to drag & drop any Skyrim CBBE / 3BA / BHUNP / UNP / HIMBO / OBody .xml or .zip preset without overwriting your existing presets.",
       "switches": [
         {
           "key": "vi_body.enabled",
           "label": "VI CBBE Body Studio & Naked Wardrobe",
-          "help": "Enables the native Wardrobe BODY STUDIO tab, OUTFITS -> Naked option, and per-character auto-load body presets for Lucia, Mandy, Vicki, and Jason (WIP).",
+          "help": "Enables the native Wardrobe BODY STUDIO tab, OUTFITS -> Naked option, VI OBody NPC switcher, and per-character auto-load body presets.",
           "needs": null,
           "default_on": true
         },
@@ -175,6 +175,20 @@
           "help": "Also applies assigned gender-matched presets onto matching world, cutscene, and VISF NPCs (Mandy, Vicky, Lucia, Jason).",
           "needs": "vi_body.enabled",
           "default_on": true
+        },
+        {
+          "key": "vi_body.obody.on",
+          "label": "VI OBody Real-Time NPC Switcher (O / LB+Down)",
+          "help": "Stare at any female NPC and press O (keyboard) or LB + D-Pad Down (controller) to open GTA 6's native floating CBBE preset list window live in free-roam.",
+          "needs": "vi_body.enabled",
+          "default_on": true
+        },
+        {
+          "key": "vi_body.obody.autodist",
+          "label": "VI OBody World Auto-Distribution (Female NPCs)",
+          "help": "Optional OBody NG style random CBBE preset distribution across spawned ambient female street & club NPCs.",
+          "needs": "vi_body.enabled",
+          "default_on": false
         }
       ]
     },

@@ -914,15 +914,15 @@ impl BodyPreset {
     }
 
     /// Enforces strict male/female separation:
-    /// - `BodyGender::Female` presets can NEVER apply to Jason (male).
-    /// - `BodyGender::Male` presets can NEVER apply to Lucia / Mandy / Vicky (female).
+    /// - `BodyGender::Female` presets can NEVER apply to Jason or male peds.
+    /// - `BodyGender::Male` presets can NEVER apply to Lucia / Mandy / Vicky or female NPCs.
     /// - Legacy `BodyGender::Universal` presets created for Jason (name starting with `"Jason"` or
-    ///   non-neutral male anatomy bones) are restricted to male slots, and those with female breast
-    ///   morphs/bones are restricted to female slots.
-    pub fn is_compatible_with(&self, slot: CharacterSlot) -> bool {
+    ///   non-neutral male anatomy bones) are restricted to male peds, and those with female breast
+    ///   morphs/bones are restricted to female peds.
+    pub fn is_compatible_with_gender(&self, is_male: bool) -> bool {
         match self.gender {
-            BodyGender::Female => !slot.is_male(),
-            BodyGender::Male => slot.is_male(),
+            BodyGender::Female => !is_male,
+            BodyGender::Male => is_male,
             BodyGender::Universal => {
                 let has_male_bones = (self.bones.penis_length - 1.0).abs() >= 0.005
                     || (self.bones.penis_girth - 1.0).abs() >= 0.005
@@ -931,18 +931,23 @@ impl BodyPreset {
                 let lower = self.name.trim().to_ascii_lowercase();
                 let named_male = lower.starts_with("jason ") || lower == "jason" || lower.contains("himbo");
                 if has_male_bones || named_male {
-                    return slot.is_male();
+                    return is_male;
                 }
                 let has_female_chest = self.get_morph("gcbreasts").abs() >= 0.005
                     || self.get_morph("gccleavage").abs() >= 0.005
                     || self.get_morph("gcplasticbreasts").abs() >= 0.005
                     || (self.bones.breast_bone_scale - 1.0).abs() >= 0.005;
                 if has_female_chest {
-                    return !slot.is_male();
+                    return !is_male;
                 }
                 true
             }
         }
+    }
+
+    #[inline]
+    pub fn is_compatible_with(&self, slot: CharacterSlot) -> bool {
+        self.is_compatible_with_gender(slot.is_male())
     }
 }
 
@@ -1352,7 +1357,82 @@ impl Default for GarmentRefitConfig {
     }
 }
 
-/// Manages `<larp_root>/mods/body_studio/` on disk (presets + per-character assignments + garment refit).
+/// OBody real-time NPC body-switcher & optional world auto-distribution configuration
+/// (`mods/body_studio/obody.json`).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ObodyConfig {
+    pub schema_version: u32,
+    /// Master switch for the stare-at-NPC keybind & OBody picker window.
+    pub enabled: bool,
+    /// Win32 virtual-key code for opening the OBody preset window (default `0x4F` = `'O'`).
+    /// `0` disables the keyboard trigger.
+    pub kb_key_vk: i32,
+    /// Optional Win32 modifier VK (`0` = none, `0x10` = Shift, `0x11` = Ctrl, `0x12` = Alt).
+    pub kb_modifier_vk: i32,
+    /// XInput gamepad modifier mask (default `0x0100` = `LB`). `0` = single button.
+    pub pad_modifier: u16,
+    /// XInput gamepad button mask (default `0x0002` = `D-Pad Down`). `0` = disabled.
+    pub pad_button: u16,
+    /// Keep the single targeted NPC standing still while browsing presets in the OBody window.
+    pub hold_npc_still: bool,
+    /// Maximum distance in meters for stare-at-NPC camera targeting (`4.0..=25.0`, default `12.0`).
+    pub max_target_dist_m: f32,
+    /// Optional Skyrim OBody NG style world auto-distribution onto spawned ambient female NPCs.
+    pub auto_distribute: bool,
+    /// Preset slugs excluded from world auto-distribution.
+    pub auto_distribute_blacklist: Vec<String>,
+    /// Persistent per-NPC-model preset overrides keyed by lowercase hex `model_key64`
+    /// (e.g. `"0x60c2ed33168ca0ab"` -> `"cbbe_curvy_hourglass"`).
+    pub npc_model_assignments: BTreeMap<String, String>,
+}
+
+impl Default for ObodyConfig {
+    fn default() -> Self {
+        Self {
+            schema_version: 1,
+            enabled: true,
+            kb_key_vk: 0x4F, // 'O'
+            kb_modifier_vk: 0,
+            pad_modifier: 0x0100, // XINPUT_GAMEPAD_LEFT_SHOULDER (LB)
+            pad_button: 0x0002,   // XINPUT_GAMEPAD_DPAD_DOWN
+            hold_npc_still: true,
+            max_target_dist_m: 12.0,
+            auto_distribute: false,
+            auto_distribute_blacklist: Vec::new(),
+            npc_model_assignments: BTreeMap::new(),
+        }
+    }
+}
+
+impl ObodyConfig {
+    #[inline]
+    pub fn format_model_key(model_key: u64) -> String {
+        format!("{model_key:#018x}")
+    }
+
+    pub fn preset_for_model(&self, model_key: u64) -> Option<&str> {
+        let k = Self::format_model_key(model_key);
+        self.npc_model_assignments
+            .get(&k)
+            .map(String::as_str)
+            .filter(|s| !s.is_empty())
+    }
+
+    pub fn set_preset_for_model(&mut self, model_key: u64, slug: Option<String>) {
+        let k = Self::format_model_key(model_key);
+        match slug {
+            Some(s) if !s.trim().is_empty() => {
+                self.npc_model_assignments.insert(k, slugify(&s));
+            }
+            _ => {
+                self.npc_model_assignments.remove(&k);
+            }
+        }
+    }
+}
+
+/// Manages `<larp_root>/mods/body_studio/` on disk (presets + per-character assignments + garment refit + OBody).
 #[derive(Clone, Debug)]
 pub struct BodyStore {
     root: PathBuf,
@@ -1381,6 +1461,22 @@ impl BodyStore {
 
     pub fn garment_refit_path(&self) -> PathBuf {
         self.root.join("garment_refit.json")
+    }
+
+    pub fn obody_config_path(&self) -> PathBuf {
+        self.root.join("obody.json")
+    }
+
+    pub fn load_obody_config(&self) -> ObodyConfig {
+        fs::read_to_string(self.obody_config_path())
+            .ok()
+            .and_then(|s| serde_json::from_str(&s).ok())
+            .unwrap_or_default()
+    }
+
+    pub fn save_obody_config(&self, cfg: &ObodyConfig) -> Result<(), String> {
+        fs::create_dir_all(&self.root).map_err(|e| format!("mkdir: {e}"))?;
+        write_json_atomic(&self.obody_config_path(), cfg)
     }
 
     pub fn load_garment_refit(&self) -> GarmentRefitConfig {
@@ -1508,6 +1604,7 @@ impl BodyStore {
         hash_file(&self.assignments_path());
         hash_file(&self.live_preview_path());
         hash_file(&self.garment_refit_path());
+        hash_file(&self.obody_config_path());
         if let Ok(rd) = fs::read_dir(self.presets_dir()) {
             let mut paths: Vec<PathBuf> = rd.flatten().map(|e| e.path()).collect();
             paths.sort();
@@ -1652,5 +1749,24 @@ mod tests {
         );
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn obody_config_roundtrip_and_model_keys() {
+        let mut cfg = ObodyConfig::default();
+        assert_eq!(cfg.kb_key_vk, 0x4F);
+        assert_eq!(cfg.pad_modifier, 0x0100);
+        assert_eq!(cfg.pad_button, 0x0002);
+        assert!(!cfg.auto_distribute);
+        cfg.set_preset_for_model(0x60C2_ED33_168C_A0AB, Some("CBBE Curvy Hourglass".into()));
+        assert_eq!(
+            cfg.preset_for_model(0x60C2_ED33_168C_A0AB),
+            Some("cbbe_curvy_hourglass")
+        );
+        let json = serde_json::to_string(&cfg).unwrap();
+        let back: ObodyConfig = serde_json::from_str(&json).unwrap();
+        assert_eq!(cfg, back);
+        cfg.set_preset_for_model(0x60C2_ED33_168C_A0AB, None);
+        assert_eq!(cfg.preset_for_model(0x60C2_ED33_168C_A0AB), None);
     }
 }

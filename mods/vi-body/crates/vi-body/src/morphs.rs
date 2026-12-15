@@ -17,7 +17,8 @@ use crate::detour;
 use crate::rva::{
     self, ENTRY_APPLY_BODYSHAPE, ENTRY_LOOKUP_FLEX31266, JASON_BODYLOWERS, JASON_BODYUPPERS,
     LUCIA_BODYLOWERS, LUCIA_BODYUPPERS, MANDY_BODYLOWERS, MANDY_BODYUPPERS, RVA_APPLY_BODYSHAPE,
-    RVA_EXPR_COMP_IDX, RVA_GET_ENT_TBL, RVA_LOOKUP_FLEX31266, RVA_RIG_COMP_IDX, RVA_RIG_PARENT_IDX,
+    RVA_APPLY_BODYSHAPE_FLOATS, RVA_EXPR_COMP_IDX, RVA_GET_ENT_TBL, RVA_LOOKUP_FLEX31266,
+    RVA_RIG_COMP_IDX, RVA_RIG_PARENT_IDX,
     RVA_SET_EXPR_FLOAT, RVA_SET_RIG_FLOAT, VICKI_BODYLOWERS, VICKI_BODYUPPERS, base, is_valid_ptr,
     rd,
 };
@@ -138,9 +139,9 @@ fn lookup_ent_component(ent_tbl: usize, comp_idx_byte: u8) -> Option<usize> {
     None
 }
 
-/// Applies all 35 native GTA 6 `GC*` body shape expression + rig channels from `preset` onto `ped`.
-/// Works live at 60 FPS on both the player ped and world/VISF/cutscene NPC peds.
-pub fn apply_morphs_to_ped(ped: usize, slot: CharacterSlot, preset: &BodyPreset) -> (bool, bool) {
+/// Applies all 36 native GTA 6 `GC*` body shape expression + rig channels from `preset` onto any
+/// humanoid `ped` (player, story NPC, stripper, or ambient street/beach NPC).
+pub fn apply_morphs_to_ped_by_gender(ped: usize, is_male: bool, preset: &BodyPreset) -> (bool, bool) {
     let b = base();
     if b == 0 || !is_valid_ptr(ped) {
         return (false, false);
@@ -155,7 +156,6 @@ pub fn apply_morphs_to_ped(ped: usize, slot: CharacterSlot, preset: &BodyPreset)
         return (false, false);
     }
 
-    let is_male = slot.is_male();
     let mut expr_ok = false;
     let mut rig_ok = false;
 
@@ -234,14 +234,60 @@ pub fn apply_morphs_to_ped(ped: usize, slot: CharacterSlot, preset: &BodyPreset)
     (expr_ok, rig_ok)
 }
 
+/// Convenience wrapper for the 4 protagonist/story slots.
+pub fn apply_morphs_to_ped(ped: usize, slot: CharacterSlot, preset: &BodyPreset) -> (bool, bool) {
+    apply_morphs_to_ped_by_gender(ped, slot.is_male(), preset)
+}
+
+/// Restores a ped back to its true native GTA 6 vanilla body shape:
+/// - For Lucia / Mandy / Vicky / Jason: applies their verified Look 0 stock shape (`BodyPreset::vanilla_character`).
+/// - For arbitrary world / ambient NPCs: calls GTA 6's stock expression+rig writer `0x141183650(ped_cloth_comp)`
+///   directly (verified pure expression/rig write with zero drawable rebuild or recursion) so the engine
+///   cleanly re-applies that NPC's exact original spawned vanilla shape!
+pub fn restore_vanilla_bodyshape(ped: usize, is_male: bool, story_slot: Option<CharacterSlot>) -> bool {
+    if let Some(slot) = story_slot {
+        let stock = BodyPreset::vanilla_character(slot);
+        let (e_ok, r_ok) = apply_morphs_to_ped(ped, slot, &stock);
+        return e_ok || r_ok;
+    }
+    let b = base();
+    if b != 0 && is_valid_ptr(ped) {
+        if let Some(cloth_comp) = rva::get_ped_cloth_comp(ped) {
+            let owner_ok = unsafe { rd::<u64>(cloth_comp + 8) }
+                .map(|raw| ((raw & !0xF) as usize) == ped)
+                .unwrap_or(false);
+            if owner_ok && unsafe { rd::<u32>(cloth_comp + 0x160) }.unwrap_or(0) != 0 {
+                let write_stock_floats: unsafe extern "system" fn(usize) =
+                    unsafe { std::mem::transmute(b + RVA_APPLY_BODYSHAPE_FLOATS) };
+                unsafe { write_stock_floats(cloth_comp) };
+                return true;
+            }
+        }
+    }
+    // Fallback if `ped_cloth_comp` isn't resident yet: neutralize channels cleanly.
+    let neutral = BodyPreset::stock(
+        "Vanilla Stock",
+        if is_male {
+            body_core::BodyGender::Male
+        } else {
+            body_core::BodyGender::Female
+        },
+    );
+    let (e_ok, r_ok) = apply_morphs_to_ped_by_gender(ped, is_male, &neutral);
+    e_ok || r_ok
+}
+
 /// Post-hook on `0x141182D30(ped_cloth_comp, apply_shapes)`: lets GTA 6 apply the character's
-/// stock baseline shape first, then overlays the character's assigned Body Studio preset.
+/// stock baseline shape first, then overlays any active Body Studio or OBody preset (story or ambient NPC).
 unsafe extern "system" fn hook_apply_bodyshape(ped_cloth_comp: usize, apply_shapes: u32) {
     type Orig = unsafe extern "system" fn(usize, u32);
     let orig: Orig = unsafe { std::mem::transmute(ORIG_APPLY_BODYSHAPE.load(Ordering::Acquire)) };
     unsafe { orig(ped_cloth_comp, apply_shapes) };
 
-    if !state::is_enabled() || (apply_shapes & 0xFF) == 0 || !is_valid_ptr(ped_cloth_comp) {
+    if !state::is_enabled()
+        || (apply_shapes & 0xFF) == 0
+        || !is_valid_ptr(ped_cloth_comp)
+    {
         return;
     }
     if unsafe { rd::<u32>(ped_cloth_comp + 0x160) }.unwrap_or(0) == 0 {
@@ -254,28 +300,32 @@ unsafe extern "system" fn hook_apply_bodyshape(ped_cloth_comp: usize, apply_shap
     if !is_valid_ptr(ped) {
         return;
     }
-    let is_player = rva::local_player_ped() == Some(ped);
-    if !is_player && !state::apply_to_npcs() {
+    let gender = rva::ped_gender(ped);
+    if matches!(gender, rva::PedGender::NonHumanoid) {
         return;
     }
-    let Some(slot) = rva::identify_ped(ped) else {
-        return;
-    };
-    let Some(preset) = state::effective_preset(slot) else {
+    let handle = unsafe { rd::<u32>(ped + rva::ENT_HANDLE_OFF) }.unwrap_or(0);
+    let model_key = rva::ped_model_key64(ped).unwrap_or(0);
+    let is_player = rva::local_player_ped() == Some(ped);
+    let story_slot = rva::identify_ped(ped);
+    let is_male = story_slot.map_or(gender.is_male(), CharacterSlot::is_male);
+
+    let Some(preset) = state::effective_preset_for_ped(ped, handle, model_key, is_male, is_player, story_slot)
+    else {
         return;
     };
     if preset.is_vanilla_passthrough() {
         return;
     }
 
-    let (e_ok, r_ok) = apply_morphs_to_ped(ped, slot, &preset);
+    let (e_ok, r_ok) = apply_morphs_to_ped_by_gender(ped, is_male, &preset);
     if LOG_BUDGET
         .try_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_sub(1))
         .is_ok()
     {
         tracing::info!(
-            "vi_body [rebuild]: slot={} ped={ped:#x} player={is_player} preset={:?} expr={e_ok} rig={r_ok}",
-            slot.display_name(),
+            "vi_body [rebuild]: slot={:?} model={model_key:#018x} ped={ped:#x} player={is_player} preset={:?} expr={e_ok} rig={r_ok}",
+            story_slot.map(|s| s.display_name()),
             preset.name
         );
     }

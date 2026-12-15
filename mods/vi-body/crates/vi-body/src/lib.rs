@@ -13,6 +13,8 @@ mod bones;
 mod detour;
 mod mod_settings;
 mod morphs;
+mod obody_target;
+mod obody_ui;
 mod rva;
 mod sdk;
 mod state;
@@ -79,17 +81,19 @@ unsafe extern "system" fn hook_scr_update_all(ins_count: u32) {
 
     let now = now_ms();
 
-    // 1. Poll external offline 3D Studio changes every 200 ms.
+    // 1. Poll external offline 3D Studio / Preset Installer / obody.json changes every 200 ms.
     let last_hr = LAST_HOT_RELOAD_MS.load(Ordering::Relaxed);
     if now.saturating_sub(last_hr) >= 200 {
         LAST_HOT_RELOAD_MS.store(now, Ordering::Relaxed);
         if state::poll_hot_reload() {
             wardrobe_studio::refresh_all_labels(now);
+            obody_ui::on_presets_hot_reloaded();
         }
     }
 
-    // 2. Tick native Wardrobe Body Studio Left/Right slider scrubbing.
+    // 2. Tick native Wardrobe Body Studio Left/Right scrubbing + native OBody NPC picker window.
     wardrobe_studio::tick(now);
+    obody_ui::tick(now);
 
     let cur_gen = state::generation();
     let dirty = LAST_APPLIED_GEN.swap(cur_gen, Ordering::AcqRel) != cur_gen;
@@ -99,42 +103,61 @@ unsafe extern "system" fn hook_scr_update_all(ins_count: u32) {
         LAST_PED_SCAN_MS.store(now, Ordering::Relaxed);
         morphs::update_desired_tiers();
 
-        let mut tracked: Vec<(usize, rva::Vec3, CharacterSlot)> = Vec::new();
-        rva::for_each_tracked_ped(|ped, pos, slot| {
-            tracked.push((ped, pos, slot));
+        struct LivePedRow {
+            ped: usize,
+            handle: u32,
+            model_key: u64,
+            is_male: bool,
+            story_slot: Option<CharacterSlot>,
+        }
+        let mut live_peds: Vec<LivePedRow> = Vec::with_capacity(64);
+        rva::for_each_live_human_ped(|ped, handle, _pos, model_key, gender, story_slot| {
+            let is_male = story_slot.map_or(gender.is_male(), CharacterSlot::is_male);
+            live_peds.push(LivePedRow {
+                ped,
+                handle,
+                model_key,
+                is_male,
+                story_slot,
+            });
         });
 
-        let enabled = state::is_enabled();
-        let allow_npcs = state::apply_to_npcs();
         let refit_cfg = state::garment_refit();
         let player = rva::local_player_ped();
-        let mut bone_entries: Vec<(usize, CharacterSlot, BodyPreset)> = Vec::new();
-        let mut live_keys: Vec<(usize, u32)> = Vec::with_capacity(tracked.len());
+        let mut bone_entries: Vec<(usize, bool, BodyPreset)> = Vec::new();
+        let mut live_keys: Vec<(usize, u32)> = Vec::with_capacity(live_peds.len());
         let applied_map = APPLIED_PEDS.get_or_init(|| Mutex::new(HashMap::new()));
 
-        for &(ped, _, slot) in &tracked {
-            let handle = unsafe { rva::rd::<u32>(ped + rva::ENT_HANDLE_OFF) }.unwrap_or(0);
-            let key = (ped, handle);
+        let mut ambient_logged = 0u32;
+        for row in &live_peds {
+            let key = (row.ped, row.handle);
             live_keys.push(key);
 
-            let is_player = player == Some(ped);
-            let eligible = enabled && (is_player || allow_npcs);
-            let desired = if eligible {
-                state::effective_preset(slot).filter(|p| !p.is_vanilla_passthrough())
-            } else {
-                None
-            };
+            let is_player = player == Some(row.ped);
+            let desired = state::effective_preset_for_ped(
+                row.ped,
+                row.handle,
+                row.model_key,
+                row.is_male,
+                is_player,
+                row.story_slot,
+            );
 
             let prev = applied_map.lock().ok().and_then(|m| m.get(&key).copied());
             let (prev_gen, was_morphed) = prev.unwrap_or((u64::MAX, false));
 
             if let Some(preset) = desired {
                 if dirty || prev_gen != cur_gen || !was_morphed {
-                    let (e_ok, r_ok) = morphs::apply_morphs_to_ped(ped, slot, &preset);
-                    if dirty {
+                    let (e_ok, r_ok) =
+                        morphs::apply_morphs_to_ped_by_gender(row.ped, row.is_male, &preset);
+                    if dirty && (row.story_slot.is_some() || ambient_logged < 4) {
+                        if row.story_slot.is_none() {
+                            ambient_logged += 1;
+                        }
                         tracing::info!(
-                            "vi_body [apply]: slot={} preset={:?} expr={e_ok} rig={r_ok}",
-                            slot.display_name(),
+                            "vi_body [apply]: slot={:?} model={:#018x} preset={:?} expr={e_ok} rig={r_ok}",
+                            row.story_slot.map(|s| s.display_name()),
+                            row.model_key,
                             preset.name
                         );
                     }
@@ -143,14 +166,13 @@ unsafe extern "system" fn hook_scr_update_all(ins_count: u32) {
                     }
                 }
                 if !preset.bones.is_neutral() || bones::needs_garment_refit(&preset, &refit_cfg) {
-                    if let Some(skel) = rva::entity_skeleton(ped) {
-                        bone_entries.push((skel, slot, preset.clone()));
+                    if let Some(skel) = rva::entity_skeleton(row.ped) {
+                        bone_entries.push((skel, row.is_male, preset.clone()));
                     }
                 }
             } else if was_morphed {
-                // Restore each character's exact literal GTA 6 Look 0 stock body shape (not all-zero!).
-                let stock = BodyPreset::vanilla_character(slot);
-                let _ = morphs::apply_morphs_to_ped(ped, slot, &stock);
+                // Cleanly restore each ped's exact native vanilla GTA 6 body shape!
+                let _ = morphs::restore_vanilla_bodyshape(row.ped, row.is_male, row.story_slot);
                 if let Ok(mut m) = applied_map.lock() {
                     m.insert(key, (cur_gen, false));
                 }
@@ -159,6 +181,7 @@ unsafe extern "system" fn hook_scr_update_all(ins_count: u32) {
         if let Ok(mut m) = applied_map.lock() {
             m.retain(|k, _| live_keys.contains(k));
         }
+        state::retain_live_npc_overrides(&live_keys);
         bones::refresh_tracked_skeletons(&bone_entries, &refit_cfg);
     }
 }
@@ -183,6 +206,8 @@ pub extern "C" fn bbc_mod_init(base: usize, tls_index: u32) {
         bones::install(base);
         wardrobe_studio::install(base);
         wardrobe_naked::install_stream_hook(base);
+        obody_target::install(base);
+        obody_ui::install(base);
         mod_settings::register_all();
 
         match unsafe {
