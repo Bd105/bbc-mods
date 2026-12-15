@@ -1,6 +1,6 @@
 [package]
 name = "custom-radio-plugin"
-version = "0.2.5"
+version = "0.2.6"
 edition = "2024"
 license = "GPL-3.0-or-later"
 description = "Standalone Custom Radio & Dual-Mode Spotify plugin DLL for GTA 6 (LARP universal loader)"

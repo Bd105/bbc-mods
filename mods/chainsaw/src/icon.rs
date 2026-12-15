@@ -9,9 +9,10 @@
 //! - Patching the active Chainsaw weapon spec's `CItemUiIconEntry` IDs in-place to our unique
 //!   sentinel ID (`CHAINSAW_ICON_ID`) while saving the originals gives instant live ON/OFF &
 //!   slot switching with zero Scaleform cache stale state and covers BOTH the Weapon Wheel and HUD!
-//! - `FindTiledTexture` (`0x04F6_6960`) redirects `CHAINSAW_ICON_ID` -> `TEMPLATE_ICON_ID` (the real
-//!   stock `256x256` Weapon Wheel icon ID) so script validation (`0x1444F7000`) and `UIImage` sizing
-//!   (`0x1415BE960`) succeed cleanly.
+//! - `FindTiledTexture` (`0x04F6_6960`) serves `CHAINSAW_ICON_ID` from its own 1-record tile store
+//!   (`tile_store.rs`, copying format/page/file from `TEMPLATE_ICON_ID`) so script validation
+//!   (`0x1444F7000`), `UIImage` sizing (`0x1415BE960`), and streaming-node eviction (`0x145074370` ->
+//!   `0x1450E2130`) all key on `CHAINSAW_ICON_ID` cleanly without borrowing a stock icon's slot.
 //! - `LoadTiledTextureImage` (`0x0403_7A10`) intercepts `CHAINSAW_ICON_ID` and returns a native
 //!   `256x256` premultiplied RGBA8 `Scaleform::Render::RawImage` via `RawImage::Create` (`0x0455_94F0`).
 
@@ -97,23 +98,41 @@ pub fn install(base: usize) -> bool {
         return false;
     }
 
-    let ok_find = sdk::detour(
+    let ok_find = match sdk::install_or_chain(
         base + RVA_FIND_TILED_TEX,
         ENTRY_FIND_TILED_TEX,
-        &[],
         hook_find_tiled_tex as *const () as usize,
         &ORIG_FIND_TILED_TEX,
-    )
-    .is_ok();
+    ) {
+        Ok(chained) => {
+            if chained {
+                tracing::info!("chainsaw[icon]: FindTiledTexture chained onto existing detour");
+            }
+            true
+        }
+        Err(e) => {
+            tracing::warn!("chainsaw[icon]: FindTiledTexture hook failed: {e}");
+            false
+        }
+    };
 
-    let ok_load = sdk::detour(
+    let ok_load = match sdk::install_or_chain(
         base + RVA_LOAD_TILED_IMAGE,
         ENTRY_LOAD_TILED_IMAGE,
-        &[],
         hook_load_tiled_image as *const () as usize,
         &ORIG_LOAD_TILED_IMAGE,
-    )
-    .is_ok();
+    ) {
+        Ok(chained) => {
+            if chained {
+                tracing::info!("chainsaw[icon]: LoadTiledTextureImage chained onto existing detour");
+            }
+            true
+        }
+        Err(e) => {
+            tracing::warn!("chainsaw[icon]: LoadTiledTextureImage hook failed: {e}");
+            false
+        }
+    };
 
     if !ok_find || !ok_load {
         tracing::warn!(
@@ -122,9 +141,14 @@ pub fn install(base: usize) -> bool {
         return false;
     }
 
+    if !crate::tile_store::install(base) {
+        tracing::warn!("chainsaw[icon]: tile store destructor hook missing; custom wheel icon disabled");
+        return false;
+    }
+
     HOOKS_INSTALLED.store(true, Ordering::Release);
     tracing::info!(
-        "chainsaw[icon]: 2/2 native Scaleform 256x256 RawImage hooks placed (sentinel=0x{CHAINSAW_ICON_ID:016X})"
+        "chainsaw[icon]: 2/2 native Scaleform 256x256 RawImage hooks + dedicated tile store placed (sentinel=0x{CHAINSAW_ICON_ID:016X})"
     );
     true
 }
@@ -264,15 +288,19 @@ pub fn sync_weapon_icon(enabled: bool, candidate_hashes: &[u32]) -> bool {
 }
 
 unsafe extern "win64" fn hook_find_tiled_tex(tiled_id: u64) -> usize {
-    let query = if tiled_id == CHAINSAW_ICON_ID {
-        let tpl = TEMPLATE_ICON_ID.load(Ordering::Acquire);
-        if tpl != 0 { tpl } else { FALLBACK_TEMPLATE_ICON_ID }
-    } else {
-        tiled_id
-    };
     type Orig = unsafe extern "win64" fn(u64) -> usize;
     let orig: Orig = unsafe { std::mem::transmute(ORIG_FIND_TILED_TEX.load(Ordering::Acquire)) };
-    unsafe { orig(query) }
+    if tiled_id != CHAINSAW_ICON_ID {
+        return unsafe { orig(tiled_id) };
+    }
+    // Never hand out a stock weapon record directly: `0x145074370` erases streaming nodes using
+    // `store.ids[slot]`, so sharing a stock record leaves `CHAINSAW_ICON_ID` dangling in the
+    // streaming SwissTable after eviction and corrupts queue 0 (`0x143E439B4`). Instead, copy the
+    // stock template's format/page/file into our own 1-record tile store (`tile_store.rs`).
+    let tpl = TEMPLATE_ICON_ID.load(Ordering::Acquire);
+    let tpl_id = if tpl != 0 { tpl } else { FALLBACK_TEMPLATE_ICON_ID };
+    let template = unsafe { orig(tpl_id) };
+    crate::tile_store::record_for(CHAINSAW_ICON_ID, template)
 }
 
 unsafe fn create_scaleform_raw_image(tex_mgr: usize, rgba: &[u8]) -> usize {

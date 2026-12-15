@@ -139,10 +139,11 @@ const TEX_APP_ICON: u64 = 0x7B83_E249_10C3_369E;
 /// A stock radio station logo: the player image until our own is served.
 const TEX_STATION_LOGO: u64 = 0xA9F0_C7E3_951A_62E2;
 
-// Our text labels (`0xBEBE_60xx`: disjoint from the radio menu's and VISF's ranges).
-const TXT_APP_NAME: u32 = 0xBEBE_6000;
+// Our text labels (`0xBEBE_70xx`: disjoint from Mod Settings 0xxx, Undress 1xxx, Radio Wheel 2xxx,
+// Wardrobe 3xxx/4xxx, VISF 5xxx, and VI CBBE Body Studio 60xx).
+const TXT_APP_NAME: u32 = 0xBEBE_7000;
 /// Two ids for the volume prompt: a fresh id each change makes the bound prompt re-read its text.
-const TXT_VOLUME_HINT: [u32; 2] = [0xBEBE_6040, 0xBEBE_6041];
+const TXT_VOLUME_HINT: [u32; 2] = [0xBEBE_7040, 0xBEBE_7041];
 /// Our screen's other prompt texts (`HintText` keys, written under both hash forms; texts in `lang.rs`).
 const HINT_LABELS: [(&[u8], crate::lang::Text); 4] = [
     (b"cradio_hint_play", crate::lang::Text::HintPlayPause),
@@ -1338,6 +1339,9 @@ mod tests {
         assert_ne!(HASH_ROOT, 0x14B8_E63B); // FappagesRoot
         assert!(!(0xBEBE_5300..0xBEBE_5500).contains(&TXT_APP_NAME));
         assert!(TXT_VOLUME_HINT.iter().all(|t| !(0xBEBE_5300..0xBEBE_5500).contains(t)));
+        // Must stay disjoint from VI CBBE Body Studio (`0xBEBE_6000..=0xBEBE_60FF`)
+        assert!(!(0xBEBE_6000..=0xBEBE_60FF).contains(&TXT_APP_NAME));
+        assert!(TXT_VOLUME_HINT.iter().all(|t| !(0xBEBE_6000..=0xBEBE_60FF).contains(t)));
     }
 
     #[test]

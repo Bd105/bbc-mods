@@ -1,3 +1,29 @@
+## BBC Mods v0.7.27 + BBC Mod Manager v0.3.27 — Patch Notes
+
+### Chainsaw Weapon (WIP) v0.1.2 (`chainsaw.dll` — Streaming Crash Fix)
+- **Fixed Delayed `0xC0000005` (`+0x3e439b4`) Tiled-Texture Streaming Crash:**
+  - Gave `CHAINSAW_ICON_ID` its own dedicated 1-record native tile store (`tile_store.rs`, copying format/page/file from the stock Weapon Wheel template while setting `store.ids[0] = CHAINSAW_ICON_ID` and hooking `DestroyStore` `0x03BD_DC10` via detour chaining) instead of returning a borrowed stock icon record from `FindTiledTexture`.
+  - Previously, evicting the chainsaw icon node (`0x145074370` -> `0x1450E2130`) erased the borrowed stock weapon ID instead of `CHAINSAW_ICON_ID`, leaving a dangling node in the global tiled-texture cache that later corrupted streaming queue `0` when unrelated UI/world textures streamed in (e.g. opening the phone).
+
+### Custom Radio & Free Spotify v0.2.6 (`custom_radio.dll` — Phone Music App Label & Chaining Fix)
+- **Fixed Phone App Label Showing "Body Studio" Instead of "Music":**
+  - Moved the phone app dynamic label IDs (`TXT_APP_NAME` / `TXT_VOLUME_HINT`) out of VI CBBE Body Studio's `0xBEBE_6000..=0xBEBE_60FF` range into `0xBEBE_7000` / `0xBEBE_7040..7041`, and updated `Text::AppName` across all 12 languages to **Music**.
+  - Updated `tile_store.rs` to chain `DestroyStore` (`0x03BD_DC10`) via `install_or_chain` so `chainsaw.dll` and `custom_radio.dll` register and chain their dedicated tile stores cleanly in any load order.
+
+### BBC Mod Manager v0.3.27
+- Updated built-in catalog for **Chainsaw Weapon (WIP) v0.1.2** and **Custom Radio & Free Spotify v0.2.6**.
+
+---
+
+## BBC Mods v0.7.26 + BBC Mod Manager v0.3.26 — Patch Notes
+
+### BBC Mod Manager v0.3.26 & Custom Radio Station Editor (Fixes #28)
+- **Fixed "Edit Radio Stations" Button Failing to Open the Station Editor:**
+  - **Direct PowerShell Launch & Focus Fix (`open_radio_editor`):** Launches `%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe` directly instead of going through `cmd.exe /C Edit-Radio-Stations.cmd` (eliminating `cmd.exe` path-quoting / `AutoRun` / `PATH` failures and `-WindowStyle Hidden` WPF activation issues), removes the flaky `window.is_focused()` click-drop guard (checking only minimized/hidden state while keeping gamepad background guards intact), logs `stdout`/`stderr` to `custom-radios\tools\editor-last.log`, and surfaces early startup failures directly in the Manager UI.
+  - **Instant Editor Startup & Crash Hardening (`radio-editor.ps1`, `Edit-Radio-Stations.cmd`):** Scoped WinGet `yt-dlp.exe`/`ffmpeg.exe` scans strictly to `*yt-dlp*`/`*ffmpeg*` package subdirectories (`-Depth 3`) and deferred the tool check to `ContentRendered` (eliminating the unbounded `WinGet\Packages` crawl that froze startup), bounded auto-folder audio discovery to `-Depth 3` + first match, wrapped the entire script in a top-level `try/catch` with visible error popups + `editor-last.log`, fixed empty `stations.ini` crashes under `Set-StrictMode`, preserved unrecognized `[settings]` keys on save, and forced clean foreground activation in front of BBC Mod Manager.
+
+---
+
 ## BBC Mods v0.7.25 + BBC Mod Manager v0.3.25 — Patch Notes
 
 ### Chainsaw Weapon (WIP) v0.1.1 (`chainsaw.dll` — FPS Drop Fix)

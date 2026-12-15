@@ -144,6 +144,71 @@ pub fn detour(
     }
 }
 
+/// Detours `target` when its entry bytes are the title's own, or chains onto a detour already there
+/// (`E9 rel32` to an `FF 25 00000000 <u64>` relay, or an inline `FF 25 00000000 <u64>`): our hook
+/// takes the jump slot and the previous hook becomes our original. Returns `Ok(true)` if chained.
+pub fn install_or_chain(
+    target: usize,
+    entry: &[u8],
+    hook: usize,
+    original: &AtomicUsize,
+) -> Result<bool, String> {
+    let mut cur = vec![0u8; entry.len().max(6)];
+    if safe_read_bytes(target, &mut cur[..entry.len()]) && cur[..entry.len()] == *entry {
+        detour(target, entry, &[], hook, original)?;
+        return Ok(false);
+    }
+
+    const ABS_JMP: [u8; 6] = [0xFF, 0x25, 0x00, 0x00, 0x00, 0x00];
+    let mut hdr = [0u8; 6];
+    if !safe_read_bytes(target, &mut hdr) {
+        return Err(format!("unreadable target {target:#x}"));
+    }
+    let jmp_site = if hdr == ABS_JMP {
+        target
+    } else if hdr[0] == 0xE9 {
+        let rel = i32::from_le_bytes([hdr[1], hdr[2], hdr[3], hdr[4]]);
+        let relay = (target + 5).wrapping_add_signed(rel as isize);
+        let mut relay_hdr = [0u8; 6];
+        if !is_valid_ptr(relay) || !safe_read_bytes(relay, &mut relay_hdr) || relay_hdr != ABS_JMP {
+            return Err(format!("E9 relay {relay:#x} is not an FF 25 jump"));
+        }
+        relay
+    } else {
+        return Err(format!("entry at {target:#x} is neither title bytes nor a known detour"));
+    };
+
+    let prev = safe_read::<usize>(jmp_site + 6).unwrap_or(0);
+    if !is_valid_ptr(prev) {
+        return Err(format!("existing detour target {prev:#x} is invalid"));
+    }
+    original.store(prev, Ordering::Release);
+
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn VirtualProtect(
+            addr: *const c_void,
+            size: usize,
+            new_protect: u32,
+            old: *mut u32,
+        ) -> i32;
+        fn FlushInstructionCache(process: isize, base: *const c_void, size: usize) -> i32;
+    }
+
+    let slot = (jmp_site + 6) as *mut usize;
+    let mut old = 0u32;
+    if unsafe { VirtualProtect(slot as *const c_void, 8, 0x40, &mut old) } == 0 {
+        return Err(format!("VirtualProtect failed at {slot:#p}"));
+    }
+    unsafe {
+        std::ptr::write_volatile(slot, hook);
+        FlushInstructionCache(GetCurrentProcess(), jmp_site as *const c_void, 14);
+        let mut ignored = 0u32;
+        VirtualProtect(slot as *const c_void, 8, old, &mut ignored);
+    }
+    Ok(true)
+}
+
 pub fn set_dynamic_label(hash: u32, text: Option<&str>) {
     let Some(sdk) = SDK.get() else {
         return;

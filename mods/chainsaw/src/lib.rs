@@ -18,6 +18,7 @@ pub mod icon;
 pub mod math;
 pub mod rva;
 pub mod sdk;
+pub mod tile_store;
 
 use std::ffi::{c_char, c_void};
 use std::fs::OpenOptions;
