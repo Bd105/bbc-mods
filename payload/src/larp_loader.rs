@@ -9,8 +9,9 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use windows_sys::Win32::System::Diagnostics::Debug::FlushInstructionCache;
 use windows_sys::Win32::System::Memory::{
-    MEM_COMMIT, MEM_RESERVE, PAGE_EXECUTE_READ, PAGE_EXECUTE_READWRITE, PAGE_READWRITE,
-    VirtualAlloc, VirtualProtect,
+    MEM_COMMIT, MEM_RESERVE, MEMORY_BASIC_INFORMATION, PAGE_EXECUTE, PAGE_EXECUTE_READ,
+    PAGE_EXECUTE_READWRITE, PAGE_EXECUTE_WRITECOPY, PAGE_READWRITE, VirtualAlloc, VirtualProtect,
+    VirtualQuery,
 };
 use windows_sys::Win32::System::Threading::GetCurrentProcess;
 
@@ -30,6 +31,72 @@ struct InstalledDetour {
 
 static PAGES: Mutex<Vec<(usize, usize)>> = Mutex::new(Vec::new());
 static DETOURS: Mutex<Vec<InstalledDetour>> = Mutex::new(Vec::new());
+
+fn is_committed_exec(addr: usize, len: usize) -> bool {
+    const EXEC_MASK: u32 =
+        PAGE_EXECUTE | PAGE_EXECUTE_READ | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY;
+    let Some(end) = addr.checked_add(len) else {
+        return false;
+    };
+    if addr < 0x10000 {
+        return false;
+    }
+    let mut mbi = std::mem::MaybeUninit::<MEMORY_BASIC_INFORMATION>::zeroed();
+    let got = unsafe {
+        VirtualQuery(
+            addr as *const c_void,
+            mbi.as_mut_ptr(),
+            std::mem::size_of::<MEMORY_BASIC_INFORMATION>(),
+        )
+    };
+    if got == 0 {
+        return false;
+    }
+    let mbi = unsafe { mbi.assume_init() };
+    let region_end = (mbi.BaseAddress as usize).saturating_add(mbi.RegionSize);
+    mbi.State == MEM_COMMIT && (mbi.Protect & EXEC_MASK) != 0 && region_end >= end
+}
+
+/// Checks whether `target` already begins with an external `E9 rel32` detour placed by the host
+/// runner (such as LarpCity v1.4+'s `larp_loader::detour` on `0x0375_D280`):
+/// - `target[0] == 0xE9`, targeting committed executable `prev_relay`,
+/// - `prev_relay[0..6] == FF 25 00 00 00 00` with an executable 64-bit target at `+6..+14`,
+/// - `prev_relay[14..19]` matches the non-RIP-relative prefix of `displaced[..5]`.
+///
+/// Returns `Some(prev_relay)` when verified so we can chain cleanly ahead of the host hook
+/// without mutating the host's own relay page.
+unsafe fn verify_external_e9_relay(
+    target: usize,
+    displaced: &[u8],
+    rip_relative: &[usize],
+) -> Option<usize> {
+    let cur = unsafe { std::slice::from_raw_parts(target as *const u8, 5) };
+    if cur[0] != 0xE9 {
+        return None;
+    }
+    let old_rel = i32::from_le_bytes([cur[1], cur[2], cur[3], cur[4]]);
+    let prev_relay = (target + 5).wrapping_add_signed(old_rel as isize);
+    if !is_committed_exec(prev_relay, JUMP_LEN + 5) {
+        return None;
+    }
+    let hdr = unsafe { std::slice::from_raw_parts(prev_relay as *const u8, JUMP_LEN + 5) };
+    if hdr[0..JUMP.len()] != JUMP {
+        return None;
+    }
+    let host_hook = u64::from_le_bytes(hdr[JUMP.len()..JUMP_LEN].try_into().ok()?) as usize;
+    if !is_committed_exec(host_hook, 1) {
+        return None;
+    }
+    for i in 0..5 {
+        if rip_relative.iter().any(|&at| i >= at && i < at + 4) {
+            continue;
+        }
+        if hdr[JUMP_LEN + i] != displaced[i] {
+            return None;
+        }
+    }
+    Some(prev_relay)
+}
 
 fn alloc_near(target: usize) -> Result<usize, String> {
     const GRANULE: usize = 0x1_0000;
@@ -98,6 +165,59 @@ pub unsafe fn detour(
         }
         existing.current_hook = hook;
         original.store(prev_hook, Ordering::Release);
+        return Ok(());
+    }
+
+    // Support chaining cleanly onto an external host detour already placed at `target` (e.g.,
+    // LarpCity v1.4+'s `larp_loader::detour` on `0x0375_D280` for its native "Settings PC" label):
+    // allocate our own near `FF 25` relay, hand the host's relay back in `original`, retarget
+    // `target`'s 4-byte `E9` displacement to our relay, and register `target` in `DETOURS` so
+    // further plugins (`bbc_sdk_detour` / `vi_body`) chain cleanly on top too.
+    if let Some(prev_relay) = unsafe { verify_external_e9_relay(target, displaced, rip_relative) } {
+        let mut pages = PAGES.lock().unwrap_or_else(|e| e.into_inner());
+        let serves = |&(page, used): &(usize, usize)| page.abs_diff(target) <= REACH && used + SLOT <= PAGE;
+        let index = match pages.iter().position(serves) {
+            Some(i) => i,
+            None => {
+                let page = alloc_near(target)?;
+                pages.push((page, 0));
+                pages.len() - 1
+            }
+        };
+        let (page, used) = pages[index];
+        let relay = page + used;
+        let new_rel = i32::try_from(relay as i64 - (target + 5) as i64)
+            .map_err(|_| format!("chained relay {relay:#x} out of rel32 reach"))?;
+
+        let mut stub = [0u8; JUMP_LEN];
+        stub[0..JUMP.len()].copy_from_slice(&JUMP);
+        stub[JUMP.len()..JUMP_LEN].copy_from_slice(&(hook as u64).to_le_bytes());
+
+        unsafe {
+            let mut old = 0u32;
+            if VirtualProtect(page as *const _, PAGE, PAGE_EXECUTE_READWRITE, &mut old) == 0 {
+                return Err(format!("VirtualProtect(chain relay {page:#x}) failed"));
+            }
+            std::ptr::copy_nonoverlapping(stub.as_ptr(), relay as *mut u8, stub.len());
+            VirtualProtect(page as *const _, PAGE, PAGE_EXECUTE_READ, &mut old);
+            FlushInstructionCache(GetCurrentProcess(), relay as *const _, stub.len());
+            pages[index].1 = used + SLOT;
+
+            original.store(prev_relay, Ordering::Release);
+
+            if VirtualProtect(target as *const _, 5, PAGE_EXECUTE_READWRITE, &mut old) == 0 {
+                return Err(format!("VirtualProtect(chain E9 target {target:#x}) failed"));
+            }
+            std::ptr::copy_nonoverlapping(new_rel.to_le_bytes().as_ptr(), (target + 1) as *mut u8, 4);
+            VirtualProtect(target as *const _, 5, old, &mut old);
+            FlushInstructionCache(GetCurrentProcess(), target as *const _, 5);
+        }
+        detours.push(InstalledDetour {
+            target,
+            orig_bytes: displaced.to_vec(),
+            relay,
+            current_hook: hook,
+        });
         return Ok(());
     }
 
@@ -269,6 +389,87 @@ mod tests {
             assert_eq!(f(3), 12);
         }
         assert_eq!(TRACE.load(Ordering::Relaxed), 110);
+    }
+
+    static EXT_HOST_ORIG: AtomicUsize = AtomicUsize::new(0);
+    static EXT_MOD_A_ORIG: AtomicUsize = AtomicUsize::new(0);
+    static EXT_MOD_B_ORIG: AtomicUsize = AtomicUsize::new(0);
+    static EXT_TRACE: AtomicI32 = AtomicI32::new(0);
+
+    unsafe extern "win64" fn ext_host_hook(x: i32) -> i32 {
+        EXT_TRACE.fetch_add(1, Ordering::Relaxed);
+        let orig: unsafe extern "win64" fn(i32) -> i32 =
+            unsafe { std::mem::transmute(EXT_HOST_ORIG.load(Ordering::Acquire)) };
+        unsafe { orig(x + 10) }
+    }
+
+    unsafe extern "win64" fn ext_mod_a_hook(x: i32) -> i32 {
+        EXT_TRACE.fetch_add(20, Ordering::Relaxed);
+        let orig: unsafe extern "win64" fn(i32) -> i32 =
+            unsafe { std::mem::transmute(EXT_MOD_A_ORIG.load(Ordering::Acquire)) };
+        unsafe { orig(x + 2) }
+    }
+
+    unsafe extern "win64" fn ext_mod_b_hook(x: i32) -> i32 {
+        EXT_TRACE.fetch_add(300, Ordering::Relaxed);
+        let orig: unsafe extern "win64" fn(i32) -> i32 =
+            unsafe { std::mem::transmute(EXT_MOD_B_ORIG.load(Ordering::Acquire)) };
+        unsafe { orig(x * 3) }
+    }
+
+    #[test]
+    fn chains_cleanly_onto_external_host_e9_ff25_detour() {
+        // Simulates LarpCity v1.4+'s `larp_loader::detour` placing a 7-byte detour on a
+        // 12-byte prologue before `bbc_mods.dll` runs, then two BBC mods detouring the same
+        // target with the full 12-byte displaced slice.
+        //   8D 41 05          lea eax, [rcx + 5]
+        //   90 90 90 90       4x nop  (host displaces these 7 bytes)
+        //   90 90 90 90 90    5x nop  (remaining 5 bytes of 12-byte prologue)
+        //   C3                ret
+        let code: [u8; 13] = [
+            0x8D, 0x41, 0x05, 0x90, 0x90, 0x90, 0x90,
+            0x90, 0x90, 0x90, 0x90, 0x90,
+            0xC3,
+        ];
+        let page = unsafe {
+            VirtualAlloc(std::ptr::null(), PAGE, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE)
+        };
+        assert!(!page.is_null());
+        unsafe {
+            let target = page as usize;
+            let host_relay = target + 0x100;
+            std::ptr::copy_nonoverlapping(code.as_ptr(), target as *mut u8, code.len());
+
+            // Build external host relay (`FF 25 <ext_host_hook>`, 7 displaced bytes, `FF 25 <target+7>`).
+            let mut relay_code = Vec::new();
+            relay_code.extend_from_slice(&JUMP);
+            relay_code.extend_from_slice(&(ext_host_hook as *const () as u64).to_le_bytes());
+            relay_code.extend_from_slice(&code[..7]);
+            relay_code.extend_from_slice(&JUMP);
+            relay_code.extend_from_slice(&((target + 7) as u64).to_le_bytes());
+            std::ptr::copy_nonoverlapping(relay_code.as_ptr(), host_relay as *mut u8, relay_code.len());
+            EXT_HOST_ORIG.store(host_relay + JUMP_LEN, Ordering::Release);
+
+            // Patch `target` just like `larpcity/larp`'s `detour`: `E9 rel32` + `CC CC`.
+            let rel = i32::try_from(host_relay as i64 - (target + 5) as i64).unwrap();
+            let entry = std::slice::from_raw_parts_mut(target as *mut u8, 7);
+            entry[0] = 0xE9;
+            entry[1..5].copy_from_slice(&rel.to_le_bytes());
+            entry[5..7].fill(0xCC);
+            FlushInstructionCache(GetCurrentProcess(), page, PAGE);
+
+            // First BBC mod chains onto the external host detour (passing 12-byte prologue).
+            detour(target, &code[..12], &[], ext_mod_a_hook as *const () as usize, &EXT_MOD_A_ORIG)
+                .expect("should chain onto external host E9->FF25 detour");
+            // Second BBC mod / plugin chains onto the first BBC mod via DETOURS.
+            detour(target, &code[..12], &[], ext_mod_b_hook as *const () as usize, &EXT_MOD_B_ORIG)
+                .expect("should chain second mod onto external-chained detour");
+
+            let f: unsafe extern "win64" fn(i32) -> i32 = std::mem::transmute(target);
+            // f(2): mod_b(2) -> mod_a(6) -> host(8) -> orig(18) = 23
+            assert_eq!(f(2), 23);
+        }
+        assert_eq!(EXT_TRACE.load(Ordering::Relaxed), 321);
     }
 
     #[test]

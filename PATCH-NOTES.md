@@ -1,3 +1,15 @@
+## BBC Mods v0.7.31 + BBC Mod Manager v0.3.31 — Patch Notes
+
+### Universal Loader (`xinput1_4.dll`) & Mod Settings v0.2.2 (`bbc_mods.dll` — LarpCity v1.4 Compatibility, Fixes #32)
+- **Fixed Mods Being Skipped on LarpCity `v1.4-rc.1` (`detected legacy compiled-in mods already active on text lookup`):**
+  - LarpCity `v1.4-rc.1` added a native **"Settings PC"** pause-menu row that detours GTA 6's UI text lookup (`0x0375_D280`), which previously tripped the legacy compiled-in `larp.exe` guard in `xinput1_4.dll` and `bbc_mods.dll` self-bootstrap.
+  - Switched the legacy compiled-in guard to BBC-exclusive `RVA_BBC_SETTINGS_TABS` (`0x023A_5590`), added verified external `E9 -> FF 25` relay chaining in `bbc_mods.dll`'s detour pool (`larp_loader::detour`), and updated `pause_entries::install` to chain cleanly ahead of LarpCity `v1.4+`'s text-lookup detour so **Settings**, **Mod Settings**, and **Settings PC** all coexist cleanly alongside all drop-in plugins (`vi_body.dll`, `chainsaw.dll`, `custom_radio.dll`).
+
+### BBC Mod Manager v0.3.31
+- Updated built-in catalog for **BBC Mods v0.7.31** (**Mod Settings v0.2.2** + LarpCity `v1.4-rc.1` universal loader compatibility).
+
+---
+
 ## BBC Mods v0.7.30 + BBC Mod Manager v0.3.30 — Patch Notes
 
 ### VI CBBE — Body Studio & Naked Wardrobe v1.1.0 (`mods/vi_body.dll` — Jason WIP)

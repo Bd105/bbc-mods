@@ -41,9 +41,13 @@ const TITLE_ENTRY_BYTES: [u8; 14] = [
     0x48, 0x83, 0xC4, 0x28, // add rsp, 0x28
     0xE9, // jmp __scrt_common_main_seh (rel32 follows)
 ];
-/// `RVA_TEXT_LOOKUP` (`bbc_mods::pause_entries`): if already starts with `0xE9`, a legacy
-/// compiled-in modded `larp.exe` already installed mods — skip to avoid double-hooking.
-const RVA_TEXT_LOOKUP: usize = 0x0375_D280;
+/// `RVA_BBC_SETTINGS_TABS` (`bbc_mods::native_screen::RVA_FILL_TABS`): BBC-exclusive pause Mod
+/// Settings hook. If it already starts with `0xE9`, a legacy compiled-in modded `larp.exe`
+/// already installed mods — skip to avoid double-hooking.
+///
+/// Do NOT check `0x0375_D280` (`RVA_TEXT_LOOKUP`): upstream LarpCity v1.4+ hooks `0x0375_D280`
+/// for its own native "Settings PC" pause menu label, and `bbc_mods.dll` chains cleanly onto it.
+const RVA_BBC_SETTINGS_TABS: usize = 0x023A_5590;
 const MIN_TITLE_IMAGE_SIZE: u32 = 0x0A00_0000;
 
 static SELF_MODULE: AtomicUsize = AtomicUsize::new(0);
@@ -378,9 +382,9 @@ unsafe extern "system" fn title_entry_trampoline(param: *mut c_void) -> u32 {
     // 2) Load `bin\bbc_mods.dll` and any `<larp_root>\mods\*.dll` once.
     if !MODS_LOADED.swap(true, Ordering::AcqRel) {
         // Guard against double-install if user still has a legacy compiled-in modded `larp.exe`.
-        let text_b0 = unsafe { ((base + RVA_TEXT_LOOKUP) as *const u8).read_volatile() };
-        if text_b0 == 0xE9 {
-            log_line("detected legacy compiled-in mods already active on text lookup; skipping DLL mod init to avoid double-hooking");
+        let tabs_b0 = unsafe { ((base + RVA_BBC_SETTINGS_TABS) as *const u8).read_volatile() };
+        if tabs_b0 == 0xE9 {
+            log_line("detected legacy compiled-in mods already active on Mod Settings tabs; skipping DLL mod init to avoid double-hooking");
         } else {
             load_and_init_mod_dlls(base, tls_idx);
         }

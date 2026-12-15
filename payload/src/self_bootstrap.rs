@@ -28,7 +28,10 @@ const TITLE_ENTRY_BYTES: [u8; 14] = [
     0x48, 0x83, 0xC4, 0x28,
     0xE9,
 ];
-const RVA_TEXT_LOOKUP: usize = 0x0375_D280;
+/// `RVA_FILL_TABS` (`bbc_mods::native_screen`): BBC-exclusive pause Mod Settings hook.
+/// Do NOT check `0x0375_D280` (`RVA_TEXT_LOOKUP`), which upstream LarpCity v1.4+ hooks for its
+/// own native "Settings PC" pause menu entry.
+const RVA_BBC_SETTINGS_TABS: usize = 0x023A_5590;
 const MIN_TITLE_IMAGE_SIZE: u32 = 0x0A00_0000;
 
 static SELF_MODULE: AtomicUsize = AtomicUsize::new(0);
@@ -271,8 +274,8 @@ unsafe extern "system" fn title_entry_trampoline(param: *mut c_void) -> u32 {
     }
 
     if !BOOTSTRAPPED.swap(true, Ordering::AcqRel) {
-        let text_b0 = unsafe { ((base + RVA_TEXT_LOOKUP) as *const u8).read_volatile() };
-        if text_b0 != 0xE9 {
+        let tabs_b0 = unsafe { ((base + RVA_BBC_SETTINGS_TABS) as *const u8).read_volatile() };
+        if tabs_b0 != 0xE9 {
             crate::bbc_mod_init(base, tls_idx);
             init_sibling_plugins(base, tls_idx);
         }

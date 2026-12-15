@@ -1097,6 +1097,56 @@ unsafe extern "system" fn hook_launch_node_exec(node: *mut c_void, a1: usize, a2
     unsafe { orig(node, a1, a2, a3) }
 }
 
+/// Returns `true` if `target` already begins with a 5-byte `E9 rel32` detour pointing to a
+/// committed executable `FF 25 00 00 00 00 <exec_hook>` relay whose saved displaced prologue at
+/// `relay + 14` matches `PROLOGUE_TEXT_LOOKUP[..5]` (as installed by LarpCity v1.4+ for its
+/// native "Settings PC" pause menu label).
+fn is_verified_e9_text_lookup_relay(target: usize) -> bool {
+    use windows_sys::Win32::System::Memory::{
+        MEM_COMMIT, MEMORY_BASIC_INFORMATION, PAGE_EXECUTE, PAGE_EXECUTE_READ,
+        PAGE_EXECUTE_READWRITE, PAGE_EXECUTE_WRITECOPY, VirtualQuery,
+    };
+    const EXEC_MASK: u32 =
+        PAGE_EXECUTE | PAGE_EXECUTE_READ | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY;
+    let is_exec = |addr: usize, len: usize| -> bool {
+        let Some(end) = addr.checked_add(len) else {
+            return false;
+        };
+        if addr < 0x10000 {
+            return false;
+        }
+        let mut mbi = std::mem::MaybeUninit::<MEMORY_BASIC_INFORMATION>::zeroed();
+        let got = unsafe {
+            VirtualQuery(
+                addr as *const c_void,
+                mbi.as_mut_ptr(),
+                std::mem::size_of::<MEMORY_BASIC_INFORMATION>(),
+            )
+        };
+        if got == 0 {
+            return false;
+        }
+        let mbi = unsafe { mbi.assume_init() };
+        let region_end = (mbi.BaseAddress as usize).saturating_add(mbi.RegionSize);
+        mbi.State == MEM_COMMIT && (mbi.Protect & EXEC_MASK) != 0 && region_end >= end
+    };
+    let cur = unsafe { std::slice::from_raw_parts(target as *const u8, 5) };
+    if cur[0] != 0xE9 {
+        return false;
+    }
+    let rel = i32::from_le_bytes([cur[1], cur[2], cur[3], cur[4]]);
+    let relay = (target + 5).wrapping_add_signed(rel as isize);
+    if !is_exec(relay, 14 + 5) {
+        return false;
+    }
+    let hdr = unsafe { std::slice::from_raw_parts(relay as *const u8, 14 + 5) };
+    if hdr[0..6] != [0xFF, 0x25, 0, 0, 0, 0] {
+        return false;
+    }
+    let host_hook = u64::from_le_bytes(hdr[6..14].try_into().unwrap()) as usize;
+    is_exec(host_hook, 1) && hdr[14..19] == PROLOGUE_TEXT_LOOKUP[..5]
+}
+
 /// Installs the pause-menu entries for the executable mapped at `base` (call once, after the
 /// host's detour helper was given with `crate::host::set_detour`, before the executable runs).
 /// `BBC_PAUSE_ENTRIES=0` turns them off.
@@ -1106,10 +1156,14 @@ pub fn install(base: usize) {
     }
     // SAFETY: the executable is mapped at `base`; reading its code bytes.
     let actual = unsafe { std::slice::from_raw_parts((base + RVA_TEXT_LOOKUP) as *const u8, PROLOGUE_TEXT_LOOKUP.len()) };
-    if actual != PROLOGUE_TEXT_LOOKUP {
+    let text_chained = if actual == PROLOGUE_TEXT_LOOKUP {
+        false
+    } else if is_verified_e9_text_lookup_relay(base + RVA_TEXT_LOOKUP) {
+        true
+    } else {
         tracing::warn!("pause entries: text lookup entry bytes differ (unsupported executable); nothing installed");
         return;
-    }
+    };
     let slots: [(&str, u32, usize, usize, &AtomicUsize); 3] = [
         ("page enter", SLOT_PAGE_HOST_ENTER, EXP_PAGE_HOST_ENTER, hook_page_enter as *const () as usize, &ORIG_PAGE_HOST_ENTER),
         ("page exit", SLOT_PAGE_HOST_EXIT, EXP_PAGE_HOST_EXIT, hook_page_exit as *const () as usize, &ORIG_PAGE_HOST_EXIT),
@@ -1160,6 +1214,9 @@ pub fn install(base: usize) {
     if let Err(e) = crate::host::detour(base + RVA_TEXT_LOOKUP, PROLOGUE_TEXT_LOOKUP, hook_text_lookup as *const () as usize, &ORIG_TEXT_LOOKUP) {
         tracing::warn!("pause entries: failed to hook the text lookup: {e}");
         return;
+    }
+    if text_chained {
+        tracing::info!("pause entries: chained text lookup hook cleanly ahead of existing host detour (LarpCity v1.4+)");
     }
     let mut placed = 5;
     let mut swapped: Vec<(u32, usize)> = Vec::new();
