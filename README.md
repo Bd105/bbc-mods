@@ -12,6 +12,7 @@ In-game pause-menu **Mod Settings**, gameplay mods, a universal DLL mod loader, 
 | **Mod Settings** (`src/pause_entries.rs`, `src/native_screen.rs`, `src/switches.rs`) | Adds a native **Mod Settings** entry to the pause menu (ESC), directly below **Settings**. Every installed mod gets its own tab with toggles and choices, controller and keyboard support, instant live changes (no restart), and persistence in `mods.ini`. |
 | **Custom Radio & Free Spotify** (`mods/custom-radio`) | Adds native **Spotify**, **YouTube**, and **Local Music / Web Stream** stations straight into GTA 6's Radio Wheel, a **native Radio app on Jason's smartphone** (full-screen player with album art, progress bar & native `A` / `D-Pad` / `R3` / `B` prompts, chaining cleanly with VISF's Pester & Fappages), **and physical world radio sets** (house/gym radios within 25 m with squared distance fade & native `Y` volume). Features dedicated custom icon tiles (no vanishing stock icons, safe with *The Vault*), native station names, headphones mode on foot (`RB + D-Pad Down` or phone Play/Pause), native help text notifications (track & volume, configurable for on foot and in vehicles), 12 in-game languages matching GTA 6's language setting, live framed Spotify album art, car radio on/off switch detection, controller `RB` chords (`RB + D-Pad Right/Left/Down/R3`), car-radio loudness calibration, and dynamic ducking during phone calls, dialogue, and cutscenes. Works with **Free Spotify** (`open.spotify.com` or Desktop app), YouTube playlists/videos, and local MP3/WAV/FLAC/M4A/OGG folders. Includes the noob-friendly **`Edit-Radio-Stations.cmd`** GUI Station Editor (also launchable with 1 click inside BBC Mod Manager). |
 | **Undress, Character Swap & Wardrobe** (`mods/undress-wardrobe`) | Adds a dedicated **CLOTHES** tab to the loadout wheel (`WEAPONS \| ITEMS \| CLOTHES`, cycled with `RB` / `Q`, toggle live with `A`/`Cross`/`Enter` or `D-pad Down`; works in both Hold and Hold & Release loadout modes); lets Lucia play as **Lucia**, **Mandy**, or **Vicki** via **Mod Settings → Undress** while keeping each character's own body shape, skin, nipples/areolas, and exact skin-tone-matched genitals intact; and adds a **Mandy and Vicki** mix-and-match tab (33 outfits & individual pieces) to Lucia/Mandy/Vicki's safehouse wardrobe. |
+| **Car Trunk Wardrobe** (`mods/car-wardrobe`) | Stand behind your **Personal Vehicle** or **last-driven vehicle** for a native 3D floating **`Wardrobe`** button prompt (`INPUT_CONTEXT_X` — Keyboard/Mouse, Xbox & DualSense) that **instantly** opens GTA 6's real **Safehouse Wardrobe** right at the back of your car (using background native asset & catalog pre-warming). Works for **Jason**, **Lucia**, **Mandy**, and **Vicki** with full savegame persistence, **VI CBBE Body Studio & Naked Wardrobe**, and the **Mandy and Vicki** tab. Toggleable anytime under **Pause Menu → Mod Settings → Car Trunk Wardrobe**. |
 | **Classic Mode** (`mods/classic-mode`) | Play it the old-school way. Independent switches in **Mod Settings** & **BBC Mod Manager**: **Free combat** (guns work everywhere — no-weapon areas, calm zones, and protected targets no longer stop you), **Steal any car** (steal any vehicle including neighborhood and locked cars using vanilla GTA 6 break-in/minigame mechanics with full police alerts), **Kill essential characters**, **Kill mission allies**, **Free karma** (no negative reputation or relationship changes), and **Reset karma & relationship to positive max** (maxes Jason & Lucia's relationship to 100/100 and resets reputation/temperament stats to positive max immediately and on save load). |
 | **First Person** (`mods/first-person`) | First-person camera on foot and in vehicles as camera view 4 of the game's own camera selector (hold D-pad down + X, or keyboard Z / Down arrow + Space), or press **F4** directly. Stays on while aiming, shooting, and entering/exiting vehicles. |
 | **Chainsaw Weapon (WIP)** (`mods/chainsaw`) | **Work In Progress (WIP)** native playable gas Chainsaw (`prop_am_chainsaw_01a`) added directly to GTA 6's Weapon Wheel (**Melee wedge**, coexisting alongside your Hunting Knife with a custom 256×256 icon and `"Chainsaw"` label). Includes embedded Vice City 2-stroke pull-start, idle, and rev audio, two-handed procedural arm IK, pull-start crank, stationary combo swing, forward thrust (**Hold `RT` / `LMB`**), wide horizontal crowd sweep (**Hold `LT + RT` / `RMB + LMB`**), crouch support, and native GTA 6 gore/dismemberment, blood spray, vehicle sparks, and controller rumble. *(WIP note: minor pinching on one arm is still being refined for a future update.)* |
@@ -26,8 +27,8 @@ This repository contains no game files, assets, or executable code from the game
 
 All BBC Mods and VISF are loaded via a **universal, version-independent DLL loader** (`xinput1_4.dll` + `bbc_mods.dll`):
 
-- **LarpCity (LARP)** (`v1.2.2+` through `v1.3.x`, both **NVIDIA** and **AMD** builds): Installs into `bin\xinput1_4.dll`, `bin\bbc_mods.dll`, `bin\mods\custom_radio.dll`, `bin\mods\chainsaw.dll`, and `mods\intimacy\packs\*` without ever replacing `bin\larp.exe` — stays intact across upstream **[larpcity/larp](https://github.com/larpcity/larp/releases)** updates.
-- **VODKA** (`v0.6.3–v0.7.0+` flat layout): Installs `xinput1_4.dll` and `bbc_mods.dll` beside `vodka.exe` (with `mods\custom_radio.dll`, `mods\chainsaw.dll`, and `mods\intimacy\packs\*` in the VODKA root) without touching `vodka.exe` or `vodka-launcher.exe`. Works seamlessly with **VODKA Launcher**, preserves all mods across VODKA's built-in updater, and shares raw mouse input non-invasively with VODKA's aiming thread.
+- **LarpCity (LARP)** (`v1.2.2+` through `v1.4+`, both **NVIDIA** and **AMD** builds): Installs into `bin\xinput1_4.dll`, `bin\bbc_mods.dll`, `bin\mods\custom_radio.dll`, `bin\mods\chainsaw.dll`, `bin\mods\vi_body.dll`, `bin\mods\car_wardrobe.dll`, and `mods\intimacy\packs\*` without ever replacing `bin\larp.exe` — stays intact across upstream **[larpcity/larp](https://github.com/larpcity/larp/releases)** updates.
+- **VODKA** (`v0.6.3–v0.7.0+` flat layout): Installs `xinput1_4.dll` and `bbc_mods.dll` beside `vodka.exe` (with `mods\custom_radio.dll`, `mods\chainsaw.dll`, `mods\vi_body.dll`, `mods\car_wardrobe.dll`, and `mods\intimacy\packs\*` in the VODKA root) without touching `vodka.exe` or `vodka-launcher.exe`. Works seamlessly with **VODKA Launcher**, preserves all mods across VODKA's built-in updater, and shares raw mouse input non-invasively with VODKA's aiming thread.
 - **Supports extra drop-in DLL plugins** in `mods\*.dll` exporting `extern "C" fn bbc_mod_init(base: usize, tls_index: u32)`.
 
 ---
@@ -39,11 +40,11 @@ All BBC Mods and VISF are loaded via a **universal, version-independent DLL load
 3. **Install** tab, Step 1: Choose **LARP** or **VODKA** — BBC Mod Manager auto-detects nearby **LARP** (`bin\larp.exe`) and **VODKA** (`vodka.exe`) folders, remembers both separately, and lets you switch between them in 1 click (or click **Browse** to pick any folder). No launcher yet? Click **Get LARP** or **Get VODKA**.
    - On **LARP**, when a newer upstream release is out on **[larpcity/larp](https://github.com/larpcity/larp/releases)**, Step 1 shows an **Update to vX.Y.Z** button that updates LARP in place while keeping your mods, `mods.ini`, `options.ini`, `launch.ps1`, saves (`data\`), and shader cache (`cache\`) intact.
    - On **VODKA**, BBC Mod Manager auto-selects `vodka-launcher.exe` (changing the Play button to **Open VODKA**), auto-detects your GTA 6 `gameDir` from `launcher-config.json` for both the 1-click **Pester & Fappages UI Art Patcher** and **Mandy Areola Patcher**, and lets VODKA Launcher's own updater handle VODKA updates while keeping all BBC mods intact.
-4. Step 2: Click **Install**. The manager downloads the universal mod package (`bbc-mods-universal-*.zip`), verifies its SHA-256 checksum, and installs `xinput1_4.dll`, `bbc_mods.dll`, `custom_radio.dll`, `chainsaw.dll`, and VISF `.panim` animation packs into the right layout for LARP or VODKA automatically.
+4. Step 2: Click **Install**. The manager downloads the universal mod package (`bbc-mods-universal-*.zip`), verifies its SHA-256 checksum, and installs `xinput1_4.dll`, `bbc_mods.dll`, `custom_radio.dll`, `chainsaw.dll`, `vi_body.dll`, `car_wardrobe.dll`, and VISF `.panim` animation packs into the right layout for LARP or VODKA automatically.
 5. **Mods** tab: Toggle the mods you want and click **Play** (or **Open VODKA**). You can also toggle them live in-game under **Pause Menu → Mod Settings**.
 
 - **Automatic updates**: On launch, BBC Mod Manager checks `fxceless/bbc-mods` for newer mod packs (toggleable under **Settings → Updates → Auto-update mods**) and notifies you if a newer `BBC-Mod-Manager.exe` is out (1-click self-update).
-- **Undo anytime**: Click **Restore** on Step 4 to cleanly remove installed mod DLLs (`xinput1_4.dll`, `bbc_mods.dll`, `mods\custom_radio.dll`, `mods\chainsaw.dll`). Your `mods.ini`, `custom-radios\`, and launcher exe stay untouched.
+- **Undo anytime**: Click **Restore** on Step 4 to cleanly remove installed mod DLLs (`xinput1_4.dll`, `bbc_mods.dll`, `mods\custom_radio.dll`, `mods\chainsaw.dll`, `mods\vi_body.dll`, `mods\car_wardrobe.dll`). Your `mods.ini`, `custom-radios\`, and launcher exe stay untouched.
 - **Controls**: Mouse, keyboard (`↑`/`↓`/`←`/`→`, `Enter`, `Esc`, `Q`/`E` for tabs, `P` to play), or controller (D-pad / stick, `A`/`B`, `LB`/`RB`, `Start`).
 - **Requirements**: Windows 10 or 11 (WebView2 runtime, pre-installed on Windows 11). Needs no administrator rights and modifies nothing outside your launcher folder.
 
@@ -200,6 +201,9 @@ cargo build --release --manifest-path mods/custom-radio/Cargo.toml
 # 4. Chainsaw Weapon (WIP) plugin -> mods/chainsaw/target/release/chainsaw.dll
 cargo build --release --manifest-path mods/chainsaw/Cargo.toml
 
+# 5. Car Trunk Wardrobe plugin -> mods/car-wardrobe/target/release/car_wardrobe.dll
+cargo build --release --manifest-path mods/car-wardrobe/Cargo.toml
+
 # 5. Standalone Mandy Skin/Areola Texture Patcher -> tools/mandy-areola-patcher/target/release/Mandy-Areola-Patcher.exe
 cargo build --release --manifest-path tools/mandy-areola-patcher/Cargo.toml
 
@@ -219,6 +223,7 @@ python tools/make-release.py `
   --payload payload/target/release/bbc_mods.dll `
   --plugin mods/custom-radio/target/release/custom_radio.dll `
   --plugin mods/chainsaw/target/release/chainsaw.dll `
+  --plugin mods/car-wardrobe/target/release/car_wardrobe.dll `
   --radio-tools mods/custom-radio/tools `
   --intimacy-packs ../visf/packs `
   --patch-notes PATCH-NOTES.md `
@@ -245,6 +250,9 @@ custom_radio.on = 1
 ; Undress, Character Swap & Wardrobe
 undress.on = 1
 wardrobe.mv_tab = 1
+
+; Car Trunk Wardrobe
+car_wardrobe.enabled = 1
 
 ; Classic Mode
 classic_mode.free_combat = 1

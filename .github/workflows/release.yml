@@ -63,6 +63,12 @@ jobs:
           cargo test --lib --manifest-path mods/chainsaw/Cargo.toml
           cargo build --release --manifest-path mods/chainsaw/Cargo.toml
 
+      - name: Test & build Car Trunk Wardrobe plugin (car_wardrobe.dll)
+        shell: pwsh
+        run: |
+          cargo test --lib --manifest-path mods/car-wardrobe/Cargo.toml
+          cargo build --release --manifest-path mods/car-wardrobe/Cargo.toml
+
       - name: Test & build VI CBBE plugin & Preset Installer (vi_body.dll + VI-Body-Preset-Installer.exe)
         shell: pwsh
         run: |
@@ -101,6 +107,7 @@ jobs:
             --plugin "mods/custom-radio/target/release/custom_radio.dll" `
             --plugin "mods/chainsaw/target/release/chainsaw.dll" `
             --plugin "mods/vi-body/target/release/vi_body.dll" `
+            --plugin "mods/car-wardrobe/target/release/car_wardrobe.dll" `
             --radio-tools "mods/custom-radio/tools" `
             --intimacy-packs "mods/intimacy/packs" `
             --body-presets "mods/vi-body/starter-presets" `
@@ -123,6 +130,7 @@ jobs:
             --plugin "mods/custom-radio/target/release/custom_radio.dll" `
             --plugin "mods/chainsaw/target/release/chainsaw.dll" `
             --plugin "mods/vi-body/target/release/vi_body.dll" `
+            --plugin "mods/car-wardrobe/target/release/car_wardrobe.dll" `
             --radio-tools "mods/custom-radio/tools" `
             --intimacy-packs "mods/intimacy/packs" `
             --body-presets "mods/vi-body/starter-presets" `

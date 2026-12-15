@@ -1419,7 +1419,12 @@ fn detect_install(app: &App, layout: &Layout, cat: &Catalog) -> (Option<String>,
             return (Some("outdated".into()), Some("universal"), false);
         }
         // Built-in catalog (before online fetch): still verify bundled plugin DLLs & VISF packs exist on disk!
-        let bundled_plugins_present = ["mods/custom_radio.dll", "mods/chainsaw.dll", "mods/vi_body.dll"]
+        let bundled_plugins_present = [
+            "mods/custom_radio.dll",
+            "mods/chainsaw.dll",
+            "mods/vi_body.dll",
+            "mods/car_wardrobe.dll",
+        ]
             .iter()
             .all(|rel| layout.dir.join(rel).is_file());
         if !bundled_plugins_present {
@@ -2372,6 +2377,7 @@ fn restore_backup(layout: &Layout) -> Result<(), String> {
         layout.dir.join("mods").join("custom_radio.dll"),
         layout.dir.join("mods").join("chainsaw.dll"),
         layout.dir.join("mods").join("vi_body.dll"),
+        layout.dir.join("mods").join("car_wardrobe.dll"),
     ] {
         if dll.is_file() {
             fs::remove_file(&dll).map_err(|e| format!("Could not remove {}: {e}", dll.display()))?;
@@ -3798,6 +3804,7 @@ mod tests {
         assert!(c.mods.iter().any(|m| m.id == "classic-mode"));
         assert!(c.mods.iter().any(|m| m.id == "first-person"));
         assert!(c.mods.iter().any(|m| m.id == "chainsaw"));
+        assert!(c.mods.iter().any(|m| m.id == "car-wardrobe"));
     }
 
     #[test]
@@ -3838,6 +3845,8 @@ mod tests {
         z.write_all(b"CUSTOM_RADIO_PLUGIN").unwrap();
         z.start_file("bin/mods/chainsaw.dll", o).unwrap();
         z.write_all(b"CHAINSAW_PLUGIN").unwrap();
+        z.start_file("bin/mods/car_wardrobe.dll", o).unwrap();
+        z.write_all(b"CAR_WARDROBE_PLUGIN").unwrap();
         z.start_file("custom-radios/Edit-Radio-Stations.cmd", o).unwrap();
         z.write_all(b"@echo off\r\n").unwrap();
         z.start_file("custom-radios/stations.ini", o).unwrap();
@@ -3884,6 +3893,7 @@ mod tests {
         assert_eq!(fs::read(dir.join("bin").join("bbc_mods.dll")).unwrap(), b"PAYLOAD_V1");
         assert_eq!(fs::read(dir.join("bin").join("mods").join("custom_radio.dll")).unwrap(), b"CUSTOM_RADIO_PLUGIN");
         assert_eq!(fs::read(dir.join("bin").join("mods").join("chainsaw.dll")).unwrap(), b"CHAINSAW_PLUGIN");
+        assert_eq!(fs::read(dir.join("bin").join("mods").join("car_wardrobe.dll")).unwrap(), b"CAR_WARDROBE_PLUGIN");
         assert!(dir.join("custom-radios").join("Edit-Radio-Stations.cmd").is_file());
         // Existing user stations.ini must NOT be overwritten on install/update!
         assert_eq!(fs::read_to_string(dir.join("custom-radios").join("stations.ini")).unwrap(), "yeat\n");
@@ -3896,6 +3906,7 @@ mod tests {
         assert_eq!(fs::read(dir.join("bin").join("bbc_mods.dll")).unwrap(), b"PAYLOAD_V1");
         assert_eq!(fs::read(dir.join("bin").join("mods").join("custom_radio.dll")).unwrap(), b"CUSTOM_RADIO_PLUGIN");
         assert_eq!(fs::read(dir.join("bin").join("mods").join("chainsaw.dll")).unwrap(), b"CHAINSAW_PLUGIN");
+        assert_eq!(fs::read(dir.join("bin").join("mods").join("car_wardrobe.dll")).unwrap(), b"CAR_WARDROBE_PLUGIN");
         assert_eq!(fs::read_to_string(dir.join("mods.ini")).unwrap(), "custom_radio.on = 1\n");
         assert_eq!(fs::read_to_string(dir.join("custom-radios").join("stations.ini")).unwrap(), "yeat\n");
         assert_eq!(fs::read(dir.join("data").join("save.dat")).unwrap(), b"MY_SAVE");
@@ -3907,6 +3918,7 @@ mod tests {
         assert!(!dir.join("bin").join("bbc_mods.dll").exists());
         assert!(!dir.join("bin").join("mods").join("custom_radio.dll").exists());
         assert!(!dir.join("bin").join("mods").join("chainsaw.dll").exists());
+        assert!(!dir.join("bin").join("mods").join("car_wardrobe.dll").exists());
         assert!(dir.join("custom-radios").join("Edit-Radio-Stations.cmd").is_file());
         assert_eq!(fs::read_to_string(dir.join("custom-radios").join("stations.ini")).unwrap(), "yeat\n");
         fs::remove_dir_all(&dir).unwrap();
@@ -4346,6 +4358,7 @@ mod tests {
         assert_eq!(fs::read(dir.join("bbc_mods.dll")).unwrap(), b"PAYLOAD_VODKA");
         assert_eq!(fs::read(dir.join("mods").join("custom_radio.dll")).unwrap(), b"CUSTOM_RADIO_PLUGIN");
         assert_eq!(fs::read(dir.join("mods").join("chainsaw.dll")).unwrap(), b"CHAINSAW_PLUGIN");
+        assert_eq!(fs::read(dir.join("mods").join("car_wardrobe.dll")).unwrap(), b"CAR_WARDROBE_PLUGIN");
 
         write_switch(&l.ini(), "Classic Mode", "classic_mode.free_combat", true).unwrap();
         assert_eq!(read_switches(&l.ini()).get("classic_mode.free_combat"), Some(&true));
@@ -4356,6 +4369,7 @@ mod tests {
         assert!(!dir.join("bbc_mods.dll").exists());
         assert!(!dir.join("mods").join("custom_radio.dll").exists());
         assert!(!dir.join("mods").join("chainsaw.dll").exists());
+        assert!(!dir.join("mods").join("car_wardrobe.dll").exists());
         fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -4501,6 +4515,7 @@ mod tests {
         plugins.insert("mods/custom_radio.dll".into(), "aaaa".into());
         plugins.insert("mods/chainsaw.dll".into(), "bbbb".into());
         plugins.insert("mods/vi_body.dll".into(), "cccc".into());
+        plugins.insert("mods/car_wardrobe.dll".into(), "dddd".into());
         cat.universal = Some(UniversalPackage {
             file: "bbc-mods-universal-0.7.29.zip".into(),
             sha256: "0000".into(),

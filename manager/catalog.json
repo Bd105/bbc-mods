@@ -1,5 +1,5 @@
 {
-  "version": "0.7.34",
+  "version": "0.7.35",
   "base": "LARP & VODKA (Universal)",
   "package": null,
   "previous": [],
@@ -49,6 +49,23 @@
           "key": "wardrobe.mv_tab",
           "label": "Mandy & Vicki Wardrobe Tab",
           "help": "Adds a 'Mandy and Vicki' mix-and-match tab (33 outfits & pieces) to Lucia/Mandy/Vicki's safehouse wardrobe.",
+          "needs": null,
+          "default_on": true
+        }
+      ]
+    },
+    {
+      "id": "car-wardrobe",
+      "name": "Car Trunk Wardrobe",
+      "version": "1.0.0",
+      "tag": "WARDROBE",
+      "always_on": false,
+      "description": "Stand behind your Personal Vehicle OR the last vehicle you drove to get a native 3D floating 'Wardrobe' button prompt (works on Keyboard/Mouse, Xbox, and DualSense). Pressing it instantly opens GTA 6's real Safehouse Wardrobe right at the back of your car — with background catalog pre-warming so it opens immediately with zero wait, full savegame persistence, camera, color swatches, VI CBBE Body Studio + Naked Wardrobe support, and the Mandy & Vicki tab for both Jason and Lucia.",
+      "switches": [
+        {
+          "key": "car_wardrobe.enabled",
+          "label": "Car Trunk Wardrobe",
+          "help": "Show a native 3D Wardrobe prompt at the back of your Personal Vehicle or last-driven car to open GTA 6's Safehouse Wardrobe.",
           "needs": null,
           "default_on": true
         }

@@ -1,3 +1,21 @@
+## BBC Mods v0.7.35 + BBC Mod Manager v0.3.35 — Patch Notes
+
+### Car Trunk Wardrobe v1.0.0 (`mods/car_wardrobe.dll`) — **NEW Native Car Trunk Wardrobe**
+- **Native 3D Floating Trunk Button Prompt:**
+  - Stand behind your **Personal Vehicle** OR the **last vehicle you drove** (while stationary) to see GTA 6's native 3D floating **`Wardrobe`** prompt (`INPUT_CONTEXT_X` on `CWorldPromptManager`), positioned right alongside your vehicle's native trunk prompts and working seamlessly on **Keyboard/Mouse, Xbox, and DualSense**.
+- **Opens GTA 6's Real Safehouse Wardrobe Natively:**
+  - Pressing the prompt launches Rockstar's actual Safehouse Wardrobe controller (`08d17348:0x167c57` `IWardrobe::Open` on `5b5eeffe`'s live `type=0x1bff` singleton) right at the back of your car for both **Jason** and **Lucia** (including Character-Swapped **Mandy** & **Vicki**).
+  - Full native Safehouse Wardrobe UI, camera, color swatches, savegame persistence, **VI CBBE `BODY STUDIO`** (live 3D sliders & presets + **`OUTFITS → Naked`**), and the **`Mandy and Vicki`** tab all work out of the box.
+- **Instant Opening via Native Background Pre-Warming:**
+  - Mirrors Rockstar's safehouse preloader (`08d17348:0x855125`) by pre-calling `IWardrobe::RequestAssets(true)` and pre-loading the active protagonist's `type=0xd79` catalog in the background once settled in freeroam (GC-rooted via `AllocScriptObject`, keeping `m_ownsCatalog = 0` so it stays cached across opens and automatically refreshes when switching Jason ↔ Lucia) — making opening the trunk wardrobe instant instead of waiting ~5–10 seconds.
+- **Pause Menu → `Mod Settings` → `Car Trunk Wardrobe`:**
+  - Toggle `Car Trunk Wardrobe` on or off live in-game or in **BBC Mod Manager** (persisted via `car_wardrobe.enabled` in `mods.ini`).
+
+### BBC Mod Manager v0.3.35
+- Bundled **`mods/car_wardrobe.dll` (Car Trunk Wardrobe v1.0.0)** into the universal release package, auto-update detector, Restore DLL cleanup, and built-in catalog (`v0.7.35`).
+
+---
+
 ## BBC Mods v0.7.34 + BBC Mod Manager v0.3.34 — Patch Notes
 
 ### VISF — VI Sex Framework (WIP) v0.1.11 (`bbc_mods.dll`) — **[EXTREME WIP] Lucia Street Escort, Stripper Pole & Street Twerk**
