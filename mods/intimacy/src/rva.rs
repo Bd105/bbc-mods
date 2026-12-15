@@ -1254,6 +1254,28 @@ pub const MI_GENDER_FLAGS_OFF: usize = 0x294;
 pub const REQ_INFO_GENDER_FLAGS_OFF: usize = 0x2B;
 pub const PED_SPECIES_HUMAN: u32 = 0xF6A7_0676;
 
+/// Verified `ioPad` & `ioEffect` RVAs/offsets (`game_scarlett_master.exe` 1.0.2.1).
+/// NOTE: Chain the `.rdata` vtable slots (`RVA_PAD_UPDATE_SLOT` & `RVA_PAD_APPLY_SLOT`) rather
+/// than inline-detouring `RVA_PAD_APPLY` so plugins like `chainsaw.dll` still see pristine entry bytes.
+pub const RVA_PAD_UPDATE: usize = 0x007A_4150;
+pub const RVA_PAD_UPDATE_SLOT: usize = 0x065F_1CD0;
+pub const RVA_PAD_APPLY: usize = 0x00C1_6250;
+pub const RVA_PAD_APPLY_SLOT: usize = 0x065F_1CF0;
+pub const PAD_CONNECTED_OFF: usize = 0x28;
+pub const PAD_LEFT_TRIGGER_OFF: usize = 0x48;
+pub const PAD_RIGHT_TRIGGER_OFF: usize = 0x4C;
+pub const PAD_LEFT_STICK_X_OFF: usize = 0x498;
+pub const PAD_LEFT_STICK_Y_OFF: usize = 0x49C;
+pub const PAD_RIGHT_STICK_X_OFF: usize = 0x4A0;
+pub const PAD_RIGHT_STICK_Y_OFF: usize = 0x4A4;
+pub const PAD_BUTTONS_OFF: usize = 0x4A8;
+
+/// Verified in-image `.rdata` `ioEffect` vtables whose `vtable[1]` returns the effect kind (`2`, `3`, `5`, `8`).
+pub const RVA_EFFECT_VTBL_OFF: usize = 0x065F_0AD0;
+pub const RVA_EFFECT_VTBL_FEEDBACK: usize = 0x065F_0AF0;
+pub const RVA_EFFECT_VTBL_VIBRATION: usize = 0x065F_0B30;
+pub const RVA_EFFECT_VTBL_SLOPE: usize = 0x065F_0B90;
+
 #[inline]
 pub fn base() -> usize {
     BASE.load(Ordering::Acquire)

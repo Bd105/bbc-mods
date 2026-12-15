@@ -19,6 +19,7 @@
 mod audio;
 mod bootycall;
 mod camera;
+mod dualsense;
 mod escort;
 mod face;
 mod fappages;
@@ -27,6 +28,7 @@ mod flirt;
 mod furniture;
 mod furniture_catalog;
 mod gamepad;
+mod haptics;
 mod keybinds;
 mod mandy_sink;
 mod math;
@@ -90,6 +92,22 @@ static START_INSTANT: OnceLock<Instant> = OnceLock::new();
 static ENABLED: AtomicBool = AtomicBool::new(false);
 static AUTO_UNDRESS: AtomicBool = AtomicBool::new(true);
 static SCENE_TOASTS: AtomicBool = AtomicBool::new(true);
+const HAPTICS_NAMES: &[&str] = &["Off", "Subtle", "Medium", "Strong"];
+const HAPTICS_GAINS: &[f32] = &[0.0, 0.45, 0.80, 1.20];
+static DS_HAPTICS_CHOICE: AtomicUsize = AtomicUsize::new(2);
+static DS_TRIGGERS_ON: AtomicBool = AtomicBool::new(true);
+
+fn apply_haptics_setting() {
+    let idx = DS_HAPTICS_CHOICE
+        .load(Ordering::Acquire)
+        .min(HAPTICS_GAINS.len() - 1);
+    haptics::set_gain(HAPTICS_GAINS[idx]);
+}
+
+fn mute_dualsense_outputs() {
+    haptics::set_state(false, true, 1.0, 0.0, false);
+    dualsense::update_triggers(rva::base(), dualsense::IntimacyTriggerState::Off);
+}
 static PACKS: OnceLock<Mutex<Vec<AnimPack>>> = OnceLock::new();
 static SELECTED_PACK: AtomicUsize = AtomicUsize::new(0);
 static SELECTED_STAGE: AtomicUsize = AtomicUsize::new(0);
@@ -808,6 +826,8 @@ fn start_scene(
     }
 
     let now = now_ms();
+    haptics::ensure_started();
+    haptics::trigger_scene_start();
     audio::start_scene_audio(actor0, actor1, &stage_id, &stage_label, oral_mouth_open, oral_role, speed, now);
     face::start_scene(&stage_id, &stage_label, oral_mouth_open, oral_role, speed, now);
     DIAG_FOLLOWUP_AT_MS.store(now + 4500, Ordering::Relaxed);
@@ -1062,6 +1082,7 @@ fn switch_stage(delta: isize) {
         };
         scene_toast("INTIMACY", &toast_body, if crossed_pack { 4.5 } else { 3.5 });
         let now = now_ms();
+        haptics::trigger_stage_pulse();
         audio::update_stage(&stage_id, &label, oral_mouth_open, oral_role, speed, now);
         face::update_stage(&stage_id, &label, oral_mouth_open, oral_role, speed, now);
         if crossed_pack {
@@ -1078,6 +1099,7 @@ fn switch_stage(delta: isize) {
 
 fn stop_scene(reason: &str) {
     SCENE_ACTIVE.store(false, Ordering::Release);
+    mute_dualsense_outputs();
     let (was_active, was_from_mandy_sink, a0, a1) = {
         let Ok(mut s) = SESSION.lock() else { return };
         let a = s.active;
@@ -1272,6 +1294,7 @@ fn tick_frame() {
         if let Ok(mut keys) = KEYS.lock() {
             keys.clear();
         }
+        mute_dualsense_outputs();
         bootycall::tick_frame(false, false, false, false, false);
         strip_club::tick_frame(false, false, active);
         escort::tick_frame(false, false, active, false);
@@ -1663,12 +1686,14 @@ fn tick_frame() {
                 }
             }
         }
+        mute_dualsense_outputs();
         return;
     }
 
-    // Active scene controls (Keyboard + Mouse + XInput Controller — all customizable via intimacy-keys.ini).
+    // Active scene controls (Keyboard + Mouse + XInput / DualSense Controller — all customizable via intimacy-keys.ini).
     // Yield completely while the game's Pause Menu / Mod Settings is open so menu navigation never triggers scene binds.
     if game_paused {
+        mute_dualsense_outputs();
         return;
     }
     let mut wheel_consumed = false;
@@ -1974,6 +1999,38 @@ fn tick_frame() {
             );
         }
     }
+
+    // Drive DualSense USB HD Haptics & Adaptive Triggers synced to live scene state.
+    let (cur_speed, cur_pack_idx, cur_stage_idx) = SESSION
+        .lock()
+        .map(|s| (s.speed, s.pack_idx, s.stage_idx))
+        .unwrap_or((1.0, 0, 0));
+    let stage_total = packs()
+        .lock()
+        .ok()
+        .and_then(|g| g.get(cur_pack_idx).map(|p| p.stages.len().max(1)))
+        .unwrap_or(1);
+    let intensity = ((cur_stage_idx + 1) as f32 / stage_total as f32).clamp(0.25, 1.0);
+    let blending = skeleton::is_blending();
+    let orbit_zoom_active = camera::enabled()
+        && camera::mode() == camera::CamMode::Orbit
+        && pad.connected()
+        && !binds.any_action_mod_held(&pad)
+        && {
+            let (lt, rt) = pad.triggers();
+            lt > 0.05 || rt > 0.05
+        };
+    haptics::set_state(true, false, cur_speed, intensity, blending);
+    let trig_state = dualsense::classify_trigger_state(
+        true,
+        false,
+        DS_TRIGGERS_ON.load(Ordering::Acquire),
+        orbit_zoom_active,
+        blending,
+        cur_speed,
+        intensity,
+    );
+    dualsense::update_triggers(rva::base(), trig_state);
 }
 
 extern "C" fn hook_propagate_frame_with_tick(frame: usize) {
@@ -2091,7 +2148,7 @@ fn register_switches() {
         group: "Intimacy",
         key: "intimacy.scene_camera",
         label: "Scene Orbit & POV Camera",
-        help: "Allow F6 / LB+RB to cycle Free Orbit, Jason POV, Mandy POV, and Close-Up camera angles during scenes.",
+        help: "Allow F6 / L1+R1 / LB+RB to cycle Free Orbit, Jason POV, Mandy POV, and Close-Up camera angles during scenes.",
         get: camera::enabled,
         set: camera::set_enabled,
     });
@@ -2141,6 +2198,31 @@ fn register_switches() {
     });
     register_choice(Choice {
         group: "Intimacy",
+        key: "intimacy.ds_haptics",
+        label: "DualSense HD Haptics",
+        help: "Strength of 48 kHz DualSense USB voice-coil haptic feedback synced to scene rhythm and stage transitions.",
+        values: || HAPTICS_NAMES.iter().map(|&s| s.to_owned()).collect(),
+        get: || DS_HAPTICS_CHOICE.load(Ordering::Acquire),
+        set: |i| {
+            DS_HAPTICS_CHOICE.store(i.min(HAPTICS_NAMES.len() - 1), Ordering::Release);
+            apply_haptics_setting();
+        },
+    });
+    register(Switch {
+        group: "Intimacy",
+        key: "intimacy.ds_triggers",
+        label: "DualSense Adaptive Triggers",
+        help: "Drives L2/R2 adaptive trigger feedback during active Intimacy scenes on PlayStation DualSense controllers.",
+        get: || DS_TRIGGERS_ON.load(Ordering::Acquire),
+        set: |on| {
+            DS_TRIGGERS_ON.store(on, Ordering::Release);
+            if !on {
+                dualsense::update_triggers(rva::base(), dualsense::IntimacyTriggerState::Off);
+            }
+        },
+    });
+    register_choice(Choice {
+        group: "Intimacy",
         key: "intimacy.pack",
         label: "Animation Pack",
         help: "Choose which drop-in animation pack from mods/intimacy/packs/ plays when a scene starts.",
@@ -2185,10 +2267,10 @@ fn register_switches() {
         group: "Intimacy",
         key: "intimacy.controller_swap",
         label: "Controller Preset",
-        help: "Switch all VISF controller binds at once (Standard LB Actions / RB Move, Swapped RB Actions / LB Move, or Custom in BBC Mod Manager).",
+        help: "Switch all VISF controller binds at once (Standard L1/LB Actions & R1/RB Move, Swapped R1/RB Actions & L1/LB Move, or Custom in BBC Mod Manager). Supports Xbox and PlayStation DualSense.",
         values: || vec![
-            "Standard (LB Actions / RB Move)".to_owned(),
-            "Swapped (RB Actions / LB Move)".to_owned(),
+            "Standard (L1/LB Actions / R1/RB Move)".to_owned(),
+            "Swapped (R1/RB Actions / L1/LB Move)".to_owned(),
             "Custom (intimacy-keys.ini)".to_owned(),
         ],
         get: || match keybinds::current().detect_pad_preset() {
@@ -2835,17 +2917,21 @@ pub fn install(base: usize) {
     pester::register_labels();
     let pack_count = packs().lock().map(|g| g.len()).unwrap_or(0);
     mouse::start();
+    let (pad_ok, ds_trig_ok) = dualsense::install_pad_hooks(base);
     register_switches();
+    apply_haptics_setting();
     let _ = Duration::from_millis(0);
     let ini_display = bbc_mods::switches::resolved_ini_path()
         .map(|p| p.display().to_string())
         .unwrap_or_else(|| "<none>".into());
     tracing::info!(
-        "intimacy: {placed}/{total_hooks} hooks placed ({pack_count} animation pack(s) ready, enabled={}, phone={}, fappages={}, pester={}, ini={ini_display})",
+        "intimacy: {placed}/{total_hooks} hooks placed + pad={pad_ok} ds_trig={ds_trig_ok} ({pack_count} animation pack(s) ready, enabled={}, phone={}, fappages={}, pester={}, ds_haptics={}, ds_triggers={}, ini={ini_display})",
         is_enabled(),
         phone::enabled(),
         fappages::is_enabled(),
         pester::is_enabled(),
+        HAPTICS_NAMES[DS_HAPTICS_CHOICE.load(Ordering::Acquire)],
+        DS_TRIGGERS_ON.load(Ordering::Acquire),
     );
 }
 

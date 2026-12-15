@@ -105,24 +105,27 @@ impl PadState {
         m
     }
 
-    /// Polls controllers `0..4`, latches the first connected pad, and updates button edge state.
+    /// Polls XInput controllers `0..4`, falling back to the title's live `ioPad` (DualSense /
+    /// DualShock over HID) when no XInput pad is connected, and updates button edge state.
     pub fn poll(&mut self) {
         self.prev_mask = self.cur_mask;
-        let Some(f) = get_fn() else {
-            self.connected = false;
-            self.cur = XInputGamepad::default();
-            self.cur_mask = 0;
-            return;
-        };
-        for idx in 0..4u32 {
-            let mut st = XInputState::default();
-            let err = unsafe { f(idx, &mut st) };
-            if err == 0 {
-                self.cur = st.gamepad;
-                self.cur_mask = Self::compute_mask(&st.gamepad);
-                self.connected = true;
-                return;
+        if let Some(f) = get_fn() {
+            for idx in 0..4u32 {
+                let mut st = XInputState::default();
+                let err = unsafe { f(idx, &mut st) };
+                if err == 0 {
+                    self.cur = st.gamepad;
+                    self.cur_mask = Self::compute_mask(&st.gamepad);
+                    self.connected = true;
+                    return;
+                }
             }
+        }
+        if let Some(gp) = crate::dualsense::read_iopad_gamepad() {
+            self.cur = gp;
+            self.cur_mask = Self::compute_mask(&gp);
+            self.connected = true;
+            return;
         }
         self.connected = false;
         self.cur = XInputGamepad::default();

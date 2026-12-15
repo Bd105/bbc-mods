@@ -468,6 +468,15 @@ impl PadBind {
         }
     }
 
+    /// Dual PlayStation + Xbox label for Pause Menu / Mod Settings UI display.
+    pub fn format_display(self) -> String {
+        match (self.modifier, self.button) {
+            (_, 0) => "None".to_owned(),
+            (0, b) => pad_btn_to_display_name(b).to_owned(),
+            (m, b) => format!("{}+{}", pad_btn_to_display_name(m), pad_btn_to_display_name(b)),
+        }
+    }
+
     pub fn parse_ini(raw: &str) -> Option<Self> {
         let t = raw.trim();
         if t.is_empty() || t.eq_ignore_ascii_case("none") || t == "0" {
@@ -1663,12 +1672,12 @@ pub fn pad_choice_values(action: PadAction) -> Vec<String> {
         if is_prompt_action && pb == PadBind::NONE {
             "Game Prompt (Default)".to_owned()
         } else {
-            pb.format_ini()
+            pb.format_display()
         }
     };
     let mut vals: Vec<String> = opts.iter().map(|&pb| fmt(pb)).collect();
     if !opts.contains(&cur) {
-        vals.push(format!("Custom ({})", cur.format_ini()));
+        vals.push(format!("Custom ({})", cur.format_display()));
     }
     vals
 }
@@ -1716,6 +1725,23 @@ pub fn pad_btn_to_name(mask: u32) -> &'static str {
         }
     }
     "None"
+}
+
+pub fn pad_btn_to_display_name(mask: u32) -> &'static str {
+    match mask {
+        0 => "None",
+        gamepad::BTN_A => "Cross/A",
+        gamepad::BTN_B => "Circle/B",
+        gamepad::BTN_X => "Square/X",
+        gamepad::BTN_Y => "Triangle/Y",
+        gamepad::BTN_LB => "L1/LB",
+        gamepad::BTN_RB => "R1/RB",
+        gamepad::BTN_LT => "L2/LT",
+        gamepad::BTN_RT => "R2/RT",
+        gamepad::BTN_START => "Options/Start",
+        gamepad::BTN_BACK => "Create/Back",
+        _ => pad_btn_to_name(mask),
+    }
 }
 
 pub fn name_to_pad_btn(name: &str) -> Option<u32> {
@@ -2027,5 +2053,18 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn pad_bind_display_names_show_dualsense_and_xbox_while_ini_stays_canonical() {
+        let combo = PadBind::combo(gamepad::BTN_LB, gamepad::BTN_B);
+        assert_eq!(combo.format_display(), "L1/LB+Circle/B");
+        assert_eq!(combo.format_ini(), "LB+B");
+        assert_eq!(
+            PadBind::combo(gamepad::BTN_LT, gamepad::BTN_RT).format_display(),
+            "L2/LT+R2/RT"
+        );
+        assert_eq!(PadBind::single(gamepad::BTN_LTHUMB).format_display(), "L3");
+        assert_eq!(PadBind::NONE.format_display(), "None");
     }
 }
