@@ -14,11 +14,10 @@ use std::sync::{Mutex, OnceLock};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 
 use crate::anim::{self, SawAnimMode, SawPoseParams};
-use crate::audio;
-use crate::icon;
+use crate::{audio, dualsense, haptics, icon};
 use crate::math::{Vec3, closest_segment_to_vertical_capsule, joaat32, smoothstep};
 use crate::rva::{
-    ENT_KIND_OFF, GORE_BONE_HEAD, INPUT_ACCURATE_AIM, INPUT_AIM, INPUT_ATTACK, INPUT_ATTACK2,
+    BASE, ENT_KIND_OFF, GORE_BONE_HEAD, INPUT_ACCURATE_AIM, INPUT_AIM, INPUT_ATTACK, INPUT_ATTACK2,
     INPUT_MELEE_ATTACK, INPUT_MELEE_ATTACK_HEAVY, INPUT_MELEE_ATTACK_LIGHT, INPUT_MELEE_BLOCK,
     INPUT_MELEE_COUNTER, INPUT_MELEE_GRAPPLE, INPUT_MELEE_GRAPPLE_ATTACK, INPUT_THROW,
     INPUT_THROW_GRENADE, INPUT_WEAPON_SPECIAL, INPUT_WEAPON_SPECIAL_TWO, LIMB_BIT_HEAD,
@@ -175,11 +174,14 @@ pub static ENABLED: AtomicBool = AtomicBool::new(true);
 pub static AUTO_GRANT: AtomicBool = AtomicBool::new(true);
 pub static GORE_VFX_ON: AtomicBool = AtomicBool::new(true);
 pub static RUMBLE_ON: AtomicBool = AtomicBool::new(true);
+pub static DS_HAPTICS_CHOICE: AtomicUsize = AtomicUsize::new(2); // 0=Off, 1=Low, 2=Medium, 3=High
+pub static DS_TRIGGERS_ON: AtomicBool = AtomicBool::new(true);
 pub static VOLUME_CHOICE: AtomicUsize = AtomicUsize::new(2); // 0=Off, 1=Low, 2=Medium, 3=High
 pub static SLOT_CHOICE: AtomicUsize = AtomicUsize::new(0); // 0=Standalone (Sledgehammer spec, keeps Knife!), 1=Machete, 2=Cleaver, 3=Crowbar, 4=Knife (Legacy)
 pub static WEDGE_CHOICE: AtomicUsize = AtomicUsize::new(0); // 0=Melee Wedge (Default), 1=Longarm Wedge
 pub static EQUIP_NOW_REQ: AtomicBool = AtomicBool::new(false);
 
+pub const HAPTICS_NAMES: &[&str] = &["Off", "Low", "Medium", "High"];
 pub const VOLUME_NAMES: &[&str] = &["Off", "Low", "Medium", "High"];
 pub const SLOT_NAMES: &[&str] = &[
     "Standalone (Default)",
@@ -423,6 +425,22 @@ pub fn apply_volume_setting() {
     audio::set_volume(v);
 }
 
+pub fn apply_haptics_setting() {
+    let g = match DS_HAPTICS_CHOICE.load(Ordering::Acquire) {
+        0 => 0.0,
+        1 => 0.45,
+        2 => 0.80,
+        _ => 1.15,
+    };
+    haptics::set_gain(g);
+}
+
+pub fn on_ds_triggers_changed() {
+    if !DS_TRIGGERS_ON.load(Ordering::Acquire) {
+        dualsense::release_triggers(BASE.load(Ordering::Acquire));
+    }
+}
+
 /// Lock-free hot-path check used by `CLocalizedText::Resolve` (`0x00C3_F3E0`) so Scaleform /
 /// `fwui` / Weapon Wheel renders `"Chainsaw"` instead of `"Machete"` / `"Sledgehammer"`.
 #[inline]
@@ -461,6 +479,8 @@ pub fn shutdown_active() {
     restore_weapon_permanent_flag();
     anim::stop_all();
     audio::set_state(false, true, 0.0, 0);
+    haptics::set_state(false, true, 0.0, 0, 0.0);
+    dualsense::release_triggers(BASE.load(Ordering::Acquire));
 }
 
 pub fn invalidate_wheel_config() {
@@ -494,6 +514,8 @@ fn teardown_equipped(rt: &mut ChainsawRuntime) {
     rt.ped_hits.clear();
     anim::stop_all();
     audio::set_state(false, false, 0.0, 0);
+    haptics::set_state(false, false, 0.0, 0, 0.0);
+    dualsense::release_triggers(BASE.load(Ordering::Acquire));
 }
 
 /// Finds the victim's live limb/head bone closest to the chainsaw blade contact point.
@@ -594,6 +616,8 @@ pub fn tick_script_thread() -> bool {
 
     if is_game_paused() {
         audio::set_state(rt.equipped, true, 0.0, 0);
+        haptics::set_state(rt.equipped, true, 0.0, 0, 0.0);
+        dualsense::release_triggers(BASE.load(Ordering::Acquire));
         return true;
     }
 
@@ -711,7 +735,9 @@ pub fn tick_script_thread() -> bool {
         rt.was_crouching = false;
         rt.ped_hits.clear();
         apply_volume_setting();
+        apply_haptics_setting();
         audio::trigger_pull_start();
+        haptics::trigger_pull_start();
         tracing::info!(
             "chainsaw: EQUIPPED via native Weapon Wheel (slot='{}', model_ready={model_ready})",
             slot.orig_name
@@ -739,6 +765,15 @@ pub fn tick_script_thread() -> bool {
             rt.cobj_interior_loc = ped_int;
         }
     }
+
+    // Sample the attack & aim the game already mapped (DualSense/DualShock R2/L2, Xbox RT/LT, or mouse)
+    // before the disables below zero them for the knife swing.
+    let presample_atk = get_control_normal(0, INPUT_ATTACK)
+        .max(get_control_normal(0, INPUT_ATTACK2))
+        .max(get_control_normal(0, INPUT_MELEE_ATTACK))
+        .max(get_control_normal(0, INPUT_MELEE_ATTACK_LIGHT))
+        .max(get_control_normal(0, INPUT_MELEE_ATTACK_HEAVY));
+    let presample_aim = get_control_normal(0, INPUT_AIM).max(get_control_normal(0, INPUT_ACCURATE_AIM));
 
     // 3. Hard-block ALL vanilla Machete/Knife firing, aim-throw (`RT Throw`), and melee actions
     //    directly via GTA 6's internal `CControl` disable helper (`0x0198_C900`) so it works cleanly
@@ -769,16 +804,21 @@ pub fn tick_script_thread() -> bool {
         disable_control_direct(0, ctrl, false);
     }
 
-    // Read real analog RT/LT/B + LMB/RMB directly via XInput/Win32 AND via GTA 6's CControl!
+    // Read real analog RT/LT/B + LMB/RMB via XInput/Win32, GTA 6's CControl, and DualSense/DualShock `ioPad`.
     let (pad_conn, direct_atk, direct_aim) = poll_direct_pad_and_mouse(now);
+    let (ps_pad, ps_r2, ps_l2) = dualsense::read_triggers();
     let poll_game = |ctrl: u32| -> f32 {
         get_disabled_control_normal(0, ctrl).max(get_control_normal(0, ctrl))
     };
     let game_atk = poll_game(INPUT_ATTACK)
         .max(poll_game(INPUT_MELEE_ATTACK))
         .max(poll_game(INPUT_MELEE_ATTACK_LIGHT))
-        .max(poll_game(INPUT_MELEE_ATTACK_HEAVY));
-    let game_aim = poll_game(INPUT_AIM);
+        .max(poll_game(INPUT_MELEE_ATTACK_HEAVY))
+        .max(presample_atk)
+        .max(ps_r2);
+    let game_aim = poll_game(INPUT_AIM)
+        .max(presample_aim)
+        .max(ps_l2);
     let raw_attack = direct_atk.max(game_atk);
     let raw_aim = direct_aim.max(game_aim);
 
@@ -786,8 +826,9 @@ pub fn tick_script_thread() -> bool {
     if now.saturating_sub(rt.last_hb_ms) >= 3_000 {
         rt.last_hb_ms = now;
         tracing::info!(
-            "chainsaw[hb]: ticks={} pad_conn={pad_conn} direct_atk={direct_atk:.2} game_atk={game_atk:.2} thr={:.2} direct_aim={direct_aim:.2}",
+            "chainsaw[hb]: ticks={} pad_conn={pad_conn} ps_pad={ps_pad} ps_r2={ps_r2:.2} ps_l2={ps_l2:.2} ds_usb={} direct_atk={direct_atk:.2} game_atk={game_atk:.2} thr={:.2} direct_aim={direct_aim:.2}",
             rt.equipped_ticks,
+            haptics::is_usb_connected(),
             rt.throttle_smooth
         );
     }
@@ -1360,6 +1401,7 @@ pub fn tick_script_thread() -> bool {
 
                     let severed_now = to_sever_len > 0;
                     if severed_now {
+                        haptics::trigger_sever_kick();
                         let bits = &to_sever[..to_sever_len];
                         let ok = execute_dismemberment(victim, ped, bits, imp, spin);
                         for &b in bits {
@@ -1444,8 +1486,9 @@ pub fn tick_script_thread() -> bool {
         }
     }
 
-    // 6. Controller haptic rumble
-    if RUMBLE_ON.load(Ordering::Acquire) && now.saturating_sub(rt.last_rumble_ms) >= 70 {
+    // 6. Controller rumble + DualSense USB HD Haptics + DualSense Adaptive Triggers
+    let ds_usb = haptics::is_usb_connected() && DS_HAPTICS_CHOICE.load(Ordering::Acquire) > 0;
+    if RUMBLE_ON.load(Ordering::Acquire) && !ds_usb && now.saturating_sub(rt.last_rumble_ms) >= 70 {
         let intensity = if in_pull_start {
             65
         } else if contact_mode != 0 {
@@ -1460,6 +1503,21 @@ pub fn tick_script_thread() -> bool {
             set_pad_shake(0, 85, intensity);
         }
     }
+
+    let wide_sweep = matches!(anim_mode, SawAnimMode::WideSweep);
+    let sweep_pan = if wide_sweep { rt.sweep_phase.sin() } else { 0.0 };
+    haptics::set_state(true, false, rt.throttle_smooth, contact_mode, sweep_pan);
+    dualsense::update_triggers(
+        BASE.load(Ordering::Acquire),
+        dualsense::classify_trigger_state(
+            true,
+            DS_TRIGGERS_ON.load(Ordering::Acquire),
+            in_pull_start,
+            rt.throttle_smooth,
+            contact_mode,
+            wide_sweep,
+        ),
+    );
 
     // 7. Push real-time RPM + contact load to the 48 kHz 2-stroke audio synthesizer thread
     audio::set_state(true, false, rt.throttle_smooth, contact_mode);
