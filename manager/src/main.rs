@@ -1379,6 +1379,11 @@ const BUNDLED_INTIMACY_PACKS: &[&str] = &[
     "public_wall",
     "car_front",
     "car_rear",
+    "lucia_femdom_riding",
+    "lucia_furniture_pleasure",
+    "lucia_pleasure_bed",
+    "lucia_table_pleasure",
+    "lucia_wall_pleasure",
 ];
 
 /// Verifies that all bundled VISF `.panim` animation packs are actually extracted in `<home>\mods\intimacy\packs\`.
@@ -1411,9 +1416,15 @@ fn detect_install(app: &App, layout: &Layout, cat: &Catalog) -> (Option<String>,
             if let Some(prev) = u.previous.iter().find(|k| k.exe_sha256.eq_ignore_ascii_case(ph)) {
                 return (Some(prev.version.clone()), Some("universal"), false);
             }
-            return (Some("custom".into()), Some("universal"), false);
+            return (Some("outdated".into()), Some("universal"), false);
         }
-        // Universal DLLs installed manually before catalog listed them: still flag if VISF packs are missing.
+        // Built-in catalog (before online fetch): still verify bundled plugin DLLs & VISF packs exist on disk!
+        let bundled_plugins_present = ["mods/custom_radio.dll", "mods/chainsaw.dll", "mods/vi_body.dll"]
+            .iter()
+            .all(|rel| layout.dir.join(rel).is_file());
+        if !bundled_plugins_present {
+            return (Some("outdated".into()), Some("universal"), false);
+        }
         if !packs_ok {
             return (Some(format!("{} (missing animation packs)", cat.version)), Some("universal"), false);
         }
@@ -2360,6 +2371,7 @@ fn restore_backup(layout: &Layout) -> Result<(), String> {
         layout.payload_dll(),
         layout.dir.join("mods").join("custom_radio.dll"),
         layout.dir.join("mods").join("chainsaw.dll"),
+        layout.dir.join("mods").join("vi_body.dll"),
     ] {
         if dll.is_file() {
             fs::remove_file(&dll).map_err(|e| format!("Could not remove {}: {e}", dll.display()))?;
@@ -4451,5 +4463,58 @@ mod tests {
         );
 
         fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn detect_install_flags_outdated_payload_or_missing_vi_body_for_auto_update() {
+        let dir = std::env::temp_dir().join(format!("bbc-mm-detect-outdated-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("mods")).unwrap();
+        fs::write(dir.join("vodka.exe"), b"VODKA").unwrap();
+        fs::write(dir.join("xinput1_4.dll"), b"OLD_LOADER").unwrap();
+        fs::write(dir.join("bbc_mods.dll"), b"OLD_PAYLOAD_0710").unwrap();
+        fs::write(dir.join("mods").join("custom_radio.dll"), b"OLD_RADIO").unwrap();
+        // Deliberately omit `mods/vi_body.dll` and `mods/chainsaw.dll` (matching an older v0.7.10 install).
+
+        let layout = find_layout(&dir).unwrap();
+        let mut cat = built_in_catalog();
+
+        // 1) Even with built-in catalog (`universal = None`), missing `vi_body.dll` must NEVER claim up_to_date!
+        let app = App {
+            config: Mutex::new(Config::default()),
+            catalog: Mutex::new((cat.clone(), "built-in")),
+            larp_release: Mutex::new(None),
+            hashes: Mutex::new(HashMap::new()),
+            compiled_mods: Mutex::new(HashMap::new()),
+            mandy_patch: Mutex::new(None),
+            pester_patch: Mutex::new(None),
+            busy: Mutex::new(false),
+        };
+        let (inst_bi, mode_bi, ok_bi) = detect_install(&app, &layout, &cat);
+        assert_eq!(inst_bi.as_deref(), Some("outdated"));
+        assert_eq!(mode_bi, Some("universal"));
+        assert!(!ok_bi);
+
+        // 2) With online `universal` catalog (where `previous` is empty), outdated DLLs must return
+        //    `"outdated"` (not `"custom"`) with `up_to_date = false` so auto-update replaces them!
+        let mut plugins = BTreeMap::new();
+        plugins.insert("mods/custom_radio.dll".into(), "aaaa".into());
+        plugins.insert("mods/chainsaw.dll".into(), "bbbb".into());
+        plugins.insert("mods/vi_body.dll".into(), "cccc".into());
+        cat.universal = Some(UniversalPackage {
+            file: "bbc-mods-universal-0.7.29.zip".into(),
+            sha256: "0000".into(),
+            size: 1234,
+            loader_sha256: "1111".into(),
+            payload_sha256: "2222".into(),
+            plugins,
+            previous: Vec::new(),
+        });
+        let (inst_on, mode_on, ok_on) = detect_install(&app, &layout, &cat);
+        assert_eq!(inst_on.as_deref(), Some("outdated"));
+        assert_eq!(mode_on, Some("universal"));
+        assert!(!ok_on);
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }

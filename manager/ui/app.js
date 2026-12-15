@@ -445,6 +445,14 @@ function renderMods() {
     u.onclick = updateManager;
     notice.append(el("span", null, `BBC Mod Manager v${S.catalog.manager.version} is available.`), u);
     notice.hidden = false;
+  } else if (S.installed && !S.up_to_date && !S.running && (!S.launcher || S.launcher.ok)) {
+    const u = el("button", null, `Update Mods to v${S.catalog.version}`);
+    u.onclick = install;
+    notice.append(
+      el("span", null, `Your installed mod files are outdated (missing newer mods/fixes). Update to v${S.catalog.version}:`),
+      u
+    );
+    notice.hidden = false;
   } else if (S.running) {
     notice.append(el("span", null, "The game is running. Change mods in the pause menu › Mod Settings, or close the game to change them here."));
     notice.hidden = false;
@@ -947,10 +955,11 @@ function renderInstall() {
   else if (S.legacy_compiled_exe) { st.textContent = "Older compiled-in modded larp.exe is still in bin\\ — click Install/Update (restores backup) or Install Stock LARP in Step 1 so Custom Radio loads."; st.className = "state warn"; btn = "Update"; }
   else if (S.installed && S.up_to_date) { st.textContent = `Installed: v${S.installed}${modeLabel}. You're all set.`; st.className = "state ok"; btn = "Reinstall"; }
   else if (S.installed === "mismatch") { st.textContent = "Installed mod exe does not match this LARP version. Update or install universal mod support."; st.className = "state warn"; btn = "Update"; }
+  else if (S.installed === "outdated" || S.installed === "custom") { st.textContent = `Outdated mod files installed${modeLabel}. Update to v${S.catalog.version} to get all latest mods & fixes.`; st.className = "state warn"; btn = "Update"; }
   else if (S.installed) { st.textContent = `v${S.installed}${modeLabel} installed. v${S.catalog.version} is out.`; st.className = "state warn"; btn = "Update"; }
   else if (S.backup) { st.textContent = "Not installed: the launcher exe in place is stock (or changed by a launcher update)."; st.className = "state warn"; }
   else { st.textContent = "Not installed."; st.className = "state"; }
-  $("step2").classList.toggle("done", !!S.installed);
+  $("step2").classList.toggle("done", !!S.installed && !!S.up_to_date);
   $("btn-install").textContent = btn;
   $("btn-install").disabled = !S.root || busy || S.running || blocked;
   // Local .zip manual install link is shown once a valid folder is picked (works offline / custom builds).
@@ -1050,7 +1059,12 @@ function renderSettings() {
   } else if (n.idx[0] === 2) {
     const kv = el("div", "kv"); kv.append(el("b", null, "Mod list"), el("span", null, S.catalog_source === "online" ? "Online: newest release (fxceless/bbc-mods)" : "Built in (not checked online yet)"));
     const kv2 = el("div", "kv"); kv2.append(el("b", null, "Newest mod pack"), el("span", null, "v" + S.catalog.version + (S.catalog.universal ? " (Universal DLL)" : S.catalog.package ? "" : " (no download yet)")));
-    const kv3 = el("div", "kv"); kv3.append(el("b", null, "Installed mods"), el("span", null, S.installed ? `v${S.installed} (${S.install_mode || "legacy"})` : "No"));
+    const instText = !S.installed
+      ? "No"
+      : (S.installed === "outdated" || S.installed === "custom")
+        ? `Outdated (${S.install_mode || "universal"}) → v${S.catalog.version} available`
+        : `v${S.installed} (${S.install_mode || "legacy"})`;
+    const kv3 = el("div", "kv"); kv3.append(el("b", null, "Installed mods"), el("span", null, instText));
     const isVodkaUpd = S.launcher && S.launcher.family === "VODKA";
     const kv4 = el("div", "kv");
     if (isVodkaUpd) {
@@ -1069,6 +1083,9 @@ function renderSettings() {
       "When on, automatically downloads and installs newer mod packs from fxceless/bbc-mods on launch."
     );
     addButton(box, "Check for updates", checkUpdates, "Checks fxceless/bbc-mods and larpcity/larp for newer releases.");
+    if (S.installed && !S.up_to_date && !S.running && (!S.launcher || S.launcher.ok)) {
+      addButton(box, `Update Mods to v${S.catalog.version}`, install, "Downloads and installs the newest mod DLLs and packs into your launcher folder.");
+    }
     if (S.manager_update_available && S.catalog.manager) {
       addButton(box, `Update Manager to v${S.catalog.manager.version}`, updateManager, "Downloads and replaces BBC Mod Manager, then restarts.");
     }
@@ -1633,7 +1650,6 @@ async function updateManager() {
 
 async function autoUpdateModsIfReady() {
   if (busy || !S || !S.auto_update_mods || !S.root || !S.installed || S.up_to_date || S.running) return;
-  if (S.installed === "custom") return;
   if (S.catalog_source !== "online") return;
   if (S.launcher && !S.launcher.ok) return;
   setBusy(true);
@@ -1642,7 +1658,7 @@ async function autoUpdateModsIfReady() {
     S = await call("install_online");
     banner(`Mods auto-updated to v${S.catalog.version}`, "Latest mods from fxceless/bbc-mods are ready.");
   } catch {
-    toast("Auto-update failed — you can retry on the Install tab.");
+    toast("Auto-update failed — click Update Mods to retry.");
   } finally {
     progress(false);
     setBusy(false);
@@ -1652,10 +1668,12 @@ async function autoUpdateModsIfReady() {
 async function checkUpdates() {
   try {
     S = await call("refresh_catalog");
-    if (S.installed && S.installed !== "custom" && !S.up_to_date && S.auto_update_mods && !S.running && (!S.launcher || S.launcher.ok)) {
+    if (S.installed && !S.up_to_date && S.auto_update_mods && !S.running && (!S.launcher || S.launcher.ok)) {
       await autoUpdateModsIfReady();
+    } else if (S.installed && !S.up_to_date) {
+      toast(`v${S.catalog.version} is out — click Update Mods to install the latest DLLs.`, true);
     } else {
-      toast(S.installed && !S.up_to_date ? `v${S.catalog.version} is out: update it on the Install tab.` : "Mod list is up to date.", true);
+      toast("Mods are up to date.", true);
     }
   } catch { /* toast shown */ }
   render();

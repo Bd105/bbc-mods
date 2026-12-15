@@ -1,3 +1,15 @@
+## BBC Mods v0.7.29 + BBC Mod Manager v0.3.29 — Patch Notes
+
+### BBC Mod Manager v0.3.29 (Mod Auto-Update Fix)
+- **Fixed Mod Updates Silently Skipping Outdated Installs (Fixes Body Studio / Chainsaw Missing After Updating):**
+  - Previously, `detect_install()` labeled every older universal BBC Mods install (`v0.7.10`, `v0.7.26`, `v0.7.27`, etc.) as `"custom"` (because `universal.previous` was empty), causing `autoUpdateModsIfReady()` and **Check for updates** to silently skip updating the actual DLLs (`bbc_mods.dll`, `mods/vi_body.dll`, `mods/chainsaw.dll`, `mods/custom_radio.dll`) after updating BBC Mod Manager.
+  - `detect_install()` now reports outdated universal DLLs or missing bundled plugins (`vi_body.dll`, `chainsaw.dll`, `custom_radio.dll`, and all 14 VISF `.panim` packs including the 5 Lucia packs) as `"outdated"` (`up_to_date = false`) even before the online catalog loads.
+  - Auto-update on launch and **Check for updates** now actually download and install the latest mod DLLs onto outdated universal installs when **Auto-update mods** is On.
+  - Added a prominent **1-click `"Update Mods to vX.Y.Z"`** banner directly on the **Mods** tab (and on **Settings → Updates**) whenever installed DLLs are behind the latest release, and fixed Step 2 on the **Install** tab so it no longer shows a green checkmark while outdated.
+  - Added `mods/vi_body.dll` to **Restore** DLL cleanup.
+
+---
+
 ## BBC Mods v0.7.28 + BBC Mod Manager v0.3.28 — Patch Notes
 
 ### Undress, Character Swap & Wardrobe v1.0.3 (`bbc_mods.dll`)
