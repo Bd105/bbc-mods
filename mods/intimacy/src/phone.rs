@@ -939,8 +939,7 @@ fn open_jason_lucia_chat(from_contacts: bool) {
     sync_chat_header_props(false, true);
     if from_contacts {
         let ok = request_cellphone_transition(TRANS_TO_APP_TEXT_MESSENGER);
-        PENDING_TRANSITION_AT_MS.store(crate::now_ms().saturating_add(160), Ordering::Release);
-        PENDING_TRANSITION_HASH.store(TRANS_TO_TEXT_MESSENGER_CHATROOM, Ordering::Release);
+        queue_deferred_transition(TRANS_TO_TEXT_MESSENGER_CHATROOM, 0, 160);
         tracing::info!(
             "intimacy/phone: Jason selected Lucia in Contacts -> transitioning to WhatUp! chatroom (step1_ok={ok})"
         );
@@ -993,8 +992,7 @@ fn reset_chat_for_save_switch() {
     MANDY_CHAT_OPEN.store(false, Ordering::Release);
     ENTERED_CHAT_FROM_CONTACTS.store(false, Ordering::Release);
     LAST_FOCUSED_OBJ_ID.store(0, Ordering::Release);
-    PENDING_TRANSITION_HASH.store(0, Ordering::Release);
-    PENDING_TRANSITION2_HASH.store(0, Ordering::Release);
+    clear_deferred_transitions();
     PENDING_CHAT_REFRESH.store(false, Ordering::Release);
     unsafe {
         let root = &mut *ROOT_DATA.get();
