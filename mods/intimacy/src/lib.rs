@@ -38,6 +38,7 @@ mod phone;
 mod prompt;
 mod rva;
 mod skeleton;
+mod strip_club;
 mod undress;
 
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, AtomicUsize, Ordering};
@@ -65,7 +66,8 @@ use crate::rva::{
     ENTRY_SMH_BUILD_SIM_DISPATCH, ENTRY_SMH_UPDATE_BBOX, ENTRY_STOP_LIVE_SPEECH,
     ENTRY_UI_DATAMODEL_PATH_CANONICALIZE, ENTRY_UI_DATAMODEL_PUSH_PROP, ENTRY_UI_EVENT_BUS_DISPATCH,
     ENTRY_UI_ITEM_CREATOR_COLL_CHANGED, ENTRY_UI_ITEM_CREATOR_FULL_REFRESH, ENTRY_UI_OBJ_TEMPLATE_FULL_REFRESH,
-    ENTRY_UI_SCRIPT_EVENT_PUSH, ENTRY_UNLOCK,
+    ENTRY_UI_SCRIPT_EVENT_PUSH, ENTRY_UNLOCK, ENTRY_IS_JUMP_OR_CLIMB_BLOCKED,
+    ENTRY_IS_POS_IN_RESTRICTED_CLIMB_ZONE, ENTRY_PROCESS_PED_BLOCKING_PUSH_OUT,
     RIP_REL_EVERY_FRAME_STREAM, RVA_AI_TASK_UPDATE, RVA_ANIM_DIR_UPDATE_MOTION, RVA_ANIM_SCENE_ENTITY_STAGE,
     RVA_ANIM_SCENE_EVENTS_STAGE, RVA_ANIM_SCENE_MGR_UPDATE, RVA_ANIM_SCENE_UPDATE_STAGE, RVA_AUD_SPEECH_PLAY,
     RVA_AUDIO_UNPAUSE, RVA_CAN_PED_BE_DELETED, RVA_COMPUTE_SPEECH_TIMER_ID, RVA_CONV_DIR_UPDATE,
@@ -78,7 +80,8 @@ use crate::rva::{
     RVA_SECMO_INIT_NODE_FLAGS, RVA_SECMO_SYNC_NODE_FLAGS, RVA_SMH_BUILD_SIM_DISPATCH, RVA_SMH_UPDATE_BBOX,
     RVA_STOP_LIVE_SPEECH, RVA_UI_DATAMODEL_PATH_CANONICALIZE, RVA_UI_DATAMODEL_PUSH_PROP, RVA_UI_EVENT_BUS_DISPATCH,
     RVA_UI_ITEM_CREATOR_COLL_CHANGED, RVA_UI_ITEM_CREATOR_FULL_REFRESH, RVA_UI_OBJ_TEMPLATE_FULL_REFRESH,
-    RVA_UI_SCRIPT_EVENT_PUSH, RVA_UNLOCK,
+    RVA_UI_SCRIPT_EVENT_PUSH, RVA_UNLOCK, RVA_IS_JUMP_OR_CLIMB_BLOCKED,
+    RVA_IS_POS_IN_RESTRICTED_CLIMB_ZONE, RVA_PROCESS_PED_BLOCKING_PUSH_OUT,
     entity_world_pos, entity_yaw, find_mandy_near, find_nearest_ped, is_mandy_ped, is_ped_live, local_player_ped,
     verify_all_entries,
 };
@@ -185,6 +188,7 @@ struct SceneSession {
     anchor_filter: Option<&'static str>,
     car_exit: Option<((Vec3, f32), (Vec3, f32))>,
     locked_vehicle: Option<usize>,
+    car_constraint: Option<furniture::CarSceneConstraint>,
     actor0: usize,
     actor1: usize,
     anchor: Vec3,
@@ -203,6 +207,7 @@ static SESSION: Mutex<SceneSession> = Mutex::new(SceneSession {
     anchor_filter: None,
     car_exit: None,
     locked_vehicle: None,
+    car_constraint: None,
     actor0: 0,
     actor1: 0,
     anchor: Vec3::ZERO,
@@ -577,6 +582,7 @@ fn step_stage_across_packs(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn start_scene(
     actor0: usize,
     actor1: usize,
@@ -588,6 +594,7 @@ fn start_scene(
     anchor_filter: Option<&'static str>,
     car_exit: Option<((Vec3, f32), (Vec3, f32))>,
     lock_veh: Option<usize>,
+    car_constraint: Option<furniture::CarSceneConstraint>,
 ) -> bool {
     let preferred_pack = SELECTED_PACK.load(Ordering::Relaxed);
     let manual_pack = PACK_MANUALLY_SELECTED.load(Ordering::Relaxed);
@@ -677,6 +684,7 @@ fn start_scene(
         penis_bend_deg,
         oral_mouth_open,
         oral_role,
+        car_constraint,
         false,
     ) {
         tracing::warn!("intimacy: failed to bind skeletons for actor0={actor0:#x}, actor1={actor1:#x}");
@@ -786,6 +794,7 @@ fn start_scene(
             anchor_filter,
             car_exit,
             locked_vehicle: lock_veh,
+            car_constraint,
             actor0,
             actor1,
             anchor,
@@ -867,6 +876,7 @@ fn switch_pack() {
         anchor_filter,
         car_exit,
         locked_vehicle,
+        car_constraint,
         cur_pack,
     ) = {
         let Ok(s) = SESSION.lock() else { return };
@@ -884,6 +894,7 @@ fn switch_pack() {
             s.anchor_filter,
             s.car_exit,
             s.locked_vehicle,
+            s.car_constraint,
             s.pack_idx,
         )
     };
@@ -915,11 +926,23 @@ fn switch_pack() {
         anchor_filter,
         car_exit,
         locked_vehicle,
+        car_constraint,
     );
 }
 
 fn switch_stage(delta: isize) {
-    let (actor0, actor1, anchor, anchor_yaw, pack_idx, cur_stage, cur_strip, bikini_mode, anchor_filter) = {
+    let (
+        actor0,
+        actor1,
+        anchor,
+        anchor_yaw,
+        pack_idx,
+        cur_stage,
+        cur_strip,
+        bikini_mode,
+        anchor_filter,
+        car_constraint,
+    ) = {
         let Ok(s) = SESSION.lock() else { return };
         if !s.active {
             return;
@@ -934,6 +957,7 @@ fn switch_stage(delta: isize) {
             s.strip_level,
             s.bikini_mode,
             s.anchor_filter,
+            s.car_constraint,
         )
     };
 
@@ -996,6 +1020,7 @@ fn switch_stage(delta: isize) {
         penis_bend_deg,
         oral_mouth_open,
         oral_role,
+        car_constraint,
         true,
     ) {
         let crossed_pack = new_pack_idx != pack_idx;
@@ -1064,6 +1089,7 @@ fn stop_scene(reason: &str) {
         s.anchor_filter = None;
         s.car_exit = None;
         s.locked_vehicle = None;
+        s.car_constraint = None;
         (a, ms, p0, p1)
     };
     if !was_active {
@@ -1092,6 +1118,7 @@ fn stop_scene(reason: &str) {
     mandy_sink::set_mission_paused(false);
     bootycall::on_scene_stopped(reason == "user exit");
     escort::on_scene_stopped(reason == "user exit");
+    strip_club::on_scene_stopped(reason == "user exit");
     scene_toast("INTIMACY", "Scene ended - outfits & controls restored", 3.0);
     tracing::info!("intimacy: scene STOPPED ({reason}); outfits & camera restored");
 }
@@ -1121,7 +1148,7 @@ pub(crate) fn start_escort_scene(
         OutfitChoice::MandyBikini
     };
     let roles = resolve_scene_roles(player, client_ped);
-    let (anchor, yaw, anchor_filter, exit_spots, lock_veh, kind_label) = if let Some(ft) = target {
+    let (anchor, yaw, anchor_filter, exit_spots, lock_veh, car_constraint, kind_label) = if let Some(ft) = target {
         let veh = if ft.kind.is_car() && ft.entity != 0 && rva::is_vehicle_live(ft.entity) {
             Some(ft.entity)
         } else if ft.kind.is_car() && client_veh != 0 && rva::is_vehicle_live(client_veh) {
@@ -1146,6 +1173,7 @@ pub(crate) fn start_escort_scene(
             Some(ft.kind.anchor_type()),
             ft.exit_spots,
             veh,
+            ft.car_constraint,
             ft.kind.prompt_noun(),
         )
     } else {
@@ -1158,7 +1186,7 @@ pub(crate) fn start_escort_scene(
             adj.z,
             y,
         );
-        (adj, y, None, None, None, "Public")
+        (adj, y, None, None, None, None, "Public")
     };
     let ok = start_scene(
         roles.actor0,
@@ -1171,6 +1199,7 @@ pub(crate) fn start_escort_scene(
         anchor_filter,
         exit_spots,
         lock_veh,
+        car_constraint,
     );
     if !ok {
         tracing::warn!("intimacy[escort]: start_scene returned false for kind={kind_label}");
@@ -1189,6 +1218,7 @@ fn tick_frame() {
         bootycall::request_abort();
         escort::request_abort("mod disabled");
         flirt::request_abort("mod disabled");
+        strip_club::request_abort("mod disabled");
         return;
     }
 
@@ -1207,6 +1237,14 @@ fn tick_frame() {
             return;
         }
         skeleton::advance_clock(dt, speed);
+        if skeleton::take_cabin_auto_dirty() {
+            if let Some((ped0, pos0, yaw0)) = skeleton::actor_world_transform(0) {
+                undress::update_locked_target(ped0, pos0, yaw0);
+            }
+            if let Some((ped1, pos1, yaw1)) = skeleton::actor_world_transform(1) {
+                undress::update_locked_target(ped1, pos1, yaw1);
+            }
+        }
         if now.saturating_sub(LAST_REFRESH_MS.load(Ordering::Relaxed)) >= 1000 {
             LAST_REFRESH_MS.store(now, Ordering::Relaxed);
             skeleton::refresh_attached_bones();
@@ -1234,6 +1272,7 @@ fn tick_frame() {
             keys.clear();
         }
         bootycall::tick_frame(false, false, false, false, false);
+        strip_club::tick_frame(false, false, active);
         escort::tick_frame(false, false, active, false);
         flirt::tick_frame(false, false, active);
         return;
@@ -1391,6 +1430,7 @@ fn tick_frame() {
         && keys.pressed(b'T' as i32);
     let pad_twerk_toggle =
         !active && !game_paused && pad.bind_pressed_ex(gamepad::BTN_LB, gamepad::BTN_DPAD_DOWN, 0);
+    strip_club::tick_frame(true, game_paused, active);
     escort::tick_frame(true, game_paused, active, kb_twerk_toggle || pad_twerk_toggle);
     flirt::tick_frame(true, game_paused, active);
 
@@ -1447,7 +1487,7 @@ fn tick_frame() {
                                 .or_else(|| find_mandy_near(player, ppos, 16.0))
                                 .or_else(|| find_nearest_ped(player, ppos, 10.0));
                             if let Some((ped, _mpos)) = partner {
-                                let (anchor, yaw, anchor_filter, exit_spots, lock_veh) = if let Some(ft) = pending_furniture {
+                                let (anchor, yaw, anchor_filter, exit_spots, lock_veh, car_constraint) = if let Some(ft) = pending_furniture {
                                     let veh = (ft.kind.is_car() && ft.entity != 0).then_some(ft.entity);
                                     tracing::info!(
                                         "intimacy: launching {:?} context scene (anchor_type='{}', key={:#018x}, anchor=({:.2},{:.2},{:.2}), yaw={:.2}, exit_spots={}, lock_veh={:?})",
@@ -1461,10 +1501,10 @@ fn tick_frame() {
                                         ft.exit_spots.is_some(),
                                         veh,
                                     );
-                                    (ft.anchor_pos, ft.anchor_yaw, Some(ft.kind.anchor_type()), ft.exit_spots, veh)
+                                    (ft.anchor_pos, ft.anchor_yaw, Some(ft.kind.anchor_type()), ft.exit_spots, veh, ft.car_constraint)
                                 } else {
                                     let y = entity_yaw(player);
-                                    (rva::adjust_anchor_for_boundaries(ppos, y), y, None, None, None)
+                                    (rva::adjust_anchor_for_boundaries(ppos, y), y, None, None, None, None)
                                 };
                                 let outfit = if choice == native_ui::KitchenChoice::Bikini {
                                     OutfitChoice::MandyBikini
@@ -1483,6 +1523,7 @@ fn tick_frame() {
                                     anchor_filter,
                                     exit_spots,
                                     lock_veh,
+                                    car_constraint,
                                 ) && from_mission
                                 {
                                     undress::request_unlock_all();
@@ -1573,6 +1614,7 @@ fn tick_frame() {
                             yaw,
                             in_house,
                             choice,
+                            None,
                             None,
                             None,
                             None,
@@ -1883,6 +1925,7 @@ fn register_switches() {
                 stop_scene("switch off");
                 bootycall::request_abort();
                 escort::request_abort("switch off");
+                strip_club::request_abort("switch off");
             }
         },
     });
@@ -1901,6 +1944,14 @@ fn register_switches() {
         help: "When Lucia twerks outdoors by a road, a passing male NPC driver can pull up, negotiate a rate, drive to a secluded spot, engage in car sex, and pay real Wallet cash.",
         get: escort::solicit_enabled,
         set: escort::set_solicit_enabled,
+    });
+    register(Switch {
+        group: "Intimacy",
+        key: "intimacy.strip_club_job",
+        label: "Strip Club Job (The Jack of Hearts)",
+        help: "Let Lucia/Mandy/Vicki clock in at The Jack of Hearts, perform stage pole shifts for live patron crowd tips, invite customers to native VIP lap dances, and offer VISF VIP happy endings for real Wallet cash.",
+        get: strip_club::enabled,
+        set: strip_club::set_enabled,
     });
     register(Switch {
         group: "Intimacy",
@@ -2614,6 +2665,27 @@ pub fn install(base: usize) {
             ENTRY_UI_DATAMODEL_PUSH_PROP,
             fappages::hook_ui_datamodel_push_prop as *const () as usize,
             &fappages::ORIG_UI_DATAMODEL_PUSH_PROP,
+        ),
+        (
+            "IsJumpOrClimbBlocked (club shift stage climb unlock)",
+            RVA_IS_JUMP_OR_CLIMB_BLOCKED,
+            ENTRY_IS_JUMP_OR_CLIMB_BLOCKED,
+            strip_club::hook_is_jump_or_climb_blocked as *const () as usize,
+            &strip_club::ORIG_IS_JUMP_OR_CLIMB_BLOCKED,
+        ),
+        (
+            "IsPosInRestrictedClimbZone (club shift stage ledge unlock)",
+            RVA_IS_POS_IN_RESTRICTED_CLIMB_ZONE,
+            ENTRY_IS_POS_IN_RESTRICTED_CLIMB_ZONE,
+            strip_club::hook_is_pos_in_restricted_climb_zone as *const () as usize,
+            &strip_club::ORIG_IS_POS_IN_RESTRICTED_CLIMB_ZONE,
+        ),
+        (
+            "ProcessPedBlockingVolumePushOut (club shift stage surface unlock)",
+            RVA_PROCESS_PED_BLOCKING_PUSH_OUT,
+            ENTRY_PROCESS_PED_BLOCKING_PUSH_OUT,
+            strip_club::hook_process_ped_blocking_push_out as *const () as usize,
+            &strip_club::ORIG_PROCESS_PED_BLOCKING_PUSH_OUT,
         ),
     ];
 

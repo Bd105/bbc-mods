@@ -1,3 +1,21 @@
+## BBC Mods v0.7.42 + BBC Mod Manager v0.3.42 — Patch Notes
+
+### VISF — VI Sex Framework (WIP) v0.1.13 (`bbc_mods.dll`)
+- **NEW — Native Jack of Hearts Strip Club Job (Lucia, Mandy & Vicki):**
+  - **Clock-In & Outfit Choice:** Walk inside **Jack of Hearts** as Lucia (including Character-Swapped Mandy & Vicki) to clock in via a native 3-choice modal (**Put on Work Outfit** / **Keep Current Outfit** / **Not Now**), automatically clearing ambient stage pole dancers for the shift and restoring your original outfit cleanly on clock-out.
+  - **Solid Standable & Jumpable Stage Unlock:** Hooked `IsJumpOrClimbBlocked`, `IsPosInRestrictedClimbZone`, and `ProcessPedBlockingVolumePushOut` (`0x00BF_8E50`) and cleared the stage `VolumeLock` jump/climb restriction bits while on shift so you can freely climb, jump, stand, and walk across the main club stage with zero slippery push-out.
+  - **Exact Brass Pole Snapping & 9 Grounded Native Pole Moves:** Probes and caches the real physical brass pole cylinders (`<= 0.060 m` radius) and exact stage deck surface height, selects an open-deck approach yaw from any starting angle, and runs 9 grounded native flat-stage pole loops (`[Y / E]` Dance / Next Move, `[X / G]` Strip Top → Strip Naked → Restore, `[B]` Stop) with zero floating or floor clipping.
+  - **Off-Stage Patrons & Native 3D Flying Cash Tips:** Nearby male patrons gather around the perimeter of the stage (staying off the stage deck), cheer, trigger the game's native 3D `anm_paper` cash-throw particle effects, and credit real persisted cash tips straight into Lucia's wallet.
+  - **Private Dances & VISF Happy Endings in Real 2F VIP Booths:** Approach a patron on shift to offer a **Private Dance** via native choice modal, triggering an immersive fade-to-black teleport to a real Jack of Hearts 2F VIP booth (with seated patron, native lap-dance loop, optional **Happy Ending** upsell jumping straight into a full VISF paired scene, and a clean **`Leave Private Booth`** fade-back return to where you were last standing).
+- **Car Sex Refinements (Front Seat, Backseat & Car Hood):**
+  - **Proper Car Hood Placement:** Fixed `CarHood` positioning so Lucia aligns cleanly on top of the vehicle hood instead of floating or clipping through the grille/engine bay.
+  - **Seated Driver & Cabin Roof / Backseat Clearance:** Re-calibrated driver seating and per-vehicle ceiling/windshield/backseat clearance so heads and limbs stay cleanly inside smaller cabins and backseats.
+
+### BBC Mod Manager v0.3.42
+- Updated built-in catalog (`v0.7.42`) and universal DLL bundle for **VISF v0.1.13**.
+
+---
+
 ## BBC Mods v0.7.41 + BBC Mod Manager v0.3.41 — Patch Notes
 
 ### VISF — VI Sex Framework (WIP) v0.1.12 (`bbc_mods.dll` + `Pester-UI-Patcher.exe`)

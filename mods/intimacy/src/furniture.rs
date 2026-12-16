@@ -20,10 +20,102 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use crate::furniture_catalog::{FurnitureKind, lookup_furniture_kind};
 use crate::math::Vec3;
 use crate::rva::{
-    WORLD_PROBE_FLAGS_MAP, WORLD_PROBE_FLAGS_MAP_AND_PROPS, entity_basis_and_pos, entity_is_visible,
-    entity_model_key64_and_aabb, for_each_live_building, for_each_live_object,
-    for_each_live_vehicle, probe_world_ray, vehicle_num_seats,
+    WORLD_PROBE_FLAGS_MAP, WORLD_PROBE_FLAGS_MAP_AND_PROPS, entity_basis_and_pos,
+    entity_bone_world_pos, entity_is_visible, entity_model_key64_and_aabb, for_each_live_building,
+    for_each_live_object, for_each_live_vehicle, get_interior_at_coords, probe_world_ray,
+    vehicle_num_seats,
 };
+
+/// Verified `joaat32("SKEL_Pelvis")` bone tag (`0x8133_DE19`) for reading a seated ped's exact
+/// per-vehicle seat-cushion world position before launching an inside-car scene.
+const SKEL_PELVIS_TAG: u32 = 0x8133_DE19;
+
+/// Longitudinal `WorldProbe` stations (meters along vehicle forward `f` relative to `seat_pelvis`)
+/// sampled to build an exact per-car interior headliner & sloped-windshield clearance curve.
+pub const CABIN_CEILING_STATIONS_M: [f32; 7] = [-0.30, -0.10, 0.10, 0.30, 0.50, 0.72, 0.95];
+
+/// Interior headliner / windshield glass thickness subtracted from exterior `WorldProbe` roof hits.
+const HEADLINER_THICKNESS_M: f32 = 0.10;
+
+/// Exact per-car interior cabin geometry measured from the live seated ped's `SKEL_Pelvis` bone
+/// and a 7-station downward `WorldProbe` scan of the actual vehicle roof & sloped windshield.
+#[derive(Clone, Copy, Debug)]
+pub struct CarCabinProfile {
+    /// Exact world-space position of the seated cushion (`SKEL_Pelvis` of the live seated ped,
+    /// nudged slightly inward from the closed door panel).
+    pub seat_pelvis: Vec3,
+    #[allow(dead_code)]
+    pub car_right: Vec3,
+    pub car_fwd: Vec3,
+    pub floor_z: f32,
+    /// Safe backward recline distance behind `seat_pelvis` before the seatback/rear bulkhead.
+    pub max_recline_back_m: f32,
+    /// Safe forward distance ahead of `seat_pelvis` before the dashboard / front seatback.
+    pub max_fwd_m: f32,
+    /// Inner headliner / sloped-windshield Z at each `CABIN_CEILING_STATIONS_M` offset
+    /// (`f32::NAN` when open-top / convertible at that station).
+    pub ceiling_z: [f32; 7],
+    pub is_rear: bool,
+}
+
+impl CarCabinProfile {
+    /// Piecewise-linear interpolation of inner headliner / sloped-windshield Z at longitudinal
+    /// offset `fwd_m` (meters forward of `seat_pelvis` along `car_fwd`). Returns `None` on
+    /// convertibles / open-top vehicles with no roof above the queried zone.
+    pub fn ceiling_at_fwd(&self, fwd_m: f32) -> Option<f32> {
+        let mut prev: Option<(f32, f32)> = None;
+        let mut first_valid: Option<(f32, f32)> = None;
+        let mut last_valid: Option<(f32, f32)> = None;
+        for (&s, &z) in CABIN_CEILING_STATIONS_M.iter().zip(self.ceiling_z.iter()) {
+            if !z.is_finite() {
+                continue;
+            }
+            if first_valid.is_none() {
+                first_valid = Some((s, z));
+            }
+            last_valid = Some((s, z));
+            if s >= fwd_m {
+                if let Some((ps, pz)) = prev {
+                    let span = (s - ps).max(1e-4);
+                    let t = ((fwd_m - ps) / span).clamp(0.0, 1.0);
+                    return Some(pz + (z - pz) * t);
+                }
+                // Before the first valid station: use it only if within 0.35 m so convertibles
+                // with a windshield header far ahead don't falsely cap rear headroom.
+                return (s - fwd_m <= 0.35).then_some(z);
+            }
+            prev = Some((s, z));
+        }
+        // Beyond the last valid station: if the forward cowl/windshield station (`>= 0.72 m`)
+        // was hit on a closed-roof car, keep capping forward excursions instead of returning None!
+        last_valid
+            .and_then(|(ls, lz)| (ls >= 0.70 || fwd_m - ls <= 0.35).then_some(lz))
+            .or_else(|| first_valid.and_then(|(fs, fz)| ((fs - fwd_m).abs() <= 0.35).then_some(fz)))
+    }
+}
+
+/// Exact per-car exterior hood/trunk surface geometry measured via `WorldProbe` so `CarHood` and
+/// `CarTrunk` stages place the resting actor cleanly ON TOP of the metal hood/trunk (never floating
+/// in front of the bumper or sinking into the engine bay), while keeping kneeling-oral stages
+/// grounded in front of the bumper.
+#[derive(Clone, Copy, Debug)]
+pub struct CarHoodProfile {
+    /// World-space XY of the real front hood / rear trunk outer metal lip.
+    pub contact_xy: Vec3,
+    /// Unit outward normal pointing away from the car (`+f` for hood, `-f` for trunk).
+    pub outward: Vec3,
+    /// Probed physical metal surface Z where the resting actor's hips & torso sit on the hood/trunk.
+    pub hood_z: f32,
+    /// Ground/pavement Z where the standing actor's feet plant in front of the bumper.
+    pub floor_z: f32,
+    pub is_trunk: bool,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub enum CarSceneConstraint {
+    Cabin(CarCabinProfile),
+    Hood(CarHoodProfile),
+}
 
 /// Ped world Z sits ~0.965 m above the physical floor plane (`SKEL_L_Toe0 ~ -0.966 m`).
 const PED_STANDING_HALF_HEIGHT: f32 = 0.965;
@@ -59,6 +151,9 @@ pub struct FurnitureTarget {
     /// Grounded, obstacle-clear exit spots `(actor0_exit, actor1_exit)` restored BEFORE re-enabling
     /// ped capsule collision on scene exit — prevents wall/furniture/car capsule overlap & sky launches.
     pub exit_spots: Option<((Vec3, f32), (Vec3, f32))>,
+    /// Per-car cabin or hood/trunk constraint consumed by `skeleton.rs` for exact per-stage seating,
+    /// hood placement, and zero-clipping headroom adaptation.
+    pub car_constraint: Option<CarSceneConstraint>,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -587,6 +682,7 @@ fn scan_crib_furniture(
                 floor_z,
                 dist_to_player: hit.dist_2d,
                 exit_spots,
+                car_constraint: None,
             });
             break;
         }
@@ -735,17 +831,63 @@ fn compute_car_exit_spots(
     (a0, a1)
 }
 
-/// Computes the interior-cleared `CarFront` anchor `(anchor_pos, surface_z)` inside a parked car or
-/// pickup truck cab using BOTH vehicle AABB bounds AND real `WorldProbe` hits on the roof & sloped
-/// windshield glass:
-/// - Reclines `-0.22 m` back along `f` on roomy 4+ seat sedans/SUVs (`-0.16 m` on 2-seat coupes &
-///   regular-cab pickups, clamped ahead of the rear bulkhead) so forward-leaning stages like
-///   `Front Seat Lap Ride` (`actor1 head` at `-0.76..-0.91 m`) stay clear of the sloped windshield.
-/// - Nudges `0.08 m` inward from the passenger door panel toward cabin centerline (`mid_x`).
-/// - Clamps `anchor.z` against BOTH the actual probed roof (`roof_z - 0.54`, clearing `Lean Back` /
-///   `Cowgirl` / `Reverse CG` top-of-skull at `+0.42 m`) AND the actual probed sloped windshield glass
-///   `0.65 m` ahead (`glass_z - 0.24`, clearing `Lap Ride` head/hair at `+0.14 m`) so heads never poke
-///   through the roof OR windshield regardless of car size.
+/// Probes a 7-station longitudinal interior ceiling / sloped-windshield height profile above a
+/// vehicle seat lane using real `WorldProbe` (`0x2084`) downward rays from `world_max_z + 0.18`.
+/// Subtracts `HEADLINER_THICKNESS_M` (`0.10 m`) to obtain true interior headliner clearance.
+/// Open-top / convertible stations (where overhead roof rays miss) cleanly store `f32::NAN`.
+fn probe_cabin_ceiling_profile(
+    seat_pelvis: Vec3,
+    r: Vec3,
+    f: Vec3,
+    world_max_z: f32,
+) -> [f32; 7] {
+    let mut out = [f32::NAN; 7];
+    let z_top = world_max_z + 0.18;
+    let z_bot = seat_pelvis.z + 0.02;
+    let max_valid_roof = world_max_z + 0.08;
+
+    for (i, &fwd_m) in CABIN_CEILING_STATIONS_M.iter().enumerate() {
+        // Overhead roof stations (`fwd < 0.45m`) require hits >= seat_pelvis + 0.30m so convertibles
+        // hitting seat cushions stay NAN; forward sloped-windshield / dash stations (`fwd >= 0.45m`)
+        // accept lower glass/cowl hits down to seat_pelvis + 0.05m so windshield slope is never lost!
+        let min_valid = if fwd_m < 0.45 {
+            seat_pelvis.z + 0.30
+        } else {
+            seat_pelvis.z + 0.05
+        };
+        let base_xy = seat_pelvis.add(f.scale(fwd_m));
+        let mut min_hit: Option<f32> = None;
+        for &lat in &[0.0f32, -0.14, 0.14] {
+            let p = base_xy.add(r.scale(lat));
+            if let Some(hz) = probe_down_surface(p.x, p.y, z_top, z_bot) {
+                if hz >= min_valid && hz <= max_valid_roof {
+                    min_hit = Some(min_hit.map_or(hz, |cur| cur.min(hz)));
+                }
+            }
+        }
+        if let Some(outer_z) = min_hit {
+            out[i] = outer_z - HEADLINER_THICKNESS_M;
+        }
+    }
+
+    // For closed-roof cars (valid overhead roof at stations 1..=3), ensure the forward windshield
+    // slope (`fwd >= 0.50m`) never turns into `NAN` past the lower cowl/hood.
+    let has_roof = out[1].is_finite() || out[2].is_finite() || out[3].is_finite();
+    if has_roof {
+        for i in 4..7 {
+            if !out[i].is_finite() && out[i - 1].is_finite() {
+                out[i] = out[i - 1] - 0.10;
+            }
+        }
+    }
+    out
+}
+
+/// Computes the exact seated `CarFront` `(anchor_pos, surface_z, CarCabinProfile)` from the live
+/// seated ped's `SKEL_Pelvis` position and the 7-station probed ceiling/windshield profile.
+/// Keeps `anchor_pos.z` aligned with `seat_pelvis.z + 0.44` (matching `car_front` `SKEL_ROOT.z`
+/// `~ -0.44..-0.46 m`) so `actor0` is properly seated on the cushion across EVERY vehicle, while
+/// `skeleton.rs` uses `CarCabinProfile` for exact per-stage seating + live headroom tuck.
 #[allow(clippy::too_many_arguments)]
 fn compute_car_front_anchor(
     veh_pos: Vec3,
@@ -753,50 +895,48 @@ fn compute_car_front_anchor(
     f: Vec3,
     bb_min: Vec3,
     bb_max: Vec3,
-    seat_ref: Vec3,
+    seat_pelvis_raw: Vec3,
     floor_z: f32,
     world_max_z: f32,
-    has_rear_cabin_room: bool,
-    probed_roof_z: Option<f32>,
-    probed_windshield_z: Option<f32>,
-) -> (Vec3, f32) {
+    _has_rear_cabin_room: bool,
+    ceiling_z: [f32; 7],
+) -> (Vec3, f32, CarCabinProfile) {
     let mid_x = 0.5 * (bb_min.x + bb_max.x);
-    let seat_rel = seat_ref.sub(veh_pos);
+    let seat_rel = seat_pelvis_raw.sub(veh_pos);
     let seat_rx = seat_rel.x * r.x + seat_rel.y * r.y;
     let seat_ly = seat_rel.x * f.x + seat_rel.y * f.y;
+    // Scoot +6 cm forward onto the seat cushion (NEVER backward into the solid leather backrest!)
+    // and nudge 4 cm inward from the closed door panel toward cabin centerline.
     let inward_x = if seat_rx >= mid_x { -0.04 } else { 0.04 };
-    // Keep setback tight (`-0.03 m` from seated center) so actor0's torso rests cleanly against the
-    // front surface of the rigid passenger backrest instead of sinking through the seatback mesh.
-    let recline_m = if has_rear_cabin_room { 0.04 } else { 0.02 };
-    let reclined_ly = (seat_ly - recline_m).max(bb_min.y + 0.55);
-    let front_xy = seat_ref
-        .add(r.scale(inward_x))
-        .add(f.scale(reclined_ly - seat_ly));
-
-    // Only trust downward probes that actually hit roof/glass above the seat (convertibles have no roof).
-    let valid_roof = probed_roof_z.filter(|&z| z >= seat_ref.z + 0.45 && z <= world_max_z + 0.08);
-    let valid_glass =
-        probed_windshield_z.filter(|&z| z >= seat_ref.z + 0.15 && z <= world_max_z + 0.08);
-
-    let effective_roof_z = valid_roof.map_or(world_max_z, |z| z.min(world_max_z));
-    let mut max_safe_z = effective_roof_z - 0.54;
-    if let Some(gz) = valid_glass {
-        max_safe_z = max_safe_z.min(gz - 0.24);
-    }
-
-    let min_floor_safe_z = floor_z + 0.42;
-    let hard_floor_z = floor_z + 0.34;
-    let desired_z = seat_ref.z + 0.22;
-    let anchor_z = if max_safe_z >= min_floor_safe_z {
-        desired_z.clamp(min_floor_safe_z, max_safe_z)
-    } else {
-        desired_z.min(max_safe_z).max(hard_floor_z)
+    let seat_pelvis = Vec3::new(
+        seat_pelvis_raw.x + r.x * inward_x + f.x * 0.06,
+        seat_pelvis_raw.y + r.y * inward_x + f.y * 0.06,
+        seat_pelvis_raw.z.max(floor_z + 0.28),
+    );
+    // Keep backward recline at 0.0 m so actor0's chest/back NEVER clips through the solid seatback!
+    let max_recline_back_m = 0.0;
+    let max_fwd_m = ((bb_max.y - 1.05) - seat_ly).clamp(0.32, 0.52);
+    let profile = CarCabinProfile {
+        seat_pelvis,
+        car_right: r,
+        car_fwd: f,
+        floor_z,
+        max_recline_back_m,
+        max_fwd_m,
+        ceiling_z,
+        is_rear: false,
     };
-    (Vec3::new(front_xy.x, front_xy.y, anchor_z), seat_ref.z - 0.12)
+    // Base anchor places `actor0` pelvis (`SKEL_ROOT.z ~ -0.44 m`) cleanly on `seat_pelvis`;
+    // `skeleton.rs::set_stage` refines exact per-stage XYZ against `profile.seat_pelvis` + ceiling.
+    let anchor_z = (seat_pelvis.z + 0.44).min(world_max_z - 0.10).max(floor_z + 0.55);
+    let anchor_pos = Vec3::new(seat_pelvis.x, seat_pelvis.y, anchor_z);
+    (anchor_pos, seat_pelvis.z - 0.08, profile)
 }
 
-/// Computes the interior-cleared `CarRear` anchor `(anchor_pos, surface_z)` on a 4-door sedan/SUV
-/// backseat bench with probed roof clearance and setback behind the front seatbacks.
+/// Computes the exact seated `CarRear` `(anchor_pos, surface_z, CarCabinProfile)` on a 4-door
+/// sedan/SUV backseat bench. Uses a live rear-seated ped's exact `SKEL_Pelvis` when available
+/// (otherwise `front_ly - 0.76 m`), shifted `+0.08 m` forward onto the bench cushion so `actor0`'s
+/// back & shoulders stay completely clear of the solid rear seatback!
 #[allow(clippy::too_many_arguments)]
 fn compute_car_rear_anchor(
     veh_pos: Vec3,
@@ -804,39 +944,64 @@ fn compute_car_rear_anchor(
     f: Vec3,
     bb_min: Vec3,
     bb_max: Vec3,
-    seat_ref: Vec3,
+    front_seat_pelvis: Vec3,
+    live_rear_pelvis: Option<Vec3>,
     floor_z: f32,
     world_max_z: f32,
-    probed_roof_z: Option<f32>,
-) -> (Vec3, f32) {
-    let rel = seat_ref.sub(veh_pos);
+    ceiling_z: [f32; 7],
+) -> (Vec3, f32, CarCabinProfile) {
+    let rel = front_seat_pelvis.sub(veh_pos);
     let seat_ly = rel.x * f.x + rel.y * f.y;
     let mid_x = 0.5 * (bb_min.x + bb_max.x);
-    let rear_ly = (seat_ly - 0.92).clamp(bb_min.y + 0.85, (bb_max.y - 1.30).max(bb_min.y + 0.85));
-    let rear_xy = veh_pos.add(r.scale(mid_x)).add(f.scale(rear_ly));
-    let valid_roof = probed_roof_z.filter(|&z| z >= seat_ref.z + 0.45 && z <= world_max_z + 0.08);
-    let effective_roof_z = valid_roof.map_or(world_max_z, |z| z.min(world_max_z));
-    let max_roof_safe_z = effective_roof_z - 0.54;
-    let min_floor_safe_z = floor_z + 0.42;
-    let desired_z = seat_ref.z + 0.22;
-    let anchor_z = if max_roof_safe_z >= min_floor_safe_z {
-        desired_z.clamp(min_floor_safe_z, max_roof_safe_z)
+    let (rear_ly, rear_z) = if let Some(rp) = live_rear_pelvis {
+        let rrel = rp.sub(veh_pos);
+        let rly = rrel.x * f.x + rrel.y * f.y;
+        // Scoot +10 cm forward from the live rear ped's pelvis onto the front half of the bench cushion
+        // so actor0's chest/shoulders NEVER clip into the solid rear leather backrest!
+        (
+            (rly + 0.10).clamp(bb_min.y + 0.85, (seat_ly - 0.50).max(bb_min.y + 0.85)),
+            rp.z.max(floor_z + 0.30),
+        )
     } else {
-        desired_z.min(max_roof_safe_z).max(floor_z + 0.34)
+        (
+            (seat_ly - 0.72).clamp(bb_min.y + 0.90, (bb_max.y - 1.20).max(bb_min.y + 0.90)),
+            (front_seat_pelvis.z + 0.02).max(floor_z + 0.30),
+        )
     };
-    (Vec3::new(rear_xy.x, rear_xy.y, anchor_z), seat_ref.z - 0.10)
+    let rear_xy = veh_pos.add(r.scale(mid_x)).add(f.scale(rear_ly));
+    let rear_pelvis = Vec3::new(rear_xy.x, rear_xy.y, rear_z);
+    // Keep backward recline at 0.0 m so actor0 NEVER clips into the solid rear seatback!
+    let max_recline_back_m = 0.0;
+    let max_fwd_m = (seat_ly - rear_ly - 0.18).clamp(0.45, 0.80);
+    let profile = CarCabinProfile {
+        seat_pelvis: rear_pelvis,
+        car_right: r,
+        car_fwd: f,
+        floor_z,
+        max_recline_back_m,
+        max_fwd_m,
+        ceiling_z,
+        is_rear: true,
+    };
+    let anchor_z = (rear_pelvis.z + 0.44).min(world_max_z - 0.10).max(floor_z + 0.55);
+    let anchor_pos = Vec3::new(rear_pelvis.x, rear_pelvis.y, anchor_z);
+    (anchor_pos, rear_pelvis.z - 0.08, profile)
 }
 
 /// Phase 3A: Inside a parked car (`jason_veh == companion_veh`).
-/// Uses real `CVehicle::GetNumSeats` (`0x1450E1770`) + `WorldProbe` open truck-bed detection:
-/// - Primary (`[X / G]`): **Front Seat** (`CarFront`), anchored on the front passenger seat
-///   reclined `-0.12 m` back, `0.08 m` inward from the door, and roof-clamped Z.
+/// Uses real `CVehicle::GetNumSeats` (`0x1450E1770`), the live seated ped's `SKEL_Pelvis` world
+/// bone, and a 7-station `WorldProbe` cabin ceiling/windshield scan:
+/// - Primary (`[X / G]`): **Front Seat** (`CarFront`), anchored on the front passenger seat cushion
+///   with exact per-car ceiling/windshield profile.
 /// - Secondary (`[B]`):
 ///   - `num_seats >= 4` -> **Backseat** (`CarRear`, real rear passenger bench)
 ///   - `num_seats < 4` + open pickup bed -> **Truck Bed** (`TruckBed`, `anchor_type: "bed"`, right on top of the bed!)
 ///   - 2-seat coupe/sports car -> `None`.
+#[allow(clippy::too_many_arguments)]
 fn scan_in_parked_car(
     veh: usize,
+    player_ped: usize,
+    companion_ped: usize,
     player_pos: Vec3,
     companion_pos: Vec3,
     now_ms: u64,
@@ -872,59 +1037,71 @@ fn scan_in_parked_car(
     .unwrap_or(player_pos.z - 0.58);
     let exit_spots = compute_car_exit_spots(veh_pos, r, f, bb_min, bb_max, player_pos.z);
 
-    // Front Seat: anchor directly on the steering-wheel-free right-hand (`+r`) front passenger seat!
-    // Works identically whether Player drives & Companion rides passenger (Jason + Mandy), OR an
-    // NPC client drives & Lucia rides front passenger (Escort Street Solicitation).
-    // Every `car_front` stage rigidly normalizes actor0's SKEL_Pelvis to `(0.00, 0.00, -0.34)` relative
-    // to `anchor_pos`, so `anchor.z = seat_ref.z + 0.36` places actor0's pelvis squarely on the cushion.
+    // Read LIVE `SKEL_Pelvis` world coordinates for BOTH seated peds so we distinguish front row
+    // vs backseat accurately! (In 4-door Taxi/Escort rides, Lucia often boards the REAR right seat
+    // while the client sits in the FRONT left driver seat — taking `max(p_ly, c_ly)` guarantees
+    // `CarFront` ALWAYS lands on the real front passenger seat and `CarRear` uses the real rear bench!)
     let p_in_veh = player_pos.dist_2d(veh_pos) < size_y * 0.65;
     let c_in_veh = companion_pos.dist_2d(veh_pos) < size_y * 0.65;
-    let seat_ref = match (p_in_veh, c_in_veh) {
+    let live_pelvis = |ped: usize, fallback_pos: Vec3| -> Vec3 {
+        (ped != 0)
+            .then(|| entity_bone_world_pos(ped, SKEL_PELVIS_TAG))
+            .flatten()
+            .filter(|p| p.dist(fallback_pos) <= 0.65)
+            .unwrap_or_else(|| Vec3::new(fallback_pos.x, fallback_pos.y, fallback_pos.z - 0.12))
+    };
+    let mid_x = 0.5 * (bb_min.x + bb_max.x);
+    let (seat_pelvis_raw, live_rear_pelvis) = match (p_in_veh, c_in_veh) {
         (true, true) => {
-            let p_rel = player_pos.sub(veh_pos);
-            let c_rel = companion_pos.sub(veh_pos);
+            let pp = live_pelvis(player_ped, player_pos);
+            let cp = live_pelvis(companion_ped, companion_pos);
+            let p_rel = pp.sub(veh_pos);
+            let c_rel = cp.sub(veh_pos);
             let p_rx = p_rel.x * r.x + p_rel.y * r.y;
             let c_rx = c_rel.x * r.x + c_rel.y * r.y;
-            if p_rx >= c_rx { player_pos } else { companion_pos }
+            let p_ly = p_rel.x * f.x + p_rel.y * f.y;
+            let c_ly = c_rel.x * f.x + c_rel.y * f.y;
+            if (p_ly - c_ly).abs() >= 0.42 {
+                // One ped is in the front row (driver) and the other boarded the rear bench!
+                let (front_p, front_rx, front_ly, rear_p, rear_rx) = if p_ly > c_ly {
+                    (pp, p_rx, p_ly, cp, c_rx)
+                } else {
+                    (cp, c_rx, c_ly, pp, p_rx)
+                };
+                // Mirror driver's X across cabin centerline onto the steering-wheel-free right front seat.
+                let pass_rx = if rear_rx > mid_x + 0.15 {
+                    rear_rx
+                } else {
+                    mid_x + (front_rx - mid_x).abs().clamp(0.32, 0.52)
+                };
+                let front_xy = veh_pos.add(r.scale(pass_rx)).add(f.scale(front_ly));
+                (Vec3::new(front_xy.x, front_xy.y, front_p.z), Some(rear_p))
+            } else {
+                // Both seated in the front row -> use the right-hand (+r) front passenger seat!
+                let front_p = if p_rx >= c_rx { pp } else { cp };
+                (front_p, None)
+            }
         }
-        (false, true) => companion_pos,
-        _ => player_pos,
+        (false, true) => (live_pelvis(companion_ped, companion_pos), None),
+        _ => (live_pelvis(player_ped, player_pos), None),
     };
+
     let open_truck_bed =
         detect_open_truck_bed(veh_pos, r, f, bb_min, bb_max, floor_z, world_max_z);
     let has_rear_cabin_room = open_truck_bed.is_none() && num_seats >= 4 && size_y >= 3.60;
 
-    // Probe the actual vehicle collision roof right above the reclined front seat AND the sloped
-    // front windshield glass `0.65 m` ahead (where `Front Seat Lap Ride` puts actor1's head) so small
-    // coupes, low sedans, SUVs, and tall pickup cabs each get exact per-car ceiling & glass clearance.
-    let mid_x_probe = 0.5 * (bb_min.x + bb_max.x);
-    let seat_rel_p = seat_ref.sub(veh_pos);
-    let seat_rx_p = seat_rel_p.x * r.x + seat_rel_p.y * r.y;
-    let seat_ly_p = seat_rel_p.x * f.x + seat_rel_p.y * f.y;
-    let inward_x_p = if seat_rx_p >= mid_x_probe { -0.04 } else { 0.04 };
-    let recline_p = if has_rear_cabin_room { 0.04 } else { 0.02 };
-    let reclined_ly_p = (seat_ly_p - recline_p).max(bb_min.y + 0.55);
-    let probe_seat_xy = seat_ref
-        .add(r.scale(inward_x_p))
-        .add(f.scale(reclined_ly_p - seat_ly_p));
-    let probe_ws_xy = probe_seat_xy.add(f.scale(0.65));
-    let z_probe_top = world_max_z + 0.18;
-    let z_probe_bot = floor_z + 0.35;
-    let probed_front_roof = probe_down_surface(probe_seat_xy.x, probe_seat_xy.y, z_probe_top, z_probe_bot);
-    let probed_front_ws = probe_down_surface(probe_ws_xy.x, probe_ws_xy.y, z_probe_top, z_probe_bot);
-
-    let (front_anchor, front_surface_z) = compute_car_front_anchor(
+    let front_ceiling = probe_cabin_ceiling_profile(seat_pelvis_raw, r, f, world_max_z);
+    let (front_anchor, front_surface_z, front_profile) = compute_car_front_anchor(
         veh_pos,
         r,
         f,
         bb_min,
         bb_max,
-        seat_ref,
+        seat_pelvis_raw,
         floor_z,
         world_max_z,
         has_rear_cabin_room,
-        probed_front_roof,
-        probed_front_ws,
+        front_ceiling,
     );
     let front = FurnitureTarget {
         entity: veh,
@@ -938,6 +1115,7 @@ fn scan_in_parked_car(
         floor_z,
         dist_to_player: 0.0,
         exit_spots: Some(exit_spots),
+        car_constraint: Some(CarSceneConstraint::Cabin(front_profile)),
     };
 
     // Secondary slot: check for an open Pickup Truck Bed FIRST (in the game, open-bed pickup trucks
@@ -960,21 +1138,33 @@ fn scan_in_parked_car(
             floor_z,
             dist_to_player: 1.4,
             exit_spots: Some(exit_spots),
+            car_constraint: None,
         })
     } else if num_seats >= 4 && size_y >= 3.60 {
-        let rear_ly_p = (seat_ly_p - 0.92).clamp(bb_min.y + 0.85, (bb_max.y - 1.30).max(bb_min.y + 0.85));
-        let rear_xy_p = veh_pos.add(r.scale(mid_x_probe)).add(f.scale(rear_ly_p));
-        let probed_rear_roof = probe_down_surface(rear_xy_p.x, rear_xy_p.y, z_probe_top, z_probe_bot);
-        let (rear_anchor, rear_surface_z) = compute_car_rear_anchor(
+        let seat_rel_p = seat_pelvis_raw.sub(veh_pos);
+        let seat_ly_p = seat_rel_p.x * f.x + seat_rel_p.y * f.y;
+        let rear_ly_p = if let Some(rp) = live_rear_pelvis {
+            let rrel = rp.sub(veh_pos);
+            let rly = rrel.x * f.x + rrel.y * f.y;
+            (rly + 0.10).clamp(bb_min.y + 0.85, (seat_ly_p - 0.50).max(bb_min.y + 0.85))
+        } else {
+            (seat_ly_p - 0.72).clamp(bb_min.y + 0.90, (bb_max.y - 1.20).max(bb_min.y + 0.90))
+        };
+        let rear_xy_p = veh_pos.add(r.scale(mid_x)).add(f.scale(rear_ly_p));
+        let rear_z_p = live_rear_pelvis.map_or(seat_pelvis_raw.z + 0.02, |rp| rp.z);
+        let rear_pelvis_probe = Vec3::new(rear_xy_p.x, rear_xy_p.y, rear_z_p);
+        let rear_ceiling = probe_cabin_ceiling_profile(rear_pelvis_probe, r, f, world_max_z);
+        let (rear_anchor, rear_surface_z, rear_profile) = compute_car_rear_anchor(
             veh_pos,
             r,
             f,
             bb_min,
             bb_max,
-            seat_ref,
+            seat_pelvis_raw,
+            live_rear_pelvis,
             floor_z,
             world_max_z,
-            probed_rear_roof,
+            rear_ceiling,
         );
         Some(FurnitureTarget {
             entity: veh,
@@ -988,6 +1178,7 @@ fn scan_in_parked_car(
             floor_z,
             dist_to_player: 0.85,
             exit_spots: Some(exit_spots),
+            car_constraint: Some(CarSceneConstraint::Cabin(rear_profile)),
         })
     } else {
         None
@@ -1114,11 +1305,20 @@ fn scan_nearby_parked_car(
                     floor_z,
                     dist_to_player: hit.dist_2d,
                     exit_spots: Some(exit_spots),
+                    car_constraint: None,
                 });
             }
 
-            // Standard sedan/coupe trunk: find exact metal trunk lip via horizontal WorldProbe (skipping bumper overhang).
-            let top_probe0 = edge_xy.sub(outward.scale(0.42));
+            // Standard sedan/coupe trunk: center laterally on the trunk deck (never off a taillight corner),
+            // find exact metal trunk lip via horizontal WorldProbe, probe two inward deck depths, and
+            // pull the anchor INWARD (-0.18 m) so actor1 sits/lies cleanly ON TOP of the trunk!
+            let mid_x = 0.5 * (hit.bb_min.x + hit.bb_max.x);
+            let half_w = 0.5 * (hit.bb_max.x - hit.bb_min.x);
+            let safe_lat = (half_w - 0.48).clamp(0.0, 0.24);
+            let trunk_lx = hit.lx.clamp(mid_x - safe_lat, mid_x + safe_lat);
+            let trunk_edge_xy = hit.pos.add(hit.r.scale(trunk_lx)).add(hit.f.scale(hit.cy));
+
+            let top_probe0 = trunk_edge_xy.sub(outward.scale(0.42));
             let top_z0 = probe_down_surface(
                 top_probe0.x,
                 top_probe0.y,
@@ -1126,27 +1326,32 @@ fn scan_nearby_parked_car(
                 floor_z + 0.45,
             )?;
             let lip_probe_z = (top_z0 - 0.08).clamp(floor_z + 0.55, top_z0 - 0.03);
-            let contact_xy = probe_car_surface_contact(edge_xy, outward, lip_probe_z);
-            let top_probe_xy = contact_xy.sub(outward.scale(0.28));
-            let top_z = probe_down_surface(
-                top_probe_xy.x,
-                top_probe_xy.y,
+            let contact_xy = probe_car_surface_contact(trunk_edge_xy, outward, lip_probe_z);
+            let top_near_xy = contact_xy.sub(outward.scale(0.28));
+            let top_far_xy = contact_xy.sub(outward.scale(0.55));
+            let z_near = probe_down_surface(
+                top_near_xy.x,
+                top_near_xy.y,
                 hit.world_max_z + 0.45,
                 floor_z + 0.45,
             )
             .unwrap_or(top_z0);
+            let z_far = probe_down_surface(
+                top_far_xy.x,
+                top_far_xy.y,
+                hit.world_max_z + 0.45,
+                floor_z + 0.45,
+            )
+            .filter(|&z| (z - z_near).abs() <= 0.28)
+            .unwrap_or(z_near);
+            let top_z = z_near.max(z_far);
             let h = top_z - floor_z;
-            if !(0.55..=1.32).contains(&h) {
+            if !(0.52..=1.35).contains(&h) {
                 return None;
             }
-            let height_adjust = (h - 0.80).clamp(-0.18, 0.24);
-            // Tight `+0.08 m` offset from actual trunk lip so leaning torso & hands rest solidly ON the trunk.
-            let anchor_xy = contact_xy.add(outward.scale(0.08));
-            let anchor_pos = Vec3::new(
-                anchor_xy.x,
-                anchor_xy.y,
-                floor_z + PED_STANDING_HALF_HEIGHT + height_adjust,
-            );
+            let anchor_xy = contact_xy.sub(outward.scale(0.18));
+            let anchor_z = (top_z + 0.18).clamp(floor_z + 0.78, floor_z + 1.24);
+            let anchor_pos = Vec3::new(anchor_xy.x, anchor_xy.y, anchor_z);
             let anchor_yaw = yaw_for_local_pos_y(outward);
             let exit_spots = Some(compute_separated_exit_spots(
                 contact_xy,
@@ -1166,39 +1371,62 @@ fn scan_nearby_parked_car(
                 floor_z,
                 dist_to_player: hit.dist_2d,
                 exit_spots,
+                car_constraint: Some(CarSceneConstraint::Hood(CarHoodProfile {
+                    contact_xy,
+                    outward,
+                    hood_z: top_z,
+                    floor_z,
+                    is_trunk: true,
+                })),
             })
         }
         FurnitureKind::CarHood => {
-            // Find exact front hood lip via horizontal WorldProbe (skipping bumper/bullbar overhang).
-            let top_probe0 = edge_xy.sub(outward.scale(0.42));
+            // Center laterally on the flat hood (never off a headlight/fender corner), find exact front
+            // hood metal lip via horizontal WorldProbe, probe two inward hood points (0.32m & 0.62m)
+            // so sloped hoods clear her back, and pull anchor INWARD (-0.24 m) onto the hood surface!
+            let mid_x = 0.5 * (hit.bb_min.x + hit.bb_max.x);
+            let half_w = 0.5 * (hit.bb_max.x - hit.bb_min.x);
+            let safe_lat = (half_w - 0.50).clamp(0.0, 0.22);
+            let hood_lx = hit.lx.clamp(mid_x - safe_lat, mid_x + safe_lat);
+            let hood_edge_xy = hit.pos.add(hit.r.scale(hood_lx)).add(hit.f.scale(hit.cy));
+
+            let top_probe0 = hood_edge_xy.sub(outward.scale(0.45));
             let top_z0 = probe_down_surface(
                 top_probe0.x,
                 top_probe0.y,
                 hit.world_max_z + 0.45,
                 floor_z + 0.45,
             )?;
-            let lip_probe_z = (top_z0 - 0.08).clamp(floor_z + 0.55, top_z0 - 0.03);
-            let contact_xy = probe_car_surface_contact(edge_xy, outward, lip_probe_z);
-            let top_probe_xy = contact_xy.sub(outward.scale(0.28));
-            let top_z = probe_down_surface(
-                top_probe_xy.x,
-                top_probe_xy.y,
+            let lip_probe_z = (top_z0 - 0.08).clamp(floor_z + 0.52, top_z0 - 0.03);
+            let contact_xy = probe_car_surface_contact(hood_edge_xy, outward, lip_probe_z);
+            let top_near_xy = contact_xy.sub(outward.scale(0.32));
+            let top_far_xy = contact_xy.sub(outward.scale(0.62));
+            let z_near = probe_down_surface(
+                top_near_xy.x,
+                top_near_xy.y,
                 hit.world_max_z + 0.45,
                 floor_z + 0.45,
             )
             .unwrap_or(top_z0);
+            let z_far = probe_down_surface(
+                top_far_xy.x,
+                top_far_xy.y,
+                hit.world_max_z + 0.45,
+                floor_z + 0.45,
+            )
+            .filter(|&z| (z - z_near).abs() <= 0.28)
+            .unwrap_or(z_near);
+            let top_z = z_near.max(z_far);
             let h = top_z - floor_z;
-            if !(0.55..=1.32).contains(&h) {
+            if !(0.50..=1.35).contains(&h) {
                 return None;
             }
-            let height_adjust = (h - 0.80).clamp(-0.18, 0.24);
-            // Tight `+0.08 m` offset from actual hood lip so leaning torso & hands rest solidly ON the hood.
-            let anchor_xy = contact_xy.add(outward.scale(0.08));
-            let anchor_pos = Vec3::new(
-                anchor_xy.x,
-                anchor_xy.y,
-                floor_z + PED_STANDING_HALF_HEIGHT + height_adjust,
-            );
+            // Pull 24 cm inward from the front hood lip: actor1 (`SKEL_ROOT.y ~ -0.33..+0.02`) rests
+            // squarely ON the hood, while standing actor0 (`SKEL_ROOT.y ~ +0.10..+0.35`) stands right
+            // up against the front bumper/hood edge. `skeleton.rs` further refines per-stage XY/Z!
+            let anchor_xy = contact_xy.sub(outward.scale(0.24));
+            let anchor_z = (top_z + 0.18).clamp(floor_z + 0.78, floor_z + 1.24);
+            let anchor_pos = Vec3::new(anchor_xy.x, anchor_xy.y, anchor_z);
             let anchor_yaw = yaw_for_local_pos_y(outward);
             let exit_spots = Some(compute_separated_exit_spots(
                 contact_xy,
@@ -1218,6 +1446,13 @@ fn scan_nearby_parked_car(
                 floor_z,
                 dist_to_player: hit.dist_2d,
                 exit_spots,
+                car_constraint: Some(CarSceneConstraint::Hood(CarHoodProfile {
+                    contact_xy,
+                    outward,
+                    hood_z: top_z,
+                    floor_z,
+                    is_trunk: false,
+                })),
             })
         }
         FurnitureKind::CarSide => {
@@ -1245,6 +1480,7 @@ fn scan_nearby_parked_car(
                 floor_z,
                 dist_to_player: hit.dist_2d,
                 exit_spots,
+                car_constraint: None,
             })
         }
         _ => None,
@@ -1400,6 +1636,7 @@ fn scan_nearby_wall(
         floor_z,
         dist_to_player: dist,
         exit_spots,
+        car_constraint: None,
     })
 }
 
@@ -1408,7 +1645,10 @@ fn scan_nearby_wall(
 /// 2. On foot inside a safehouse next to crib furniture: Bed / Couch / Chair / Table / Counter.
 /// 3. On foot beside a parked car (anywhere in Leonida): Car Hood / Car Trunk / Truck Bed / Car Side.
 /// 4. On foot pressed up against a real vertical wall (anywhere in Leonida): Wall.
+#[allow(clippy::too_many_arguments)]
 pub fn scan_context_targets(
+    player_ped: usize,
+    companion_ped: usize,
     player_pos: Vec3,
     player_yaw: f32,
     companion_pos: Vec3,
@@ -1436,7 +1676,15 @@ pub fn scan_context_targets(
     let mut diag_counts = (0usize, 0usize, 0usize, 0usize, 0usize);
     let result = if let (Some(jv), Some(cv)) = (jason_veh, companion_veh) {
         if jv == cv {
-            scan_in_parked_car(jv, player_pos, companion_pos, now_ms, &mut tracker)
+            scan_in_parked_car(
+                jv,
+                player_ped,
+                companion_ped,
+                player_pos,
+                companion_pos,
+                now_ms,
+                &mut tracker,
+            )
         } else {
             tracker.reset();
             None
@@ -1524,6 +1772,221 @@ pub fn has_active_target() -> bool {
     HAS_ACTIVE_TARGET.load(Ordering::Acquire)
 }
 
+/// Verified Jack of Hearts (`NM19_CLB_1_BESPOKE`) plush VIP booth chair archetype keys.
+pub const KEY_CLUB_CHAIR_01A: u64 = 0x4FBB_13A7_13CD_10B7;
+pub const KEY_ARM_CHAIR_08A: u64 = 0xA02F_F98C_900F_65E7;
+pub const KEY_ARM_CHAIR_01A: u64 = 0xCDEE_3EBD_E0FA_E84B;
+
+/// Priority tier (lower = better) for selecting a secluded private VIP booth seat inside a strip club:
+/// - `0`: 2nd-floor VIP booth plush club chairs (`prop_am_chair_club_01a` / `prop_am_chair_arm_08a` —
+///        verified in `NM19_CLB_1_BESPOKE` Rooms 20, 09 & 18, ~3.4 m above the crowded main floor)
+/// - `1`: 2nd-floor VIP booth couches / other full chairs
+/// - `2`: Ground-floor plush club chairs / couches (fallback for single-story clubs)
+/// - `3`: Other full chairs
+///
+/// `seat_floor_z` is physical floor Z (`world_min_z` / probed `floor_z`); `main_ped_floor_z` is
+/// the standing ped-center Z on the main club floor (`physical_floor + 0.965 m`).
+pub fn vip_seat_priority_tier(
+    key64: u64,
+    kind: FurnitureKind,
+    seat_floor_z: f32,
+    main_ped_floor_z: f32,
+) -> u8 {
+    let is_upper_vip = main_ped_floor_z.is_finite() && {
+        let main_phys_floor_z = main_ped_floor_z - PED_STANDING_HALF_HEIGHT;
+        let dz = seat_floor_z - main_phys_floor_z;
+        (1.80..=5.50).contains(&dz)
+    };
+    let is_plush_vip_chair = matches!(key64, KEY_CLUB_CHAIR_01A | KEY_ARM_CHAIR_08A);
+    let is_plush_or_couch =
+        is_plush_vip_chair || key64 == KEY_ARM_CHAIR_01A || kind == FurnitureKind::Couch;
+
+    if is_upper_vip {
+        if is_plush_vip_chair { 0 } else { 1 }
+    } else if is_plush_or_couch {
+        2
+    } else {
+        3
+    }
+}
+
+/// Pure geometric anchor calculation for a verified MLO private VIP booth banquette seat
+/// (`CScenarioPoint` world position + outward scenario heading `h` where RAGE `+Y = (-sin(h), cos(h))`).
+///
+/// Returns `(outward_unit, anchor_pos, anchor_yaw)` matching `FurnitureKind::Couch`:
+/// - `anchor_yaw = yaw_for_local_neg_y(outward)` so VISF `.panim` (`local -Y = outward`) AND
+///   native paired `1m_1f` Lap Dance (`lap_yaw = anchor_yaw + PI == scenario_heading_rad`) BOTH
+///   face directly outward into the open center of the U-shaped VIP booth.
+/// - `anchor_pos.z = floor_z + PED_STANDING_HALF_HEIGHT + (seat_h - 0.46).clamp(-0.12, 0.18)`.
+pub(crate) fn compute_verified_club_booth_anchor(
+    seat_pos: Vec3,
+    floor_z: f32,
+    surface_z: f32,
+    scenario_heading_rad: f32,
+) -> (Vec3, Vec3, f32) {
+    let outward = Vec3::new(-scenario_heading_rad.sin(), scenario_heading_rad.cos(), 0.0);
+    let seat_h = (surface_z - floor_z).clamp(0.22, 0.88);
+    let seat_adjust = (seat_h - 0.46).clamp(-0.12, 0.18);
+    let anchor_pos = Vec3::new(
+        seat_pos.x,
+        seat_pos.y,
+        floor_z + PED_STANDING_HALF_HEIGHT + seat_adjust,
+    );
+    let anchor_yaw = yaw_for_local_neg_y(outward);
+    (outward, anchor_pos, anchor_yaw)
+}
+
+/// Builds a live `WorldProbe`-validated `FurnitureTarget` (`FurnitureKind::Couch`) for a verified
+/// MLO private VIP booth banquette seat (e.g. The Jack of Hearts 2nd-floor VIP booths extracted
+/// from `levels.rpf`).
+///
+/// Tightly clamps live `WorldProbe` rays around `expected_floor_z` (`±0.35 m`) and
+/// `expected_surface_z` (`±0.25 m`), falling back to the verified MLO heights if a ray hits a
+/// decorative prop or backrest so probing from the 1st floor can NEVER snap down to the lower floor.
+pub fn build_verified_club_booth_target(
+    seat_pos: Vec3,
+    expected_floor_z: f32,
+    expected_surface_z: f32,
+    scenario_heading_rad: f32,
+    player_pos: Vec3,
+) -> FurnitureTarget {
+    let outward_init = Vec3::new(-scenario_heading_rad.sin(), scenario_heading_rad.cos(), 0.0);
+
+    // Probe the real 2nd-floor booth floor 0.72 m in front of the banquette (where feet rest),
+    // rejecting hits outside `expected_floor_z ± 0.35 m` so tables or the 1st floor never win.
+    let front_xy = seat_pos.add(outward_init.scale(0.72));
+    let floor_z = probe_down_surface(
+        front_xy.x,
+        front_xy.y,
+        expected_floor_z + 0.35,
+        expected_floor_z - 0.35,
+    )
+    .filter(|&z| (z - expected_floor_z).abs() <= 0.35)
+    .unwrap_or(expected_floor_z);
+
+    // Probe the real banquette cushion top at `seat_pos`, clamped to `expected_surface_z ± 0.25 m`.
+    let surface_z = probe_down_surface(
+        seat_pos.x,
+        seat_pos.y,
+        expected_surface_z + 0.25,
+        (floor_z + 0.22).max(expected_surface_z - 0.25),
+    )
+    .filter(|&z| (z - expected_surface_z).abs() <= 0.25)
+    .unwrap_or(expected_surface_z);
+
+    let (outward, anchor_pos, anchor_yaw) =
+        compute_verified_club_booth_anchor(seat_pos, floor_z, surface_z, scenario_heading_rad);
+
+    let ((mut e0, y0), (mut e1, y1)) =
+        compute_separated_exit_spots(anchor_pos, outward, floor_z, anchor_yaw);
+    let stand_z = floor_z + PED_STANDING_HALF_HEIGHT;
+    if (e0.z - stand_z).abs() > 0.30 {
+        e0.z = stand_z;
+    }
+    if (e1.z - stand_z).abs() > 0.30 {
+        e1.z = stand_z;
+    }
+
+    FurnitureTarget {
+        entity: 0,
+        key64: 0,
+        kind: FurnitureKind::Couch,
+        is_building: true,
+        world_pos: Vec3::new(seat_pos.x, seat_pos.y, surface_z),
+        anchor_pos,
+        anchor_yaw,
+        surface_z,
+        floor_z,
+        dist_to_player: seat_pos.dist_2d(player_pos),
+        exit_spots: Some(((e0, y0), (e1, y1))),
+        car_constraint: None,
+    }
+}
+
+/// Scans real chairs & sofas (`FurnitureKind::Chair | FurnitureKind::Couch`) inside a strip club
+/// MLO within `max_radius` meters of `origin` (across ground & 2nd-floor VIP booths, `|dz| <= 6.5m`),
+/// resolving exact `WorldProbe` floor/cushion heights and safe separated exit spots for each seat.
+/// Strongly prioritizes secluded 2nd-floor VIP booth chairs (`vip_seat_priority_tier`), sorted by
+/// tier then distance to `origin`.
+pub fn scan_club_vip_seats(
+    origin: Vec3,
+    max_radius: f32,
+    main_ped_floor_z: f32,
+) -> Vec<FurnitureTarget> {
+    let club_int = get_interior_at_coords(origin);
+    let mut candidates: Vec<(u8, f32, usize, u64, FurnitureKind, bool, ObbHit)> = Vec::new();
+    let mut consider = |ent: usize, ent_pos: Vec3, is_building: bool| {
+        if (ent_pos.z - origin.z).abs() > 6.5 {
+            return;
+        }
+        let d2 = ent_pos.dist_2d(origin);
+        if d2 > max_radius {
+            return;
+        }
+        if club_int != 0 && get_interior_at_coords(ent_pos) != club_int {
+            return;
+        }
+        let Some((key64, bb_min, bb_max)) = entity_model_key64_and_aabb(ent) else {
+            return;
+        };
+        let Some(kind) = lookup_furniture_kind(key64) else {
+            return;
+        };
+        if !matches!(kind, FurnitureKind::Chair | FurnitureKind::Couch) {
+            return;
+        }
+        let Some((right, fwd, up, pos)) = entity_basis_and_pos(ent) else {
+            return;
+        };
+        let Some(hit) = compute_obb_hit(right, fwd, up, pos, bb_min, bb_max, origin) else {
+            return;
+        };
+        // Reject tall narrow barstools (`size_xy < 0.48m` & tall) in favor of real booth chairs/sofas.
+        let size_x = (bb_max.x - bb_min.x).abs();
+        let size_y = (bb_max.y - bb_min.y).abs();
+        let size_z = (bb_max.z - bb_min.z).abs();
+        if kind == FurnitureKind::Chair && size_x.max(size_y) < 0.48 && size_z > 0.65 {
+            return;
+        }
+        let tier = vip_seat_priority_tier(key64, kind, hit.world_min_z, main_ped_floor_z);
+        candidates.push((tier, hit.dist_2d, ent, key64, kind, is_building, hit));
+    };
+
+    let _ = for_each_live_object(|obj, pos| consider(obj, pos, false));
+    let _ = for_each_live_building(|bldg, pos| consider(bldg, pos, true));
+    candidates.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.total_cmp(&b.1)));
+
+    let mut out = Vec::new();
+    for &(_tier, _dist, ent, key64, kind, is_building, ref hit) in candidates.iter().take(32) {
+        // Use the seat's own vertical reference so 2nd-floor VIP booth seats probe their own floor!
+        let ref_pos = Vec3::new(hit.pos.x, hit.pos.y, hit.world_min_z + 0.90);
+        if let Some((anchor_pos, anchor_yaw, surface_z, floor_z)) =
+            resolve_anchor_with_world_probe(hit, kind, ref_pos)
+        {
+            let outward = outward_face_normal(hit, kind);
+            let exit_spots = Some(compute_separated_exit_spots(anchor_pos, outward, floor_z, anchor_yaw));
+            out.push(FurnitureTarget {
+                entity: ent,
+                key64,
+                kind,
+                is_building,
+                world_pos: hit.pos,
+                anchor_pos,
+                anchor_yaw,
+                surface_z,
+                floor_z,
+                dist_to_player: hit.dist_2d,
+                exit_spots,
+                car_constraint: None,
+            });
+            if out.len() >= 16 {
+                break;
+            }
+        }
+    }
+    out
+}
+
 /// Returns `(primary, optional_secondary)` currently highlighted targets.
 pub fn active_targets() -> Option<(FurnitureTarget, Option<FurnitureTarget>)> {
     STATE
@@ -1566,6 +2029,8 @@ pub fn clear_pending_scene() {
 /// client parks his car).
 pub fn solve_parked_car_targets_now(
     veh: usize,
+    player_ped: usize,
+    companion_ped: usize,
     player_pos: Vec3,
     companion_pos: Vec3,
 ) -> Option<(FurnitureTarget, Option<FurnitureTarget>)> {
@@ -1577,7 +2042,15 @@ pub fn solve_parked_car_targets_now(
         last_pos: veh_pos,
         last_ms: 1000,
     };
-    scan_in_parked_car(veh, player_pos, companion_pos, 1500, &mut tracker)
+    scan_in_parked_car(
+        veh,
+        player_ped,
+        companion_ped,
+        player_pos,
+        companion_pos,
+        1500,
+        &mut tracker,
+    )
 }
 
 #[cfg(test)]
@@ -1684,66 +2157,147 @@ mod tests {
     }
 
     #[test]
-    fn car_front_anchor_clears_roof_dashboard_and_door_for_sedans_and_trucks() {
+    fn car_front_anchor_and_ceiling_profile_match_sedans_trucks_and_convertibles() {
         let r = Vec3::new(1.0, 0.0, 0.0);
         let f = Vec3::new(0.0, 1.0, 0.0);
 
-        // Low sedan with sloped windshield (glass at 3.32 vs roof peak at 3.80):
-        // floor=2.43, seat_ref=(+0.42, +0.20, 3.07)
-        let (sedan_a, _) = compute_car_front_anchor(
+        // Low coupe/sedan with sloped windshield: seat_pelvis at (+0.42, +0.20, 2.95),
+        // flat roof headliner 3.66 above seat, sloping down to 3.20 at +0.72m ahead.
+        let sedan_ceil = [3.62, 3.66, 3.66, 3.60, 3.42, 3.20, 3.05];
+        let (sedan_a, _, sedan_prof) = compute_car_front_anchor(
             Vec3::new(0.0, 0.0, 2.95),
             r,
             f,
             Vec3::new(-0.95, -2.20, -0.52),
             Vec3::new(0.95, 2.20, 0.85),
-            Vec3::new(0.42, 0.20, 3.07),
+            Vec3::new(0.42, 0.20, 2.95),
             2.43,
             3.80,
             true,
-            Some(3.76),
-            Some(3.32),
+            sedan_ceil,
         );
-        // Nudged inward 4cm from right door & flush -4cm against backrest on 4-seat sedan
+        // Nudged inward 4 cm from closed passenger door & +6 cm forward onto seat cushion;
+        // base anchor Z = seat_pelvis.z + 0.44 so actor0 seats directly on the cushion!
         assert!((sedan_a.x - 0.38).abs() < 1e-4);
-        assert!((sedan_a.y - 0.16).abs() < 1e-4);
-        // Clamped to sloped windshield glass (3.32 - 0.24 = 3.08) so Lap Ride head (+0.14 = 3.22) stays inside glass!
-        assert!(sedan_a.z + 0.14 <= 3.32 - 0.09);
-        assert!(sedan_a.z + 0.42 <= 3.76 - 0.10);
-        assert!(sedan_a.z >= 2.43 + 0.42);
+        assert!((sedan_a.y - 0.26).abs() < 1e-4);
+        assert!((sedan_a.z - 3.39).abs() < 1e-4);
+        assert_eq!(sedan_prof.max_recline_back_m, 0.0);
+        // Piecewise-linear ceiling interpolation across roof & sloped windshield
+        assert!((sedan_prof.ceiling_at_fwd(0.0).unwrap() - 3.66).abs() < 1e-4);
+        assert!((sedan_prof.ceiling_at_fwd(0.61).unwrap() - 3.31).abs() < 1e-4);
 
-        // Tall pickup truck (2-seat cab): floor=1.90, roof=3.85, windshield=3.65, seat_ref=(+0.50, +0.35, 3.16)
-        let (truck_a, _) = compute_car_front_anchor(
+        // Rear bench with live rear-seated ped: scooted +10 cm forward onto cushion, centered at mid_x
+        let (rear_a, _, rear_prof) = compute_car_rear_anchor(
+            Vec3::new(0.0, 0.0, 2.95),
+            r,
+            f,
+            Vec3::new(-0.95, -2.20, -0.52),
+            Vec3::new(0.95, 2.20, 0.85),
+            Vec3::new(0.42, 0.20, 2.95),
+            Some(Vec3::new(0.42, -0.65, 2.97)),
+            2.43,
+            3.80,
+            sedan_ceil,
+        );
+        assert!((rear_a.x - 0.0).abs() < 1e-4);
+        assert!((rear_a.y - (-0.55)).abs() < 1e-4);
+        assert_eq!(rear_prof.max_recline_back_m, 0.0);
+
+        // Tall pickup truck (2-seat cab): roomy headroom, smaller recline room behind seat
+        let truck_ceil = [3.70, 3.74, 3.74, 3.72, 3.64, 3.55, 3.42];
+        let (truck_a, _, truck_prof) = compute_car_front_anchor(
             Vec3::new(0.0, 0.0, 2.85),
             r,
             f,
             Vec3::new(-1.05, -2.65, -0.95),
             Vec3::new(1.05, 2.65, 1.00),
-            Vec3::new(0.50, 0.35, 3.16),
+            Vec3::new(0.50, 0.35, 3.04),
             1.90,
             3.85,
             false,
-            Some(3.82),
-            Some(3.65),
+            truck_ceil,
         );
         assert!((truck_a.x - 0.46).abs() < 1e-4);
-        assert!((truck_a.y - 0.33).abs() < 1e-4);
-        assert!(truck_a.z + 0.42 <= 3.82 - 0.10);
-        assert!(truck_a.z + 0.14 <= 3.65 - 0.09);
+        assert!((truck_a.z - 3.48).abs() < 1e-4);
+        assert!(truck_prof.max_recline_back_m <= 0.20);
 
-        // Convertible (downward ray hits seat cushion at 3.05, NOT a roof -> ignored cleanly!)
-        let (conv_a, _) = compute_car_front_anchor(
+        // Open-top convertible: all ceiling stations are NAN -> ceiling_at_fwd returns None!
+        let conv_ceil = [f32::NAN; 7];
+        let (conv_a, _, conv_prof) = compute_car_front_anchor(
             Vec3::new(0.0, 0.0, 2.50),
             r,
             f,
             Vec3::new(-0.95, -2.10, -0.55),
             Vec3::new(0.95, 2.10, 1.10),
-            Vec3::new(0.42, 0.20, 3.05),
+            Vec3::new(0.42, 0.20, 2.93),
             2.40,
             3.60,
             false,
-            Some(3.05),
-            Some(3.02),
+            conv_ceil,
         );
-        assert!((conv_a.z - 3.06).abs() < 0.02);
+        assert!((conv_a.z - 3.37).abs() < 1e-4);
+        assert!(conv_prof.ceiling_at_fwd(0.0).is_none());
+        assert!(conv_prof.ceiling_at_fwd(0.5).is_none());
+    }
+
+    #[test]
+    fn vip_seat_priority_prefers_second_floor_private_booth_chairs() {
+        // Main club floor ped center Z ~ 3.38m -> physical floor ~ 2.415m.
+        // 2nd-floor VIP private booths sit at physical floor Z ~ 5.80m (+3.385m above main floor).
+        let main_ped_z = 3.38;
+        assert_eq!(
+            vip_seat_priority_tier(KEY_CLUB_CHAIR_01A, FurnitureKind::Chair, 5.80, main_ped_z),
+            0,
+            "2nd-floor prop_am_chair_club_01a must be top priority tier 0"
+        );
+        assert_eq!(
+            vip_seat_priority_tier(KEY_ARM_CHAIR_08A, FurnitureKind::Chair, 5.80, main_ped_z),
+            0,
+            "2nd-floor prop_am_chair_arm_08a must be top priority tier 0"
+        );
+        assert_eq!(
+            vip_seat_priority_tier(0x1111, FurnitureKind::Couch, 5.80, main_ped_z),
+            1,
+            "2nd-floor couch must outrank ground-floor chairs"
+        );
+        assert_eq!(
+            vip_seat_priority_tier(KEY_ARM_CHAIR_01A, FurnitureKind::Chair, 2.45, main_ped_z),
+            2,
+            "ground-floor lobby chair must fall below upstairs VIP booth chairs"
+        );
+        assert_eq!(
+            vip_seat_priority_tier(0x2222, FurnitureKind::Chair, 2.45, main_ped_z),
+            3
+        );
+    }
+
+    #[test]
+    fn verified_club_booth_anchor_matches_couch_orientation_and_height() {
+        // Jack of Hearts 2F VIP Booth #1 (from levels.rpf CScenarioPoint + VIP antigrief zone)
+        let (out1, anchor1, yaw1) = compute_verified_club_booth_anchor(
+            Vec3::new(-678.21, 1228.64, 6.12),
+            5.62,
+            6.12,
+            2.79,
+        );
+        assert!((out1.x * out1.x + out1.y * out1.y - 1.0).abs() < 1e-5);
+        assert!(out1.x < -0.30 && out1.y < -0.90, "Booth #1 must face SSW into booth center");
+        // VISF Couch local -Y must align with outward vector
+        let visf_out1 = Vec3::new(0.0, -1.0, 0.0).rotate_z(yaw1);
+        assert!((visf_out1.x - out1.x).abs() < 1e-4 && (visf_out1.y - out1.y).abs() < 1e-4);
+        // seat_h = 0.50 -> seat_adjust = +0.04 -> anchor_z = 5.62 + 0.965 + 0.04 = 6.625
+        assert!((anchor1.z - 6.625).abs() < 1e-4);
+
+        // Jack of Hearts 2F VIP Booth #2
+        let (out2, anchor2, yaw2) = compute_verified_club_booth_anchor(
+            Vec3::new(-684.06, 1231.40, 6.08),
+            5.62,
+            6.08,
+            2.74,
+        );
+        let visf_out2 = Vec3::new(0.0, -1.0, 0.0).rotate_z(yaw2);
+        assert!((visf_out2.x - out2.x).abs() < 1e-4 && (visf_out2.y - out2.y).abs() < 1e-4);
+        // seat_h = 0.46 -> seat_adjust = 0.0 -> anchor_z = 5.62 + 0.965 = 6.585
+        assert!((anchor2.z - 6.585).abs() < 1e-4);
     }
 }

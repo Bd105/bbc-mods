@@ -596,6 +596,25 @@ const TOP_SLOTS: &[u32] = &[
     0x284F_1925, // necklaces (prevents stretched necklace chain across neck/chest in kneeling/lying poses)
 ];
 
+/// Outerwear-only slots stripped for `StripLevel::StageLingerie` (shirts, jackets, dresses,
+/// pants, shorts, skirts, hats, scarves, gloves, shades) while keeping bras/pasties/lingerie,
+/// panties/undies, and shoes/heels intact for Lucia/Vicki's club stage look!
+const OUTERWEAR_SLOTS: &[u32] = &[
+    0xB717_4333, 0x3F50_F104, 0x1B3E_549C, 0x70D4_BE6A, 0xB82D_0DBA, 0xAC64_1C9A, 0x690F_FEE0, 0x96B7_9275,
+    0xE067_789F, 0xAC82_AD6B, 0xA292_6F9B, 0x8024_7D56, 0xA90A_E93C, 0xBCFE_AD6C, 0xF2A8_5059, 0xE06D_30CE,
+    0x485E_E834, 0x1F46_FAEE, 0x1B2A_E76C, // tops / shirts / jackets / dresses / jumpsuits / rompers / coats / vests / sweaters
+    0x1D4C_528A, 0x9173_11A8, 0xA0E3_AB7F, // pants / shorts / skirts
+    0xD49A_5421, 0xB8F8_D0AE, 0x9925_C067, 0x2A22_B906, 0xA6D1_34C6, 0xEABE_0032, // shades / bandanas / hats / scarves / belts / gloves
+];
+
+/// Innerwear bra/lingerie/swimsuit/pastie slots kept intact under `StripLevel::StageLingerie`.
+const BRA_LINGERIE_SLOTS: &[u32] = &[
+    0xA997_270C, 0x3459_6CE1, 0xB26E_035D, 0x1FA3_2872, 0xB448_9362,
+];
+
+/// Innerwear panties/basebottoms slots kept intact under `StripLevel::StageLingerie`.
+const UNDIES_SLOTS: &[u32] = &[0x768B_C00A, 0x4E34_7DC1];
+
 /// Pants/shorts/skirts + underwear only (used for keeping tops on while exposing lower anatomy).
 const BOTTOMS_ONLY_SLOTS: &[u32] = &[
     0x1D4C_528A, 0x9173_11A8, 0xA0E3_AB7F, // pants / shorts / skirts
@@ -804,6 +823,22 @@ pub fn worn_pieces(ped: usize) -> Vec<Piece> {
 fn piece_should_strip_for(p: Piece, level: StripLevel, is_mandy: bool) -> bool {
     match level {
         StripLevel::None => false,
+        StripLevel::StageLingerie => {
+            if is_mandy {
+                if p.item == ITEM_MANDY_BIKINI_TOP || p.item == ITEM_MANDY_BIKINI_BOTTOM {
+                    false
+                } else {
+                    // Strip Mandy's street clothes/outerwear + old bra/undies (replaced by her bikini),
+                    // keeping her heels/shoes intact for stage dancing.
+                    TOP_SLOTS.contains(&p.slot)
+                        || BOTTOMS_ONLY_SLOTS.contains(&p.slot)
+                        || OUTERWEAR_SLOTS.contains(&p.slot)
+                }
+            } else {
+                // Lucia / Vicki: strip street outerwear down to her native bra/pasties + panties + heels!
+                OUTERWEAR_SLOTS.contains(&p.slot)
+            }
+        }
         StripLevel::BottomsOnly => BOTTOMS_ONLY_SLOTS.contains(&p.slot),
         StripLevel::Bikini => {
             if !is_mandy {
@@ -873,6 +908,21 @@ fn required_female_pieces(profile: FemaleNudeProfile, cur_worn: &[Piece], level:
     };
     match level {
         StripLevel::None => {}
+        StripLevel::StageLingerie => {
+            if profile.is_mandy {
+                need.push(Piece { item: ITEM_MANDY_BIKINI_TOP, variant: BASE_VARIANT, slot: SLOT_BRAS });
+                need.push(Piece { item: ITEM_MANDY_BIKINI_BOTTOM, variant: BASE_VARIANT, slot: SLOT_UNDIES });
+            } else {
+                // If Lucia/Vicki was wearing a one-piece/dress with no bra or no panties underneath,
+                // ensure native chest/lower anatomy is present so no void mesh ever appears.
+                if !cur_worn.iter().any(|w| BRA_LINGERIE_SLOTS.contains(&w.slot)) {
+                    add_chest(&mut need);
+                }
+                if !cur_worn.iter().any(|w| UNDIES_SLOTS.contains(&w.slot)) {
+                    add_genitals(&mut need);
+                }
+            }
+        }
         StripLevel::Bikini => {
             if profile.is_mandy {
                 need.push(Piece { item: ITEM_MANDY_BIKINI_TOP, variant: BASE_VARIANT, slot: SLOT_BRAS });
@@ -905,7 +955,7 @@ fn required_male_pieces(profile: MaleNudeProfile, cur_worn: &[Piece], level: Str
                 need.push(Piece { item: profile.genitals, variant: var, slot: SLOT_MALE_GENITALS });
             }
         }
-        StripLevel::None | StripLevel::Bikini | StripLevel::Top => {}
+        StripLevel::None | StripLevel::StageLingerie | StripLevel::Bikini | StripLevel::Top => {}
     }
     need
 }
@@ -2426,7 +2476,15 @@ pub extern "win64" fn hook_unlock(mtx: usize) {
         let pester_prompt_work = crate::pester::has_prompt_work();
         let escort_work = crate::escort::has_script_work();
         let flirt_work = crate::flirt::has_script_work();
-        if undress_work || bootycall_work || fappages_prompt_work || pester_prompt_work || escort_work || flirt_work {
+        let strip_club_work = crate::strip_club::has_script_work();
+        if undress_work
+            || bootycall_work
+            || fappages_prompt_work
+            || pester_prompt_work
+            || escort_work
+            || flirt_work
+            || strip_club_work
+        {
             let entered = IN_HOOK.with(|f| {
                 if f.get() {
                     false
@@ -2453,6 +2511,9 @@ pub extern "win64" fn hook_unlock(mtx: usize) {
                 }
                 if flirt_work {
                     unsafe { crate::flirt::pump_script_thread_locked(crate::now_ms()) };
+                }
+                if strip_club_work {
+                    unsafe { crate::strip_club::pump_script_thread_locked(crate::now_ms()) };
                 }
                 IN_HOOK.with(|f| f.set(false));
             }

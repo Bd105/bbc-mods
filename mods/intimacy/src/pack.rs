@@ -13,6 +13,7 @@ const PANIM_VERSION: u16 = 1;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum StripLevel {
     None,
+    StageLingerie,
     BottomsOnly,
     Bikini,
     Top,

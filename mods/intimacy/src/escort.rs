@@ -41,7 +41,8 @@ use crate::pack::StripLevel;
 use crate::rva::{
     DEFAULT_NAVMESH_FINAL_HEADING, DRIVING_MODE_TAXI, LiveCashSnapshot, PinnedPedModelReq,
     TASK_ID_CONTROL_MOVEMENT, TASK_ID_ENTER_VEHICLE, TASK_ID_TURN_TO_FACE_ENTITY,
-    TASK_ID_VEHICLE_DRIVE_TO_COORD, WORLD_PROBE_FLAGS_MAP, add_native_blip_modifier_locked,
+    TASK_ID_VEHICLE_DRIVE_TO_COORD, WORLD_PROBE_FLAGS_MAP, WORLD_PROBE_FLAGS_MAP_AND_PROPS,
+    add_native_blip_modifier_locked,
     add_player_cash_locked, clear_native_blip_route_locked, clear_native_objective_text,
     clear_ped_tasks_immediately_real_locked, clear_ped_tasks_real_locked,
     configure_escort_client_ped_locked, create_native_blip_at_coords_locked, default_model_look,
@@ -133,7 +134,7 @@ const STREET_CLIENT_ROSTER: &[StreetClientArchetype] = &[
 /// Ped world Z offset above physical floor (`SKEL_L_Toe0 ~ -0.966 m`).
 const PED_STANDING_HALF_HEIGHT: f32 = 0.965;
 /// Distance from the true pole cylinder axis where Lucia anchors while dancing (`0.0m`:
-/// Rockstar's pole clips orbit around the local `(0, 0)` pole axis; collision is disabled + root
+/// Native pole clips orbit around the local `(0, 0)` pole axis; collision is disabled + root
 /// frozen at `tid == 0` so Havok cannot push her off the solid `CBuilding` pole).
 const POLE_EXIT_STANDOFF_M: f32 = 0.72;
 /// Maximum distance from a stripper pole to show `[Y / E] Dance on Pole`.
@@ -163,10 +164,15 @@ struct NativeDanceMove {
     /// hand(s) hold the virtual pole; Lucia anchors at `pole_center - right*grip_right - fwd*grip_fwd`.
     grip_right: f32,
     grip_fwd: f32,
+    /// Measured vertical Z offset applied on top of `floor_z + PED_STANDING_HALF_HEIGHT` on frame 0
+    /// so each clip lands flush on the stage deck without mid-air spawning.
+    base_z_offset: f32,
 }
 
-/// Real the Xbox title stripper pole dance & pole twerk moves verified in `anim.rpf`, with per-clip
+/// Real native stripper pole dance & pole twerk moves verified in `anim.rpf`, with per-clip
 /// gripping-hand offsets measured from live `SKEL_L_Hand` / `SKEL_R_Hand` telemetry.
+/// All moves use `base_z_offset = 0.0` so `TASK_SCRIPTED_ANIMATION` + native Foot-IK grounds
+/// Lucia cleanly at `floor_z + PED_STANDING_HALF_HEIGHT` without pushing her into the stage floor.
 const POLE_MOVES: &[NativeDanceMove] = &[
     NativeDanceMove {
         label: "Pole Pose B (High)",
@@ -175,6 +181,7 @@ const POLE_MOVES: &[NativeDanceMove] = &[
         looping: true,
         grip_right: 0.00,
         grip_fwd: 0.36,
+        base_z_offset: 0.0,
     },
     NativeDanceMove {
         label: "Pole Pose B (Low)",
@@ -183,6 +190,7 @@ const POLE_MOVES: &[NativeDanceMove] = &[
         looping: true,
         grip_right: 0.01,
         grip_fwd: 0.33,
+        base_z_offset: 0.0,
     },
     NativeDanceMove {
         label: "Pole Twerk (Front)",
@@ -191,6 +199,7 @@ const POLE_MOVES: &[NativeDanceMove] = &[
         looping: true,
         grip_right: 0.00,
         grip_fwd: 0.38,
+        base_z_offset: 0.0,
     },
     NativeDanceMove {
         label: "Pole Pose A (Low)",
@@ -199,38 +208,43 @@ const POLE_MOVES: &[NativeDanceMove] = &[
         looping: true,
         grip_right: 0.05,
         grip_fwd: -0.06,
+        base_z_offset: 0.0,
     },
     NativeDanceMove {
         label: "Delights Pole Spin",
         dict: "scripted@non_interactive_events@club@delights@pole_dancer@counterclockwise",
         clip: "cc_idle_00_ped_00",
         looping: true,
-        grip_right: -0.04,
-        grip_fwd: 0.42,
+        grip_right: -0.09,
+        grip_fwd: 0.35,
+        base_z_offset: 0.0,
     },
     NativeDanceMove {
         label: "Pole Twerk (On Back)",
         dict: "ambient@scenarios@prop@stripperpole@onback@dance@twerk@dancer@female_a@average@base",
         clip: "base",
         looping: true,
-        grip_right: 0.03,
-        grip_fwd: -0.44,
+        grip_right: 0.07,
+        grip_fwd: -0.43,
+        base_z_offset: 0.0,
     },
     NativeDanceMove {
-        label: "Delights Pole Flourish",
-        dict: "scripted@non_interactive_events@club@delights@single_pole_dancer",
-        clip: "p0_a_flourish_0_ped_00",
+        label: "Pole Pose C (Low)",
+        dict: "scripted@businesses@strip_club@joh@pole_dancer@pose_c_and_d",
+        clip: "c_low_base_ped_00",
         looping: true,
-        grip_right: -0.10,
-        grip_fwd: 0.28,
+        grip_right: 0.00,
+        grip_fwd: 0.34,
+        base_z_offset: 0.0,
     },
     NativeDanceMove {
-        label: "Delights Pole Tease",
-        dict: "scripted@non_interactive_events@club@delights@single_pole_dancer",
-        clip: "p1_a_flourish_0_ped_00",
+        label: "Pole Pose E (Low)",
+        dict: "scripted@businesses@strip_club@joh@pole_dancer@pose_e_and_f",
+        clip: "e_low_base_ped_00",
         looping: true,
-        grip_right: -0.08,
-        grip_fwd: 0.29,
+        grip_right: 0.00,
+        grip_fwd: 0.34,
+        base_z_offset: 0.0,
     },
     NativeDanceMove {
         label: "Pole Pose A (High)",
@@ -239,10 +253,11 @@ const POLE_MOVES: &[NativeDanceMove] = &[
         looping: true,
         grip_right: 0.21,
         grip_fwd: -0.07,
+        base_z_offset: 0.0,
     },
 ];
 
-/// Real the Xbox title street / free-roam standing & floor twerk moves verified in `anim.rpf`.
+/// Real native street / free-roam standing & floor twerk moves verified in `anim.rpf`.
 const TWERK_MOVES: &[NativeDanceMove] = &[
     NativeDanceMove {
         label: "Standing Twerk",
@@ -251,6 +266,7 @@ const TWERK_MOVES: &[NativeDanceMove] = &[
         looping: true,
         grip_right: 0.0,
         grip_fwd: 0.0,
+        base_z_offset: 0.0,
     },
     NativeDanceMove {
         label: "Hands-on-Ground Twerk",
@@ -259,6 +275,7 @@ const TWERK_MOVES: &[NativeDanceMove] = &[
         looping: true,
         grip_right: 0.0,
         grip_fwd: 0.0,
+        base_z_offset: 0.0,
     },
     NativeDanceMove {
         label: "Street Twerk (Style A)",
@@ -267,6 +284,7 @@ const TWERK_MOVES: &[NativeDanceMove] = &[
         looping: true,
         grip_right: 0.0,
         grip_fwd: 0.0,
+        base_z_offset: 0.0,
     },
     NativeDanceMove {
         label: "Street Twerk (Style B)",
@@ -275,6 +293,7 @@ const TWERK_MOVES: &[NativeDanceMove] = &[
         looping: true,
         grip_right: 0.0,
         grip_fwd: 0.0,
+        base_z_offset: 0.0,
     },
 ];
 
@@ -392,6 +411,7 @@ struct PendingEscortCashVerify {
 struct EscortState {
     // Pole detection
     nearby_pole: Option<StripperPoleTarget>,
+    snapped_stage_poles: Vec<(Vec3, f32, f32)>,
     last_pole_scan_ms: u64,
     last_logged_pole_sig: (usize, u64),
 
@@ -401,7 +421,8 @@ struct EscortState {
     anim_req: Option<AnimRequest>,
     active_anim: Option<(u32, u32)>,
     pending_stop_anim: Option<(u32, u32)>,
-    pole_telemetry_at_ms: u64,
+    pole_ground_next_ms: u64,
+    pole_ground_samples_left: u8,
     solo_outfit: SoloOutfitStage,
     pending_clear_player_tasks: bool,
     pending_clear_force_idle: bool,
@@ -473,6 +494,7 @@ impl EscortState {
     const fn new() -> Self {
         Self {
             nearby_pole: None,
+            snapped_stage_poles: Vec::new(),
             last_pole_scan_ms: 0,
             last_logged_pole_sig: (0, 0),
             dance_mode: DanceMode::None,
@@ -480,7 +502,8 @@ impl EscortState {
             anim_req: None,
             active_anim: None,
             pending_stop_anim: None,
-            pole_telemetry_at_ms: 0,
+            pole_ground_next_ms: 0,
+            pole_ground_samples_left: 0,
             solo_outfit: SoloOutfitStage::Clothed,
             pending_clear_player_tasks: false,
             pending_clear_force_idle: false,
@@ -590,14 +613,14 @@ fn is_geometric_indoor_pole(bb_min: Vec3, bb_max: Vec3, up_z: f32) -> bool {
     let sx = bb_max.x - bb_min.x;
     let sy = bb_max.y - bb_min.y;
     let sz = bb_max.z - bb_min.z;
-    if !(0.03..=0.45).contains(&sx) || !(0.03..=0.45).contains(&sy) {
+    if !(0.03..=0.55).contains(&sx) || !(0.03..=0.55).contains(&sy) {
         return false;
     }
     let aspect = sx / sy.max(0.001);
     if !(0.50..=2.00).contains(&aspect) {
         return false;
     }
-    (2.05..=5.00).contains(&sz)
+    (2.00..=9.50).contains(&sz)
 }
 
 /// Returns the local-space center of the metal pole cylinder inside a pole archetype.
@@ -617,8 +640,72 @@ fn pole_local_cylinder_center(key64: u64, bb_min: Vec3, bb_max: Vec3) -> Vec3 {
     )
 }
 
+/// Computes a vertical Z adjustment for a frozen pole-dance anchor so Lucia's lowest contact
+/// bone (toes, feet, or floor-resting hand) sits flush on `floor_z` instead of floating above or
+/// sinking into the stage deck. Leaves already-grounded poses (`|clearance| <= 0.035m`) and high
+/// aerial climbs (`clearance > 0.65m`) untouched.
+#[cfg(test)]
+pub(crate) fn compute_pole_ground_z_adjustment(
+    floor_z: f32,
+    toe_min_z: Option<f32>,
+    foot_min_z: Option<f32>,
+    hand_min_z: Option<f32>,
+) -> f32 {
+    let mut sole_est = f32::MAX;
+    if let Some(z) = toe_min_z {
+        sole_est = sole_est.min(z - 0.035);
+    }
+    if let Some(z) = foot_min_z {
+        sole_est = sole_est.min(z - 0.095);
+    }
+    if let Some(z) = hand_min_z {
+        sole_est = sole_est.min(z - 0.045);
+    }
+    if !sole_est.is_finite() || sole_est > 1e8 {
+        return 0.0;
+    }
+    let clearance = sole_est - floor_z;
+    if clearance > 0.035 && clearance <= 0.65 {
+        -clearance.clamp(0.0, 0.55)
+    } else if clearance < -0.035 && clearance >= -0.45 {
+        (-clearance).clamp(0.0, 0.35)
+    } else {
+        0.0
+    }
+}
+
+/// Normalizes an angle in radians into `[-PI, PI]`.
+#[inline]
+fn normalize_yaw_rad(mut yaw: f32) -> f32 {
+    while yaw > std::f32::consts::PI {
+        yaw -= std::f32::consts::TAU;
+    }
+    while yaw < -std::f32::consts::PI {
+        yaw += std::f32::consts::TAU;
+    }
+    yaw
+}
+
+/// Picks the closest yaw to `preferred_yaw` for which `is_open(yaw)` holds, sweeping symmetrically
+/// in increasing angular steps so a player approaching from a stage lip or wall smoothly rotates
+/// onto the nearest open solid stage deck facing the pole.
+pub(crate) fn select_open_pole_yaw(preferred_yaw: f32, mut is_open: impl FnMut(f32) -> bool) -> f32 {
+    const OFFSETS_DEG: &[f32] = &[
+        0.0, 15.0, -15.0, 30.0, -30.0, 45.0, -45.0, 60.0, -60.0, 90.0, -90.0, 120.0, -120.0,
+        150.0, -150.0, 180.0,
+    ];
+    for &deg in OFFSETS_DEG {
+        let cand = normalize_yaw_rad(preferred_yaw + deg.to_radians());
+        if is_open(cand) {
+            return cand;
+        }
+    }
+    normalize_yaw_rad(preferred_yaw)
+}
+
 /// Computes Lucia's world anchor position for a specific pole move with measured local hand-grip
-/// offset `(grip_right, grip_fwd)`, placing her gripping hand(s) dead-center on `pole_center`.
+/// offset `(grip_right, grip_fwd)` and frame-0 `base_z_offset`, placing her gripping hand(s)
+/// dead-center on `pole_center` and her feet/floor-hand flush on `floor_z`.
 #[inline]
 fn compute_pole_move_anchor(
     pole_center: Vec3,
@@ -626,8 +713,9 @@ fn compute_pole_move_anchor(
     yaw: f32,
     grip_right: f32,
     grip_fwd: f32,
+    base_z_offset: f32,
 ) -> Vec3 {
-    // GTA RAGE basis: fwd = (-sin(yaw), cos(yaw)), right = (cos(yaw), sin(yaw))
+    // Engine basis: fwd = (-sin(yaw), cos(yaw)), right = (cos(yaw), sin(yaw))
     let (sy, cy) = yaw.sin_cos();
     let fx = -sy;
     let fy = cy;
@@ -636,16 +724,44 @@ fn compute_pole_move_anchor(
     Vec3::new(
         pole_center.x - rx * grip_right - fx * grip_fwd,
         pole_center.y - ry * grip_right - fy * grip_fwd,
-        floor_z + PED_STANDING_HALF_HEIGHT,
+        floor_z + PED_STANDING_HALF_HEIGHT + base_z_offset,
     )
+}
+
+/// Computes `(anchor_pos, stand_yaw, exit_pos, exit_yaw)` for a chosen `stand_yaw` facing the pole.
+#[inline]
+fn compute_pole_transforms_with_yaw(
+    pole_center: Vec3,
+    floor_z: f32,
+    stand_yaw: f32,
+    mv: NativeDanceMove,
+    exit_standoff: f32,
+) -> (Vec3, f32, Vec3, f32) {
+    let (sy, cy) = stand_yaw.sin_cos();
+    // `fwd = (-sy, cy)` points toward the pole; `away = (sy, -cy)` points away from the pole.
+    let anchor = compute_pole_move_anchor(
+        pole_center,
+        floor_z,
+        stand_yaw,
+        mv.grip_right,
+        mv.grip_fwd,
+        mv.base_z_offset,
+    );
+    let exit_pos = Vec3::new(
+        pole_center.x + sy * exit_standoff,
+        pole_center.y - cy * exit_standoff,
+        floor_z + PED_STANDING_HALF_HEIGHT,
+    );
+    (anchor, stand_yaw, exit_pos, stand_yaw)
 }
 
 /// Computes `(anchor_pos, stand_yaw, exit_pos, exit_yaw)` for pole dancing:
 /// - `stand_yaw` faces toward the pole from Lucia's approach side so she dances on the open room side.
-/// - `anchor_pos` applies the active move's measured `(grip_right, grip_fwd)` so her gripping
-///   hand(s) wrap dead-center around the real metal pole cylinder.
+/// - `anchor_pos` applies the active move's measured `(grip_right, grip_fwd, base_z_offset)` so her
+///   gripping hand(s) wrap dead-center around the real metal pole cylinder and her feet sit flush.
 /// - `exit_pos` is a safe grounded dismount point `POLE_EXIT_STANDOFF_M` clear of the pole on her
 ///   approach side, used BEFORE re-enabling collision & unfreezing on Stop Dancing.
+#[cfg(test)]
 fn compute_pole_transforms(
     pole_center: Vec3,
     floor_z: f32,
@@ -660,16 +776,70 @@ fn compute_pole_transforms(
         away.x /= len;
         away.y /= len;
     }
-    // Facing TOWARD pole (`-away`), matching GTA RAGE `fwd = (-sin(yaw), cos(yaw))`.
+    // Facing TOWARD pole (`-away`), matching engine `fwd = (-sin(yaw), cos(yaw))`.
     let to_pole = Vec3::new(-away.x, -away.y, 0.0);
     let yaw = (-to_pole.x).atan2(to_pole.y);
-    let anchor = compute_pole_move_anchor(pole_center, floor_z, yaw, mv.grip_right, mv.grip_fwd);
-    let exit_pos = Vec3::new(
-        pole_center.x + away.x * POLE_EXIT_STANDOFF_M,
-        pole_center.y + away.y * POLE_EXIT_STANDOFF_M,
-        floor_z + PED_STANDING_HALF_HEIGHT,
-    );
-    (anchor, yaw, exit_pos, yaw)
+    compute_pole_transforms_with_yaw(pole_center, floor_z, yaw, mv, POLE_EXIT_STANDOFF_M)
+}
+
+/// Checks via live `WorldProbe` whether standing at `yaw` facing `pole_center` keeps Lucia squarely
+/// on solid same-level stage deck (`|deck_z - floor_z| <= 0.14m`) with chest-height clearance behind her.
+fn is_pole_yaw_open_on_deck(pole_center: Vec3, floor_z: f32, yaw: f32) -> bool {
+    let (sy, cy) = yaw.sin_cos();
+    let back_x = sy;
+    let back_y = -cy;
+    // 1) Solid same-level floor where Lucia stands (0.48m back from pole axis)
+    let sx = pole_center.x + back_x * 0.48;
+    let sy_p = pole_center.y + back_y * 0.48;
+    let Some(hit) = probe_world_ray(
+        Vec3::new(sx, sy_p, floor_z + 0.85),
+        Vec3::new(sx, sy_p, floor_z - 0.85),
+        WORLD_PROBE_FLAGS_MAP,
+    ) else {
+        return false;
+    };
+    if (hit.z - floor_z).abs() > 0.14 {
+        return false;
+    }
+    // 2) Horizontal clearance behind Lucia at chest height (skip the pole's own 0.10m core)
+    let clear_start = Vec3::new(pole_center.x + back_x * 0.12, pole_center.y + back_y * 0.12, floor_z + 1.05);
+    let clear_end = Vec3::new(pole_center.x + back_x * 0.65, pole_center.y + back_y * 0.65, floor_z + 1.05);
+    probe_world_ray(clear_start, clear_end, WORLD_PROBE_FLAGS_MAP_AND_PROPS).is_none()
+}
+
+/// Live `WorldProbe`-validated variant of `compute_pole_transforms`: keeps Lucia's natural approach
+/// direction when open on the stage deck, and smoothly rotates to the nearest open stage-deck angle
+/// if the approach direction would hang off a stage edge or clip a wall/railing.
+fn compute_pole_transforms_live(
+    pole_center: Vec3,
+    floor_z: f32,
+    player_pos: Vec3,
+    mv: NativeDanceMove,
+) -> (Vec3, f32, Vec3, f32) {
+    let mut away = Vec3::new(player_pos.x - pole_center.x, player_pos.y - pole_center.y, 0.0);
+    let len = (away.x * away.x + away.y * away.y).sqrt();
+    if len < 0.05 {
+        away = Vec3::new(0.0, -1.0, 0.0);
+    } else {
+        away.x /= len;
+        away.y /= len;
+    }
+    let preferred_yaw = away.x.atan2(-away.y); // same as (-(-away.x)).atan2(-away.y)
+    let stand_yaw = select_open_pole_yaw(preferred_yaw, |y| {
+        is_pole_yaw_open_on_deck(pole_center, floor_z, y)
+    });
+    // Ensure exit point lands on solid stage deck too (pull in to 0.50m if 0.78m is past the lip).
+    let (sy, cy) = stand_yaw.sin_cos();
+    let ex_full_x = pole_center.x + sy * POLE_EXIT_STANDOFF_M;
+    let ex_full_y = pole_center.y - cy * POLE_EXIT_STANDOFF_M;
+    let full_exit_ok = probe_world_ray(
+        Vec3::new(ex_full_x, ex_full_y, floor_z + 0.85),
+        Vec3::new(ex_full_x, ex_full_y, floor_z - 0.85),
+        WORLD_PROBE_FLAGS_MAP,
+    )
+    .is_some_and(|h| (h.z - floor_z).abs() <= 0.18);
+    let exit_standoff = if full_exit_ok { POLE_EXIT_STANDOFF_M } else { 0.50 };
+    compute_pole_transforms_with_yaw(pole_center, floor_z, stand_yaw, mv, exit_standoff)
 }
 
 /// Counts live ambient NPCs within `radius_m` of `pt` (excluding the local player) so secluded
@@ -760,9 +930,192 @@ fn pick_secluded_spot(origin: Vec3, veh_fwd: Vec3) -> (&'static str, Vec3) {
     )
 }
 
-/// Scans `CObjectPool` and `CBuildingPool` for a real stripper pole within `POLE_PROMPT_MAX_DIST_M`.
-fn scan_nearby_stripper_pole(player_pos: Vec3) -> Option<StripperPoleTarget> {
+/// Probes the solid stage deck surface directly around `(cx, cy)` using 4 cardinal offsets at
+/// `r = 0.35m` (avoiding the pole's own flange/cap while always hitting the raised stage deck
+/// even if the player is standing on the lower club floor next to the stage).
+fn probe_stage_deck_floor_z(cx: f32, cy: f32, ref_ped_z: f32) -> Option<f32> {
+    let mut hits = [0.0f32; 4];
+    let mut count = 0usize;
+    let ray_top = ref_ped_z + 0.70;
+    let ray_bot = ref_ped_z - 2.20;
+    let max_valid_z = ref_ped_z + 0.55;
+    for &(ox, oy) in &[(0.35f32, 0.0f32), (-0.35, 0.0), (0.0, 0.35), (0.0, -0.35)] {
+        if let Some(h) = probe_world_ray(
+            Vec3::new(cx + ox, cy + oy, ray_top),
+            Vec3::new(cx + ox, cy + oy, ray_bot),
+            WORLD_PROBE_FLAGS_MAP,
+        ) {
+            if h.z <= max_valid_z {
+                hits[count] = h.z;
+                count += 1;
+            }
+        }
+    }
+    if count == 0 {
+        return None;
+    }
+    // Highest valid deck hits correspond to the raised stage deck (ignoring any single ray that
+    // stepped off the stage lip onto the lower floor); average hits within 0.10m of the max.
+    let max_z = hits[..count].iter().copied().fold(f32::NEG_INFINITY, f32::max);
+    let mut sum = 0.0f32;
+    let mut n = 0usize;
+    for &z in &hits[..count] {
+        if (max_z - z) <= 0.10 {
+            sum += z;
+            n += 1;
+        }
+    }
+    Some(sum / (n.max(1) as f32))
+}
+
+/// Scans live physics geometry around `origin` at waist/chest/overhead heights to find the
+/// exact physical center `(x, y)` and stage-deck `floor_z` of a thin vertical floor-to-ceiling
+/// brass stripper pole baked into an interior stage mesh.
+/// Returns `(pole_center, pole_floor_z, measured_radius, dist_from_origin)`.
+fn probe_physical_stage_brass_pole(origin: Vec3, scan_floor_z: f32) -> Option<(Vec3, f32, f32, f32)> {
+    const N_DIRS: usize = 36;
+    const MAX_SCAN_M: f32 = 2.15;
+    let z_low = scan_floor_z + 0.70;
+    let z_mid = scan_floor_z + 1.30;
+    let z_high = scan_floor_z + 1.85;
+
+    let mut best: Option<(Vec3, f32, f32, f32)> = None;
+    for i in 0..N_DIRS {
+        let ang = (i as f32) * (std::f32::consts::TAU / N_DIRS as f32);
+        let dir_x = ang.cos();
+        let dir_y = ang.sin();
+        let perp_x = -dir_y;
+        let perp_y = dir_x;
+
+        let s_mid = Vec3::new(origin.x, origin.y, z_mid);
+        let e_mid = Vec3::new(origin.x + dir_x * MAX_SCAN_M, origin.y + dir_y * MAX_SCAN_M, z_mid);
+        let Some(hit_mid) = probe_world_ray(s_mid, e_mid, WORLD_PROBE_FLAGS_MAP_AND_PROPS) else {
+            continue;
+        };
+        let d_mid = ((hit_mid.x - origin.x).powi(2) + (hit_mid.y - origin.y).powi(2)).sqrt();
+        if !(0.12..=2.05).contains(&d_mid) {
+            continue;
+        }
+        if best.is_some_and(|(_, _, _, bd)| d_mid >= bd + 0.08) {
+            continue;
+        }
+
+        // 1) Vertical continuity check: a real floor-to-ceiling brass pole hits at the exact same
+        // XY distance at waist (0.90m), chest (1.55m), and overhead (2.25m) heights.
+        let s_lo = Vec3::new(origin.x, origin.y, z_low);
+        let e_lo = Vec3::new(origin.x + dir_x * (d_mid + 0.25), origin.y + dir_y * (d_mid + 0.25), z_low);
+        let Some(hit_lo) = probe_world_ray(s_lo, e_lo, WORLD_PROBE_FLAGS_MAP_AND_PROPS) else {
+            continue;
+        };
+        let d_lo = ((hit_lo.x - origin.x).powi(2) + (hit_lo.y - origin.y).powi(2)).sqrt();
+        if (d_lo - d_mid).abs() > 0.09 {
+            continue;
+        }
+
+        let s_hi = Vec3::new(origin.x, origin.y, z_high);
+        let e_hi = Vec3::new(origin.x + dir_x * (d_mid + 0.25), origin.y + dir_y * (d_mid + 0.25), z_high);
+        let Some(hit_hi) = probe_world_ray(s_hi, e_hi, WORLD_PROBE_FLAGS_MAP_AND_PROPS) else {
+            continue;
+        };
+        let d_hi = ((hit_hi.x - origin.x).powi(2) + (hit_hi.y - origin.y).powi(2)).sqrt();
+        if (d_hi - d_mid).abs() > 0.09 {
+            continue;
+        }
+
+        // 2) Thin-pole width check: parallel tangent rays offset ±0.11m perpendicular MUST pass
+        // cleanly past the pole (eliminates walls, structural columns, railing posts, and backdrops).
+        let mut blocked_side = false;
+        for side in [-0.11f32, 0.11f32] {
+            let sx = origin.x + perp_x * side;
+            let sy = origin.y + perp_y * side;
+            let st = Vec3::new(sx, sy, z_mid);
+            let en = Vec3::new(sx + dir_x * (d_mid + 0.16), sy + dir_y * (d_mid + 0.16), z_mid);
+            if let Some(sh) = probe_world_ray(st, en, WORLD_PROBE_FLAGS_MAP_AND_PROPS) {
+                let sd = ((sh.x - sx).powi(2) + (sh.y - sy).powi(2)).sqrt();
+                if sd <= d_mid + 0.12 {
+                    blocked_side = true;
+                    break;
+                }
+            }
+        }
+        if blocked_side {
+            continue;
+        }
+
+        // 3) Sub-centimeter transverse silhouette scan across [-0.105, +0.105]m to pinpoint the
+        // exact physical center & radius of the brass cylinder (rejects posts wider than 0.060m).
+        let mut t_min = 0.0f32;
+        let mut t_max = 0.0f32;
+        let mut d_closest = d_mid;
+        let mut hit_any = false;
+        for step in -7i32..=7i32 {
+            let t = (step as f32) * 0.015;
+            let sx = origin.x + perp_x * t;
+            let sy = origin.y + perp_y * t;
+            let st = Vec3::new(sx, sy, z_mid);
+            let en = Vec3::new(sx + dir_x * (d_mid + 0.22), sy + dir_y * (d_mid + 0.22), z_mid);
+            if let Some(sh) = probe_world_ray(st, en, WORLD_PROBE_FLAGS_MAP_AND_PROPS) {
+                let sd = ((sh.x - sx).powi(2) + (sh.y - sy).powi(2)).sqrt();
+                if (sd - d_mid).abs() <= 0.10 {
+                    if !hit_any {
+                        t_min = t;
+                        t_max = t;
+                        hit_any = true;
+                    } else {
+                        t_min = t_min.min(t);
+                        t_max = t_max.max(t);
+                    }
+                    d_closest = d_closest.min(sd);
+                }
+            }
+        }
+        if !hit_any {
+            continue;
+        }
+        let raw_radius = 0.5 * (t_max - t_min);
+        if raw_radius > 0.060 {
+            continue;
+        }
+        let t_mid = 0.5 * (t_min + t_max);
+        let radius = raw_radius.clamp(0.022, 0.055);
+        let cx = origin.x + dir_x * (d_closest + radius) + perp_x * t_mid;
+        let cy = origin.y + dir_y * (d_closest + radius) + perp_y * t_mid;
+        let pole_floor_z = probe_stage_deck_floor_z(cx, cy, origin.z).unwrap_or(scan_floor_z);
+        let center = Vec3::new(cx, cy, pole_floor_z + 1.40);
+        let dist = origin.dist_2d(center);
+        if dist <= POLE_PROMPT_MAX_DIST_M && best.is_none_or(|(_, _, _, bd)| dist < bd) {
+            best = Some((center, pole_floor_z, radius, dist));
+        }
+    }
+    best
+}
+
+/// Upserts a live-probed physical stage brass cylinder into `cache` (merging within `0.60m` 2D).
+fn upsert_snapped_stage_pole(cache: &mut Vec<(Vec3, f32, f32)>, center: Vec3, floor_z: f32, radius: f32) {
+    for entry in cache.iter_mut() {
+        if entry.0.dist_2d(center) <= 0.60 {
+            entry.0 = center;
+            entry.1 = floor_z;
+            entry.2 = radius;
+            return;
+        }
+    }
+    if cache.len() < 12 {
+        cache.push((center, floor_z, radius));
+    }
+}
+
+/// Scans `CObjectPool`, `CBuildingPool`, and live stage physics collision for a real stripper pole
+/// within `POLE_PROMPT_MAX_DIST_M`.
+fn scan_nearby_stripper_pole(
+    player_pos: Vec3,
+    snapped_cache: &mut Vec<(Vec3, f32, f32)>,
+) -> Option<StripperPoleTarget> {
     let indoors = get_interior_at_coords(player_pos) != 0;
+    let on_shift = crate::strip_club::is_on_shift();
+    if !indoors || !on_shift {
+        snapped_cache.clear();
+    }
     let mut best: Option<StripperPoleTarget> = None;
 
     let mut check_entity = |ent: usize, ent_pos: Vec3, is_building: bool| {
@@ -812,7 +1165,7 @@ fn scan_nearby_stripper_pole(player_pos: Vec3) -> Option<StripperPoleTarget> {
         .map(|h| h.z)
         .unwrap_or(player_pos.z - PED_STANDING_HALF_HEIGHT);
         let center_z_min = raw_pos.z + bb_min.z;
-        if geo_hit && (center_z_min - floor_z).abs() > 0.55 {
+        if geo_hit && (center_z_min - floor_z).abs() > 1.25 {
             return;
         }
         let dist_2d = player_pos.dist_2d(pole_center);
@@ -840,6 +1193,101 @@ fn scan_nearby_stripper_pole(player_pos: Vec3) -> Option<StripperPoleTarget> {
 
     for_each_live_object(|obj, pos| check_entity(obj, pos, false));
     for_each_live_building(|bldg, pos| check_entity(bldg, pos, true));
+
+    // Priority 2 (Club stage poles baked into the stage mesh): probe live physics collision
+    // directly for thin vertical floor-to-ceiling brass cylinders and snap/cache their exact
+    // physical axis + stage-deck `floor_z` so they never flicker back to off-center dancer averages.
+    if best.is_none() && indoors && on_shift {
+        let player_floor_z = probe_world_ray(
+            Vec3::new(player_pos.x, player_pos.y, player_pos.z + 0.40),
+            Vec3::new(player_pos.x, player_pos.y, player_pos.z - 2.00),
+            WORLD_PROBE_FLAGS_MAP,
+        )
+        .map(|h| h.z)
+        .unwrap_or(player_pos.z - PED_STANDING_HALF_HEIGHT);
+
+        if let Some((center, pole_floor_z, radius, _)) =
+            probe_physical_stage_brass_pole(player_pos, player_floor_z)
+        {
+            upsert_snapped_stage_pole(snapped_cache, center, pole_floor_z, radius);
+        }
+
+        // Also refine any nearby captured stage dancer spot onto its exact physical brass cylinder
+        // by probing from cardinal standoffs at stage-deck height if not yet cached.
+        let captured = crate::strip_club::captured_stage_poles();
+        for &seed in &captured {
+            if player_pos.dist_2d(seed) > POLE_PROMPT_MAX_DIST_M + 0.65
+                || (seed.z - player_pos.z).abs() > 1.5
+            {
+                continue;
+            }
+            if snapped_cache.iter().any(|(c, _, _)| c.dist_2d(seed) <= 0.75) {
+                continue;
+            }
+            let deck_z = probe_stage_deck_floor_z(seed.x, seed.y, seed.z)
+                .unwrap_or(seed.z - PED_STANDING_HALF_HEIGHT);
+            for &(ox, oy) in &[(0.85f32, 0.0f32), (-0.85, 0.0), (0.0, 0.85), (0.0, -0.85)] {
+                let origin = Vec3::new(seed.x + ox, seed.y + oy, deck_z + PED_STANDING_HALF_HEIGHT);
+                if let Some((center, pole_floor_z, radius, _)) =
+                    probe_physical_stage_brass_pole(origin, deck_z)
+                {
+                    if center.dist_2d(seed) <= 0.90 {
+                        upsert_snapped_stage_pole(snapped_cache, center, pole_floor_z, radius);
+                        break;
+                    }
+                }
+            }
+        }
+
+        // Pick the nearest snapped physical brass cylinder within interaction range.
+        for &(center, pole_floor_z, radius) in snapped_cache.iter() {
+            let d2 = player_pos.dist_2d(center);
+            if d2 > POLE_PROMPT_MAX_DIST_M
+                || (pole_floor_z - (player_pos.z - PED_STANDING_HALF_HEIGHT)).abs() > 1.25
+            {
+                continue;
+            }
+            if best.map_or(true, |b| d2 < b.dist_2d) {
+                best = Some(StripperPoleTarget {
+                    entity: 0,
+                    key64: 0x57A6_E000_0000_0002,
+                    is_building: true,
+                    world_pos: center,
+                    raw_pos: center,
+                    bb_min: Vec3::new(-radius, -radius, -1.40),
+                    bb_max: Vec3::new(radius, radius, 1.80),
+                    floor_z: pole_floor_z,
+                    dist_2d: d2,
+                });
+            }
+        }
+
+        // Priority 3: only if a club's stage pole genuinely has zero physics cylinder nearby,
+        // use the captured live stage dancer spot snapped to stage-deck floor Z.
+        if best.is_none() {
+            for pole_pos in captured {
+                let d2 = player_pos.dist_2d(pole_pos);
+                if d2 > POLE_PROMPT_MAX_DIST_M || (pole_pos.z - player_pos.z).abs() > 1.4 {
+                    continue;
+                }
+                let floor_z = probe_stage_deck_floor_z(pole_pos.x, pole_pos.y, pole_pos.z)
+                    .unwrap_or(player_floor_z);
+                if best.map_or(true, |b| d2 < b.dist_2d) {
+                    best = Some(StripperPoleTarget {
+                        entity: 0,
+                        key64: 0x57A6_E000_0000_0001,
+                        is_building: true,
+                        world_pos: Vec3::new(pole_pos.x, pole_pos.y, floor_z + 1.40),
+                        raw_pos: pole_pos,
+                        bb_min: Vec3::new(-0.06, -0.06, 0.0),
+                        bb_max: Vec3::new(0.06, 0.06, 3.20),
+                        floor_z,
+                        dist_2d: d2,
+                    });
+                }
+            }
+        }
+    }
     best
 }
 
@@ -1080,7 +1528,8 @@ fn stop_dance_inner(st: &mut EscortState, restore_outfit: bool) {
     if prev_mode != DanceMode::None {
         st.dance_mode = DanceMode::None;
         st.anim_req = None;
-        st.pole_telemetry_at_ms = 0;
+        st.pole_ground_next_ms = 0;
+        st.pole_ground_samples_left = 0;
         if let Some(prev_anim) = st.active_anim.take() {
             st.pending_stop_anim = Some(prev_anim);
         }
@@ -1143,6 +1592,96 @@ fn release_client_inner(st: &mut EscortState, add_cooldown: bool, now_ms: u64) {
         st.pending_dismiss_client = Some((ped, veh, now_ms));
     }
     HAS_SCRIPT_WORK.store(true, Ordering::Release);
+}
+
+/// Returns `Some((pole_pos, floor_z, move_idx, outfit_stage))` while Lucia is actively dancing on a pole.
+/// `outfit_stage`: `0` = Clothed/Shift, `1` = TopOff, `2` = FullNude.
+pub fn is_pole_dancing() -> Option<(Vec3, f32, usize, u8)> {
+    let st = STATE.lock().ok()?;
+    if let DanceMode::Pole { pole_pos, floor_z, .. } = st.dance_mode {
+        let stage = match st.solo_outfit {
+            SoloOutfitStage::Clothed => 0,
+            SoloOutfitStage::TopOff => 1,
+            SoloOutfitStage::FullNude => 2,
+        };
+        Some((pole_pos, floor_z, st.move_idx, stage))
+    } else {
+        None
+    }
+}
+
+/// True when Lucia is currently standing within interaction range of a real stripper pole.
+pub fn is_near_pole() -> bool {
+    STATE.lock().is_ok_and(|st| st.nearby_pole.is_some())
+}
+
+/// True when `escort.rs` is actively running a pole dance, street twerk, or street client loop.
+pub fn is_active_dance_or_solicit() -> bool {
+    STATE
+        .lock()
+        .is_ok_and(|st| st.dance_mode != DanceMode::None || st.solicit != SolicitPhase::Idle)
+}
+
+/// Starts dancing on the currently detected nearby stripper pole (called by `strip_club.rs` when
+/// it owns the indoor club prompts and the player presses `[Y/E] Perform on Stage Pole`).
+pub fn request_start_nearby_pole_dance() -> bool {
+    let Some(player) = local_player_ped() else {
+        return false;
+    };
+    let Some(ppos) = entity_world_pos(player) else {
+        return false;
+    };
+    let now = crate::now_ms();
+    let Ok(mut st) = STATE.lock() else {
+        return false;
+    };
+    if st.dance_mode != DanceMode::None || st.solicit != SolicitPhase::Idle {
+        return false;
+    }
+    let Some(pole) = st.nearby_pole else {
+        return false;
+    };
+    let mv0 = POLE_MOVES[0];
+    let (stand_pos, stand_yaw, exit_pos, exit_yaw) =
+        compute_pole_transforms_live(pole.world_pos, pole.floor_z, ppos, mv0);
+    st.dance_mode = DanceMode::Pole {
+        pole_pos: pole.world_pos,
+        floor_z: pole.floor_z,
+        stand_pos,
+        stand_yaw,
+        exit_pos,
+        exit_yaw,
+        locked_ped: player,
+        started_ms: now,
+    };
+    st.move_idx = 0;
+    st.pending_clear_player_tasks = true;
+    st.pending_clear_force_idle = false;
+    undress::request_pole_lock(player, stand_pos, stand_yaw);
+    queue_move_anim(&mut st, now);
+    HAS_SCRIPT_WORK.store(true, Ordering::Release);
+    undress::request_toast(
+        "STRIPPER POLE",
+        "Dancing on the pole! [Y/E] Next Move, [X/G] Strip, [B] Stop",
+        3.5,
+    );
+    tracing::info!(
+        "intimacy[pole]: started Pole Dance via club prompt at pole_center=({:.3},{:.3},{:.3}) yaw={:.2}",
+        pole.world_pos.x,
+        pole.world_pos.y,
+        pole.world_pos.z,
+        stand_yaw
+    );
+    true
+}
+
+/// Cleanly stops an active pole dance without restoring street clothes (used when strip club shift aborts).
+#[allow(dead_code)]
+pub fn request_stop_pole_dance(restore_outfit: bool) {
+    let Ok(mut st) = STATE.lock() else { return };
+    if matches!(st.dance_mode, DanceMode::Pole { .. }) {
+        stop_dance_inner(&mut st, restore_outfit);
+    }
 }
 
 /// Aborts any active dance or street solicitation cleanly (e.g. switch toggled off or protagonist switched).
@@ -1328,8 +1867,14 @@ pub fn tick_frame(
         }
     }
 
-    // Poll native CUiPrompt slots [6..9]
-    let (p_primary, p_secondary, p_cancel) = crate::prompt::poll_escort_triggered();
+    let club_owns_prompts = crate::strip_club::owns_escort_prompts();
+
+    // Poll native CUiPrompt slots [6..9] ONLY when `strip_club` does not own them this frame.
+    let (p_primary, p_secondary, p_cancel) = if club_owns_prompts {
+        (false, false, false)
+    } else {
+        crate::prompt::poll_escort_triggered()
+    };
 
     let Ok(mut st) = STATE.lock() else { return };
 
@@ -1337,7 +1882,7 @@ pub fn tick_frame(
     if in_veh.is_none() && st.dance_mode == DanceMode::None && st.solicit == SolicitPhase::Idle && !companion_active {
         if now.saturating_sub(st.last_pole_scan_ms) >= 250 {
             st.last_pole_scan_ms = now;
-            let pole = scan_nearby_stripper_pole(ppos);
+            let pole = scan_nearby_stripper_pole(ppos, &mut st.snapped_stage_poles);
             if let Some(pt) = pole {
                 let sig = (pt.entity, pt.key64);
                 if st.last_logged_pole_sig != sig {
@@ -1401,7 +1946,8 @@ pub fn tick_frame(
             }
             DanceMode::StreetTwerk | DanceMode::Pole { .. } => {
                 let was_soliciting = st.solicit == SolicitPhase::Soliciting;
-                stop_dance_inner(&mut st, true);
+                let restore_outfit = !crate::strip_club::is_on_shift();
+                stop_dance_inner(&mut st, restore_outfit);
                 if was_soliciting {
                     st.solicit = SolicitPhase::Idle;
                     set_desired_objective(&mut st, None);
@@ -1423,7 +1969,7 @@ pub fn tick_frame(
             if p_primary {
                 let mv0 = POLE_MOVES[0];
                 let (stand_pos, stand_yaw, exit_pos, exit_yaw) =
-                    compute_pole_transforms(pole.world_pos, pole.floor_z, ppos, mv0);
+                    compute_pole_transforms_live(pole.world_pos, pole.floor_z, ppos, mv0);
                 st.dance_mode = DanceMode::Pole {
                     pole_pos: pole.world_pos,
                     floor_z: pole.floor_z,
@@ -1464,18 +2010,41 @@ pub fn tick_frame(
 
     // 4) Handle In-Dance Controls (Cycle Move / Strip Outfit / Stop)
     if st.dance_mode != DanceMode::None && !just_started_pole {
-        // Log one-shot bone alignment telemetry ~600ms after a pole move starts so every clip's
-        // exact hand/pelvis offset relative to `pole_center` is recorded in `bbc-mods.log`.
-        if st.pole_telemetry_at_ms != 0 && now >= st.pole_telemetry_at_ms {
-            st.pole_telemetry_at_ms = 0;
+        // One-shot read-only bone alignment telemetry ~360ms after a pole move starts (once the
+        // 0.28s blend-in completes). We deliberately do NOT lower `stand_pos.z` in a loop here:
+        // `TASK_SCRIPTED_ANIMATION` + native Foot-IK already ground flat-stage clips cleanly onto
+        // `floor_z`, whereas repeatedly pushing `ent.z` down fights Foot-IK and sinks the ped into
+        // the stage floor.
+        if st.pole_ground_samples_left > 0
+            && st.pole_ground_next_ms != 0
+            && now >= st.pole_ground_next_ms
+        {
+            st.pole_ground_samples_left = 0;
+            st.pole_ground_next_ms = 0;
             if let DanceMode::Pole { pole_pos, floor_z, .. } = st.dance_mode {
                 let ent_d = ppos.sub(pole_pos);
                 let pelv = entity_bone_world_pos(player, joaat32("SKEL_Pelvis")).map(|v| v.sub(pole_pos));
-                let lhand = entity_bone_world_pos(player, joaat32("SKEL_L_Hand")).map(|v| v.sub(pole_pos));
-                let rhand = entity_bone_world_pos(player, joaat32("SKEL_R_Hand")).map(|v| v.sub(pole_pos));
+                let lhand_w = entity_bone_world_pos(player, joaat32("SKEL_L_Hand"));
+                let rhand_w = entity_bone_world_pos(player, joaat32("SKEL_R_Hand"));
+                let ltoe_w = entity_bone_world_pos(player, joaat32("SKEL_L_Toe0"));
+                let rtoe_w = entity_bone_world_pos(player, joaat32("SKEL_R_Toe0"));
+                let lfoot_w = entity_bone_world_pos(player, joaat32("SKEL_L_Foot"));
+                let rfoot_w = entity_bone_world_pos(player, joaat32("SKEL_R_Foot"));
+                let toe_min_z = match (ltoe_w, rtoe_w) {
+                    (Some(a), Some(b)) => Some(a.z.min(b.z)),
+                    (Some(a), None) | (None, Some(a)) => Some(a.z),
+                    (None, None) => None,
+                };
+                let foot_min_z = match (lfoot_w, rfoot_w) {
+                    (Some(a), Some(b)) => Some(a.z.min(b.z)),
+                    (Some(a), None) | (None, Some(a)) => Some(a.z),
+                    (None, None) => None,
+                };
+                let lhand = lhand_w.map(|v| v.sub(pole_pos));
+                let rhand = rhand_w.map(|v| v.sub(pole_pos));
                 let mv_label = POLE_MOVES.get(st.move_idx).map_or("?", |m| m.label);
                 tracing::info!(
-                    "intimacy[pole-align]: move='{}' ent_d=({:.3},{:.3},z={:.3} above_floor={:.3}) pelvis_d={:?} lhand_d={:?} rhand_d={:?}",
+                    "intimacy[pole-align]: move='{}' ent_d=({:.3},{:.3},z={:.3} above_floor={:.3}) pelvis_d={:?} lhand_d={:?} rhand_d={:?} toe_above={:?} foot_above={:?}",
                     mv_label,
                     ent_d.x,
                     ent_d.y,
@@ -1484,6 +2053,8 @@ pub fn tick_frame(
                     pelv.map(|v| (v.x, v.y, v.z)),
                     lhand.map(|v| (v.x, v.y, v.z)),
                     rhand.map(|v| (v.x, v.y, v.z)),
+                    toe_min_z.map(|z| z - floor_z),
+                    foot_min_z.map(|z| z - floor_z),
                 );
             }
         }
@@ -1518,11 +2089,14 @@ pub fn tick_frame(
                             stand_yaw,
                             mv.grip_right,
                             mv.grip_fwd,
+                            mv.base_z_offset,
                         );
                         *stand_pos = new_anchor;
                         let ped = if locked_ped != 0 { locked_ped } else { player };
                         undress::request_pole_move(ped, new_anchor, stand_yaw);
                     }
+                    st.pole_ground_next_ms = 0;
+                    st.pole_ground_samples_left = 0;
                     queue_move_anim(&mut st, now);
                 } else if p_secondary {
                     // Cycle Clothed -> TopOff -> FullNude -> Clothed using VISF's 42-slot undress!
@@ -1533,8 +2107,13 @@ pub fn tick_frame(
                     };
                     match st.solo_outfit {
                         SoloOutfitStage::Clothed => {
-                            undress::request_restore_all();
-                            undress::request_toast("OUTFIT", "Outfit restored", 2.0);
+                            if crate::strip_club::is_on_shift() {
+                                crate::strip_club::reapply_shift_outfit(player);
+                                undress::request_toast("OUTFIT", "Stage outfit restored", 2.0);
+                            } else {
+                                undress::request_restore_all();
+                                undress::request_toast("OUTFIT", "Outfit restored", 2.0);
+                            }
                         }
                         SoloOutfitStage::TopOff => {
                             undress::request_strip(player, StripLevel::Top, true);
@@ -1550,7 +2129,8 @@ pub fn tick_frame(
                     // client is already pulling over or walking up, let Lucia stand normally to
                     // meet him! (Use `[X/G] Wave Client Off` to dismiss him.)
                     let was_scanning_only = st.solicit == SolicitPhase::Soliciting;
-                    let restore_outfit = was_scanning_only || st.solicit == SolicitPhase::Idle;
+                    let restore_outfit =
+                        (was_scanning_only || st.solicit == SolicitPhase::Idle) && !crate::strip_club::is_on_shift();
                     stop_dance_inner(&mut st, restore_outfit);
                     if was_scanning_only {
                         st.solicit = SolicitPhase::Idle;
@@ -1937,7 +2517,7 @@ pub fn tick_frame(
                 let blip_pt = if client_in_car { vpos } else { cpos };
                 st.desired_blip_pos = Some((blip_pt, "Client", false));
 
-                // Native primary prompt `[Y / E] Get In Passenger Seat`. With Rockstar's Taxi/RydeMe
+                // Native primary prompt `[Y / E] Get In Passenger Seat`. With the game's Taxi/RydeMe
                 // flags (`veh lock flag 44` + `SET_VEHICLE_EXCLUSIVE_DRIVER` + driver door locked once
                 // seated + player config flag `539`), `[Y / E]` boards the front passenger seat via
                 // real `TASK_ENTER_VEHICLE` (`0x0580_3700`, `seat = 0`, `flags = 0x41`) with zero carjacking.
@@ -2137,9 +2717,13 @@ pub fn tick_frame(
                     st.desired_blip_pos = None;
                     st.blip_wants_route = false;
                     if let Some(cpos) = entity_world_pos(st.client_ped) {
-                        if let Some((front, sec)) =
-                            furniture::solve_parked_car_targets_now(st.client_veh, ppos, cpos)
-                        {
+                        if let Some((front, sec)) = furniture::solve_parked_car_targets_now(
+                            st.client_veh,
+                            player,
+                            st.client_ped,
+                            ppos,
+                            cpos,
+                        ) {
                             st.spot_primary_target = Some(front);
                             st.spot_secondary_target = sec;
                         }
@@ -2185,9 +2769,13 @@ pub fn tick_frame(
                             || st.spot_primary_target.is_none()
                         {
                             st.last_car_check_ms = now;
-                            if let Some((front, sec)) =
-                                furniture::solve_parked_car_targets_now(st.client_veh, ppos, cpos)
-                            {
+                            if let Some((front, sec)) = furniture::solve_parked_car_targets_now(
+                                st.client_veh,
+                                player,
+                                st.client_ped,
+                                ppos,
+                                cpos,
+                            ) {
                                 st.spot_primary_target = Some(front);
                                 st.spot_secondary_target = sec;
                             }
@@ -2229,6 +2817,8 @@ pub fn tick_frame(
                     if client_veh_now.is_none() {
                         let in_interior = get_interior_at_coords(ppos) != 0;
                         let ctx = furniture::scan_context_targets(
+                            player,
+                            st.client_ped,
                             ppos,
                             entity_yaw(player),
                             cpos,
@@ -2273,8 +2863,17 @@ pub fn tick_frame(
     }
 
     // 6) Compute Desired Native Bottom-Right `CUiPrompt`s (`slot[6..9]`)
-    let (want_p, want_s, want_c) = compute_desired_prompts(&st, ppos, in_veh, companion_active);
-    set_desired_prompts(&mut st, want_p, want_s, want_c);
+    // Only write prompt slots when `strip_club` is NOT currently owning them for indoor club actions.
+    if !club_owns_prompts {
+        let (want_p, want_s, want_c) = compute_desired_prompts(&st, ppos, in_veh, companion_active);
+        set_desired_prompts(&mut st, want_p, want_s, want_c);
+    } else {
+        // Clear cached labels so returning from club prompts always re-syncs cleanly.
+        st.prompt_primary = None;
+        st.prompt_secondary = None;
+        st.prompt_cancel = None;
+        st.prompts_dirty = false;
+    }
 
     // Keep script pump alive whenever objective/blip/anim/client work is active.
     if st.anim_req.is_some_and(|r| !r.dispatched)
@@ -2412,8 +3011,8 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
         return;
     };
 
-    // 1) Sync native `CUiPrompt` slots [6..9]
-    if st.prompts_dirty {
+    // 1) Sync native `CUiPrompt` slots [6..9] (only if `strip_club` does not currently own them)
+    if st.prompts_dirty && !crate::strip_club::owns_escort_prompts() {
         st.prompts_dirty = false;
         crate::prompt::set_escort_prompts(st.prompt_primary, st.prompt_secondary, st.prompt_cancel);
     }
@@ -2702,7 +3301,8 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
                             req.dispatched = true;
                             st.active_anim = Some((req.dict_hash, req.clip_hash));
                             if matches!(st.dance_mode, DanceMode::Pole { .. }) {
-                                st.pole_telemetry_at_ms = now_ms.saturating_add(600);
+                                st.pole_ground_next_ms = now_ms.saturating_add(360);
+                                st.pole_ground_samples_left = 1;
                             }
                             tracing::info!(
                                 "intimacy[dance]: playing native in-game clip '{}' ({} / {}) loop={}",
@@ -3066,7 +3666,7 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
                         );
                     }
                 } else if !client_entering {
-                    // Client is seated in the driver seat -> NOW apply Rockstar's Taxi/RydeMe
+                    // Client is seated in the driver seat -> NOW apply the game's Taxi/RydeMe
                     // passenger-boarding protection (`d2601e252151e04b` `0x4462c5..0x4463cf`,
                     // `0x3d4dff`, `0x3d4eb7`): keep ALL doors `CARLOCK_UNLOCKED (1)` (never set
                     // `door 0 = 2` so `classic-mode` never converts it to `door_lock = 7` stealable
@@ -3328,9 +3928,23 @@ mod tests {
         assert!(yaw.abs() < 1e-4);
         assert!(exit_yaw.abs() < 1e-4);
         // Lucia stands back by grip_fwd so her gripping hands land dead-center on pole (10, 20)
+        // and starts grounded at `floor_z + PED_STANDING_HALF_HEIGHT + mv.base_z_offset`.
         assert!((anchor.x - (10.0 - mv.grip_right)).abs() < 1e-4);
         assert!((anchor.y - (20.0 - mv.grip_fwd)).abs() < 1e-4);
-        assert!((anchor.z - (5.0 + PED_STANDING_HALF_HEIGHT)).abs() < 1e-4);
+        assert!((anchor.z - (5.0 + PED_STANDING_HALF_HEIGHT + mv.base_z_offset)).abs() < 1e-4);
+        // Verify arbitrary approach directions (all quadrants) still land gripping hand on pole axis
+        for deg in [0.0f32, 37.0, 90.0, 145.0, 180.0, -125.0, -63.0] {
+            let rad = deg.to_radians();
+            let approach = Vec3::new(pole.x + rad.cos() * 1.4, pole.y + rad.sin() * 1.4, 5.965);
+            for &m in POLE_MOVES {
+                let (anc, y, _, _) = compute_pole_transforms(pole, 5.0, approach, m);
+                let (sy, cy) = y.sin_cos();
+                let grip_x = anc.x + cy * m.grip_right - sy * m.grip_fwd;
+                let grip_y = anc.y + sy * m.grip_right + cy * m.grip_fwd;
+                assert!((grip_x - pole.x).abs() < 1e-4, "move={} deg={deg}", m.label);
+                assert!((grip_y - pole.y).abs() < 1e-4, "move={} deg={deg}", m.label);
+            }
+        }
         // Safe grounded exit clear of pole on south approach side
         assert!((exit_pos.x - 10.0).abs() < 1e-4);
         assert!((exit_pos.y - (20.0 - POLE_EXIT_STANDOFF_M)).abs() < 1e-4);
@@ -3347,12 +3961,80 @@ mod tests {
 
     #[test]
     fn dance_banks_have_unique_valid_native_clip_names() {
-        assert!(POLE_MOVES.len() >= 7);
+        assert_eq!(POLE_MOVES.len(), 9);
         assert!(TWERK_MOVES.len() >= 4);
         for mv in POLE_MOVES.iter().chain(TWERK_MOVES.iter()) {
             assert!(!mv.dict.is_empty() && !mv.clip.is_empty());
             assert_ne!(joaat32(mv.dict), 0);
             assert_ne!(joaat32(mv.clip), 0);
+            assert!(!mv.dict.contains("vip_pole_dancer@pose_x"));
+            assert!(!mv.dict.contains("delights@single_pole_dancer"));
+            assert_eq!(mv.base_z_offset, 0.0, "move={} must anchor at standing height", mv.label);
         }
+    }
+
+    #[test]
+    fn pole_ground_z_adjustment_snaps_floating_or_sunken_feet_without_breaking_floor_or_aerial_poses() {
+        let floor_z = 2.86;
+        // Standing flush on floor (toes ~0.04m above floor) -> no adjustment
+        assert_eq!(
+            compute_pole_ground_z_adjustment(floor_z, Some(floor_z + 0.04), Some(floor_z + 0.11), Some(floor_z + 1.20)),
+            0.0
+        );
+        // Floating 18cm above floor -> nudges down by -0.18m
+        let dz_float = compute_pole_ground_z_adjustment(
+            floor_z,
+            Some(floor_z + 0.215),
+            Some(floor_z + 0.285),
+            Some(floor_z + 1.35),
+        );
+        assert!((dz_float - (-0.18)).abs() < 1e-3, "dz_float={dz_float}");
+        // Sunken 10cm below floor -> lifts up by +0.10m
+        let dz_sunk = compute_pole_ground_z_adjustment(
+            floor_z,
+            Some(floor_z - 0.065),
+            Some(floor_z + 0.01),
+            Some(floor_z + 1.00),
+        );
+        assert!((dz_sunk - 0.10).abs() < 1e-3, "dz_sunk={dz_sunk}");
+        // Elevated crouched/flourish clip (e.g. Delights Pole Flourish: toe +0.40m, foot +0.50m)
+        // is smoothly brought down flush onto floor_z instead of floating in mid-air.
+        let dz_delights = compute_pole_ground_z_adjustment(
+            floor_z,
+            Some(floor_z + 0.40),
+            Some(floor_z + 0.50),
+            Some(floor_z + 0.62),
+        );
+        assert!((dz_delights - (-0.365)).abs() < 1e-3, "dz_delights={dz_delights}");
+        // Floor-hand pose (Pose A High: left hand resting at +0.05m above floor) -> no adjustment
+        assert_eq!(
+            compute_pole_ground_z_adjustment(floor_z, Some(floor_z + 0.30), Some(floor_z + 0.35), Some(floor_z + 0.05)),
+            0.0
+        );
+        // High aerial climb (>0.65m above floor) -> untouched
+        assert_eq!(
+            compute_pole_ground_z_adjustment(floor_z, Some(floor_z + 0.85), Some(floor_z + 0.92), Some(floor_z + 1.70)),
+            0.0
+        );
+    }
+
+    #[test]
+    fn open_pole_yaw_preserves_open_approach_and_rotates_away_from_blocked_stage_edge() {
+        // Open preferred angle is preserved verbatim
+        let kept = select_open_pole_yaw(0.5, |_| true);
+        assert!((kept - 0.5).abs() < 1e-4);
+        // Blocked front-edge cone (-25..+25 deg around 0.0) rotates cleanly to nearest open angle (+30 deg)
+        let rotated = select_open_pole_yaw(0.0, |y| y.abs() > 25.0f32.to_radians());
+        assert!((rotated - 30.0f32.to_radians()).abs() < 1e-3, "rotated={rotated}");
+    }
+
+    #[test]
+    fn snapped_stage_pole_cache_merges_same_cylinder_and_keeps_distinct_poles() {
+        let mut cache = Vec::new();
+        upsert_snapped_stage_pole(&mut cache, Vec3::new(-684.57, 1218.83, 4.26), 2.86, 0.025);
+        upsert_snapped_stage_pole(&mut cache, Vec3::new(-684.58, 1218.84, 4.26), 2.86, 0.025);
+        assert_eq!(cache.len(), 1);
+        upsert_snapped_stage_pole(&mut cache, Vec3::new(-681.57, 1217.62, 4.26), 2.86, 0.025);
+        assert_eq!(cache.len(), 2);
     }
 }

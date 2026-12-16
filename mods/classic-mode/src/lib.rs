@@ -257,6 +257,7 @@ const INPUT_ID_OF_HASH_RVA: usize = 0x00b1_b050;
 static ORIG_INPUT_DISABLE: AtomicUsize = AtomicUsize::new(0);
 static ORIG_INPUT_DISABLE_RELATED: AtomicUsize = AtomicUsize::new(0);
 static COMBAT_INPUT_IDS: Mutex<Vec<(usize, Vec<u32>)>> = Mutex::new(Vec::new());
+static CLUB_STAGE_INPUT_IDS: Mutex<Vec<(usize, Vec<u32>)>> = Mutex::new(Vec::new());
 
 /// `0x140d66160`: `CanPedEnterVehicle(veh_comp, ped, allow_hard_lock, allow_break_in) -> u8`
 /// (24 callers including `0x140971932` and the steal/break-in prompt check `0x1440f9bee`/`0x1440f9c05`).
@@ -598,6 +599,23 @@ const VEHICLE_THEFT_VOLUMELOCK_MASK: [u32; 3] = [
     (1 << 0x11) | (1 << 0x12) | (1 << 0x13) | (1 << 0x14) | (1 << 0x15) | (1 << 0x18),
     (1 << (0x3e - 32)),
     (1 << (0x53 - 64)),
+];
+
+/// Verified 96-bit `VolumeLock` jump/climb/vault restriction bits from `CanJump` (`0x040DF180`),
+/// `IsClimbingDisabled` (`0x009F5310`), `UpdatePedJumpClimbFlags` (`0x009F5028..0x009F50FF`), and
+/// `JumpClimbVolumeLockMask` init (`0x05F02ED0`):
+/// - word 1 (`+0x1C`): bits `0x21, 0x22, 0x23, 0x25, 0x26, 0x2B, 0x2C, 0x2E, 0x30, 0x35` (`0x0021_586E`)
+/// - word 2 (`+0x20`): bits `0x47, 0x52, 0x55` (`0x0024_0080`)
+/// Stripped ONLY while the player is clocked into a club stage shift (`bbc_mods::club_stage_unlock_active()`).
+const CLUB_STAGE_VOLUMELOCK_MASK: [u32; 3] = [0, 0x0021_586e, 0x0024_0080];
+
+/// Verified lowercase JOAAT `InputType` hashes for jumping, climbing, vaulting, and sprinting
+/// kept enabled while clocked into a club stage shift so the player can climb onto the stage.
+const CLUB_STAGE_MOVEMENT_INPUT_HASHES: &[u32] = &[
+    0xd9d0_e1c0, // INPUT_JUMP
+    0x8ffc_75d6, // INPUT_SPRINT
+    0x71e5_e8ef, // INPUT_CLIMB
+    0x0b52_4fdb, // INPUT_VAULT
 ];
 
 /// 96-bit `VolumeLock` (`[CPlayerInfo + 0x1080] + 0x18..+0x24`) combat, weapon,
@@ -1962,6 +1980,11 @@ fn is_combat_input_hash(hash: u32) -> bool {
 }
 
 #[inline]
+fn is_club_stage_movement_input_hash(hash: u32) -> bool {
+    CLUB_STAGE_MOVEMENT_INPUT_HASHES.contains(&hash)
+}
+
+#[inline]
 unsafe fn local_player_ped(base: usize) -> usize {
     unsafe { rd(base + PLAYER_PED_RVA) }
 }
@@ -2296,16 +2319,26 @@ extern "C" fn hook_disable_player_firing(player_idx: u8, disable: u8) {
 }
 
 extern "C" fn hook_disable_control_action(pad_idx: i32, input_hash: u32, disable_related: u8) {
+    let combat_on = FREE_COMBAT_ON.load(Ordering::Relaxed);
+    let stage_on = bbc_mods::club_stage_unlock_active();
     // Live switch (Mod Settings): off = the game's own function, untouched.
-    if !FREE_COMBAT_ON.load(Ordering::Relaxed) {
+    if !combat_on && !stage_on {
         let o: extern "C" fn(i32, u32, u8) = unsafe { std::mem::transmute(ORIG_DISABLE_CTRL.load(Ordering::Acquire)) };
         return o(pad_idx, input_hash, disable_related);
     }
-    if pad_idx == 0 && is_combat_input_hash(input_hash) {
+    if pad_idx == 0 && combat_on && is_combat_input_hash(input_hash) {
         log_once(
             14,
             input_hash,
             format_args!("blocked DISABLE_CONTROL_ACTION for combat input {input_hash:#010x}"),
+        );
+        return;
+    }
+    if pad_idx == 0 && stage_on && is_club_stage_movement_input_hash(input_hash) {
+        log_once(
+            62,
+            input_hash,
+            format_args!("kept stage jump/climb input {input_hash:#010x} enabled while on club shift"),
         );
         return;
     }
@@ -2315,16 +2348,26 @@ extern "C" fn hook_disable_control_action(pad_idx: i32, input_hash: u32, disable
 }
 
 extern "C" fn hook_disable_related_controls(pad_idx: i32, input_hash: u32) {
+    let combat_on = FREE_COMBAT_ON.load(Ordering::Relaxed);
+    let stage_on = bbc_mods::club_stage_unlock_active();
     // Live switch (Mod Settings): off = the game's own function, untouched.
-    if !FREE_COMBAT_ON.load(Ordering::Relaxed) {
+    if !combat_on && !stage_on {
         let o: extern "C" fn(i32, u32) = unsafe { std::mem::transmute(ORIG_DISABLE_RELATED.load(Ordering::Acquire)) };
         return o(pad_idx, input_hash);
     }
-    if pad_idx == 0 && is_combat_input_hash(input_hash) {
+    if pad_idx == 0 && combat_on && is_combat_input_hash(input_hash) {
         log_once(
             15,
             input_hash,
             format_args!("blocked DISABLE_RELATED_CONTROLS for combat input {input_hash:#010x}"),
+        );
+        return;
+    }
+    if pad_idx == 0 && stage_on && is_club_stage_movement_input_hash(input_hash) {
+        log_once(
+            63,
+            input_hash,
+            format_args!("kept stage jump/climb related input {input_hash:#010x} enabled while on club shift"),
         );
         return;
     }
@@ -2538,6 +2581,13 @@ fn is_vehicle_theft_volumelock_bit(bit: u32) -> bool {
         && (VEHICLE_THEFT_VOLUMELOCK_MASK[word] & (1u32 << (bit & 31))) != 0
 }
 
+#[inline]
+fn is_club_stage_volumelock_bit(bit: u32) -> bool {
+    let word = (bit >> 5) as usize;
+    word < CLUB_STAGE_VOLUMELOCK_MASK.len()
+        && (CLUB_STAGE_VOLUMELOCK_MASK[word] & (1u32 << (bit & 31))) != 0
+}
+
 extern "C" fn hook_volumelock_check_mask(
     pos: usize,
     entity_id: u32,
@@ -2546,8 +2596,9 @@ extern "C" fn hook_volumelock_check_mask(
 ) -> u8 {
     let combat_on = FREE_COMBAT_ON.load(Ordering::Relaxed);
     let steal_on = STEAL_ANY_CAR_ON.load(Ordering::Relaxed);
+    let stage_on = bbc_mods::club_stage_unlock_active();
     // Live switches (Mod Settings): off = the game's own function, untouched.
-    if !combat_on && !steal_on {
+    if !combat_on && !steal_on && !stage_on {
         let o: extern "C" fn(usize, u32, *const [u32; 3], usize) -> u8 = unsafe { std::mem::transmute(ORIG_VOLUMELOCK_MASK.load(Ordering::Acquire)) };
         return o(pos, entity_id, mask_ptr, item);
     }
@@ -2566,11 +2617,18 @@ extern "C" fn hook_volumelock_check_mask(
         return 0;
     }
     let mask = unsafe { *mask_ptr };
-    let strip = if combat_on {
+    let mut strip = if combat_on {
         [lock_mask(0), lock_mask(1), lock_mask(2)]
-    } else {
+    } else if steal_on {
         VEHICLE_THEFT_VOLUMELOCK_MASK
+    } else {
+        [0, 0, 0]
     };
+    if stage_on {
+        strip[0] |= CLUB_STAGE_VOLUMELOCK_MASK[0];
+        strip[1] |= CLUB_STAGE_VOLUMELOCK_MASK[1];
+        strip[2] |= CLUB_STAGE_VOLUMELOCK_MASK[2];
+    }
     let filtered = [
         mask[0] & !strip[0],
         mask[1] & !strip[1],
@@ -2582,7 +2640,7 @@ extern "C" fn hook_volumelock_check_mask(
             21,
             key,
             format_args!(
-                "bypassed VolumeLock item/weapon/vehicle mask [{:#x}, {:#x}, {:#x}] for player",
+                "bypassed VolumeLock item/weapon/vehicle/stage mask [{:#x}, {:#x}, {:#x}] for player",
                 mask[0], mask[1], mask[2]
             ),
         );
@@ -2606,8 +2664,9 @@ extern "C" fn hook_volumelock_check_mask(
 extern "C" fn hook_volumelock_check_bit(pos: usize, entity_id: u32, bit: u32) -> u8 {
     let combat_on = FREE_COMBAT_ON.load(Ordering::Relaxed);
     let steal_on = STEAL_ANY_CAR_ON.load(Ordering::Relaxed);
+    let stage_on = bbc_mods::club_stage_unlock_active();
     // Live switches (Mod Settings): off = the game's own function, untouched.
-    if !combat_on && !steal_on {
+    if !combat_on && !steal_on && !stage_on {
         let o: extern "C" fn(usize, u32, u32) -> u8 = unsafe { std::mem::transmute(ORIG_VOLUMELOCK_BIT.load(Ordering::Acquire)) };
         return o(pos, entity_id, bit);
     }
@@ -2621,7 +2680,10 @@ extern "C" fn hook_volumelock_check_bit(pos: usize, entity_id: u32, bit: u32) ->
     if !unsafe { is_local_player_id(base, entity_id) } {
         return res;
     }
-    if (combat_on && is_combat_volumelock_bit(bit)) || (steal_on && is_vehicle_theft_volumelock_bit(bit)) {
+    if (combat_on && is_combat_volumelock_bit(bit))
+        || (steal_on && is_vehicle_theft_volumelock_bit(bit))
+        || (stage_on && is_club_stage_volumelock_bit(bit))
+    {
         log_once(
             23,
             bit,
@@ -2840,11 +2902,12 @@ unsafe fn clear_player_vehicle_theft_flags(base: usize) {
 extern "C" fn hook_volumelock_accumulate(ctx: usize, volume: usize) -> u8 {
     let combat_on = FREE_COMBAT_ON.load(Ordering::Relaxed);
     let steal_on = STEAL_ANY_CAR_ON.load(Ordering::Relaxed);
+    let stage_on = bbc_mods::club_stage_unlock_active();
     if RESET_KARMA_POSITIVE_ON.load(Ordering::Relaxed) && !KARMA_RESET_APPLIED.load(Ordering::Acquire) {
         let _ = reset_relationship_and_reputation_to_max();
     }
     // Live switches (Mod Settings): off = the game's own function, untouched.
-    if !combat_on && !steal_on {
+    if !combat_on && !steal_on && !stage_on {
         let o: extern "C" fn(usize, usize) -> u8 = unsafe { std::mem::transmute(ORIG_VOLUMELOCK_ACCUM.load(Ordering::Acquire)) };
         return o(ctx, volume);
     }
@@ -2854,7 +2917,7 @@ extern "C" fn hook_volumelock_accumulate(ctx: usize, volume: usize) -> u8 {
     let base = BASE.load(Ordering::Acquire);
     if combat_on {
         unsafe { clear_player_combat_restrictions(base) };
-    } else {
+    } else if steal_on {
         unsafe { clear_player_vehicle_theft_flags(base) };
     }
     if ctx == 0 {
@@ -2869,17 +2932,24 @@ extern "C" fn hook_volumelock_accumulate(ctx: usize, volume: usize) -> u8 {
                 rd::<u32>(mask_ptr + 8),
             ];
             if raw != [0, 0, 0] {
-                let cleaned = if combat_on && LIFT_CALM_ZONES.load(Ordering::Relaxed) && is_calm_zone_mask(raw) {
+                let mut cleaned = if combat_on && LIFT_CALM_ZONES.load(Ordering::Relaxed) && is_calm_zone_mask(raw) {
                     [0, 0, 0]
                 } else if combat_on {
                     [raw[0] & !lock_mask(0), raw[1] & !lock_mask(1), raw[2] & !lock_mask(2)]
-                } else {
+                } else if steal_on {
                     [
                         raw[0] & !VEHICLE_THEFT_VOLUMELOCK_MASK[0],
                         raw[1] & !VEHICLE_THEFT_VOLUMELOCK_MASK[1],
                         raw[2] & !VEHICLE_THEFT_VOLUMELOCK_MASK[2],
                     ]
+                } else {
+                    raw
                 };
+                if stage_on {
+                    cleaned[0] &= !CLUB_STAGE_VOLUMELOCK_MASK[0];
+                    cleaned[1] &= !CLUB_STAGE_VOLUMELOCK_MASK[1];
+                    cleaned[2] &= !CLUB_STAGE_VOLUMELOCK_MASK[2];
+                }
                 let key = raw[0] ^ raw[1].rotate_left(7) ^ raw[2].rotate_left(13);
                 if cleaned != raw {
                     wr(mask_ptr, cleaned[0]);
@@ -2912,8 +2982,9 @@ extern "C" fn hook_volumelock_accumulate(ctx: usize, volume: usize) -> u8 {
 extern "C" fn hook_volumelock_spatial(pos: usize, bit: u32) -> u8 {
     let combat_on = FREE_COMBAT_ON.load(Ordering::Relaxed);
     let steal_on = STEAL_ANY_CAR_ON.load(Ordering::Relaxed);
+    let stage_on = bbc_mods::club_stage_unlock_active();
     // Live switches (Mod Settings): off = the game's own function, untouched.
-    if !combat_on && !steal_on {
+    if !combat_on && !steal_on && !stage_on {
         let o: extern "C" fn(usize, u32) -> u8 = unsafe { std::mem::transmute(ORIG_VOLUMELOCK_SPATIAL.load(Ordering::Acquire)) };
         return o(pos, bit);
     }
@@ -2925,7 +2996,10 @@ extern "C" fn hook_volumelock_spatial(pos: usize, bit: u32) -> u8 {
     }
     let base = BASE.load(Ordering::Acquire);
     if unsafe { pos_near_local_player(base, pos) } {
-        if (combat_on && is_combat_volumelock_bit(bit)) || (steal_on && is_vehicle_theft_volumelock_bit(bit)) {
+        if (combat_on && is_combat_volumelock_bit(bit))
+            || (steal_on && is_vehicle_theft_volumelock_bit(bit))
+            || (stage_on && is_club_stage_volumelock_bit(bit))
+        {
             log_once(29, bit, format_args!("bypassed spatial VolumeLock bit {bit:#x} near player"));
             return 0;
         }
@@ -3737,15 +3811,51 @@ fn is_combat_input_id(map: usize, id_ptr: *const u8) -> bool {
     g.iter().any(|(m, ids)| *m == map && ids.contains(&id))
 }
 
+/// True if `id` (3 bytes at `id_ptr`) is one of the club-stage jump/climb/vault/sprint inputs in `map`.
+fn is_club_stage_input_id(map: usize, id_ptr: *const u8) -> bool {
+    if map == 0 || id_ptr.is_null() {
+        return false;
+    }
+    let id: u32 = unsafe { rd::<u32>(id_ptr as usize) } & 0x00ff_ffff;
+    if id == 0 {
+        return false;
+    }
+    let mut g = CLUB_STAGE_INPUT_IDS.lock().unwrap_or_else(|e| e.into_inner());
+    if !g.iter().any(|(m, _)| *m == map) {
+        let base = BASE.load(Ordering::Acquire);
+        let id_of: extern "C" fn(usize, *mut u32, u32) =
+            unsafe { std::mem::transmute(base + INPUT_ID_OF_HASH_RVA) };
+        let ids: Vec<u32> = CLUB_STAGE_MOVEMENT_INPUT_HASHES
+            .iter()
+            .map(|&h| {
+                let mut out: u32 = 0;
+                id_of(map, &mut out, h);
+                out & 0x00ff_ffff
+            })
+            .filter(|&v| v != 0)
+            .collect();
+        tracing::info!("mod: freeroam: control map {map:#x}: {} stage-movement inputs found", ids.len());
+        g.push((map, ids));
+    }
+    g.iter().any(|(m, ids)| *m == map && ids.contains(&id))
+}
+
 extern "C" fn hook_input_disable(map: usize, id_ptr: *const u8, flag: u32) {
+    let combat_on = FREE_COMBAT_ON.load(Ordering::Relaxed);
+    let stage_on = bbc_mods::club_stage_unlock_active();
     // Live switch (Mod Settings): off = the game's own function, untouched.
-    if !FREE_COMBAT_ON.load(Ordering::Relaxed) {
+    if !combat_on && !stage_on {
         let o: extern "C" fn(usize, *const u8, u32) = unsafe { std::mem::transmute(ORIG_INPUT_DISABLE.load(Ordering::Acquire)) };
         return o(map, id_ptr, flag);
     }
-    if is_combat_input_id(map, id_ptr) {
+    if combat_on && is_combat_input_id(map, id_ptr) {
         let id: u32 = unsafe { rd::<u32>(id_ptr as usize) } & 0x00ff_ffff;
         log_once(56, id, format_args!("kept combat input {id:#x} enabled (game asked to disable it)"));
+        return;
+    }
+    if stage_on && is_club_stage_input_id(map, id_ptr) {
+        let id: u32 = unsafe { rd::<u32>(id_ptr as usize) } & 0x00ff_ffff;
+        log_once(64, id, format_args!("kept stage jump/climb input {id:#x} enabled while on club shift"));
         return;
     }
     let orig: extern "C" fn(usize, *const u8, u32) =
@@ -3754,14 +3864,21 @@ extern "C" fn hook_input_disable(map: usize, id_ptr: *const u8, flag: u32) {
 }
 
 extern "C" fn hook_input_disable_related(map: usize, id_ptr: *const u8, flag: u32) {
+    let combat_on = FREE_COMBAT_ON.load(Ordering::Relaxed);
+    let stage_on = bbc_mods::club_stage_unlock_active();
     // Live switch (Mod Settings): off = the game's own function, untouched.
-    if !FREE_COMBAT_ON.load(Ordering::Relaxed) {
+    if !combat_on && !stage_on {
         let o: extern "C" fn(usize, *const u8, u32) = unsafe { std::mem::transmute(ORIG_INPUT_DISABLE_RELATED.load(Ordering::Acquire)) };
         return o(map, id_ptr, flag);
     }
-    if is_combat_input_id(map, id_ptr) {
+    if combat_on && is_combat_input_id(map, id_ptr) {
         let id: u32 = unsafe { rd::<u32>(id_ptr as usize) } & 0x00ff_ffff;
         log_once(57, id, format_args!("kept combat input {id:#x} and its related inputs enabled"));
+        return;
+    }
+    if stage_on && is_club_stage_input_id(map, id_ptr) {
+        let id: u32 = unsafe { rd::<u32>(id_ptr as usize) } & 0x00ff_ffff;
+        log_once(65, id, format_args!("kept stage jump/climb input {id:#x} and its related inputs enabled"));
         return;
     }
     let orig: extern "C" fn(usize, *const u8, u32) =

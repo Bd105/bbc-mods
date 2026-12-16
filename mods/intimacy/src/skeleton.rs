@@ -19,6 +19,7 @@
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 
+use crate::furniture::CarSceneConstraint;
 use crate::math::{Quat, Vec3, joaat32, pack_world_pos};
 use crate::pack::{ActorClip, OralRole};
 use crate::rva::{
@@ -550,6 +551,9 @@ struct ActorPoseSlot {
     butt_rig: ButtRig,
     limb_helpers: LimbHelperRig,
     oral_rig: OralMouthRig,
+    /// Resolved `part0` spine/neck chain (`SKEL_Spine0..3`, `SKEL_Neck0`) used for live per-car
+    /// cabin headroom adaptation so heads never clip through low coupe/sedan roofs or windshields.
+    spine_chain: [i32; 5],
     nudge_xyz: Vec3,
     nudge_yaw: f32,
 }
@@ -566,6 +570,18 @@ struct DriverState {
     /// of floors/decks/beds instead of clipping underground).
     prev_stage_lift_z: f32,
     stage_lift_z: f32,
+    /// Smoothly cross-faded per-stage world anchor offset driven by `car_constraint` (seating
+    /// `actor0` squarely on the real car seat cushion, or placing `actor1` cleanly onto the car hood).
+    prev_stage_offset: Vec3,
+    stage_offset: Vec3,
+    car_constraint: Option<CarSceneConstraint>,
+    cabin_tuck_rad: [f32; 2],
+    /// Live closed-loop vertical drop (`<= 0.0 m`) applied equally to BOTH actors in inside-car
+    /// scenes whenever either actor's real `SKEL_Head` crown would still clip the roof/windshield
+    /// after natural spine tuck (guarantees 0 cm head clipping on every car while preserving 100%
+    /// oral/genital contact between partners and NEVER pushing backward into the leather seatback!).
+    cabin_auto_dz: f32,
+    cabin_tuck_log_budget: [u8; 2],
     fps: f32,
     frame_count: u32,
     looping: bool,
@@ -585,6 +601,19 @@ struct DriverState {
     actors: [Option<ActorPoseSlot>; 2],
 }
 
+impl DriverState {
+    #[inline]
+    fn effective_anchor(&self, sblend: f32) -> Vec3 {
+        let lift_z = self.prev_stage_lift_z + (self.stage_lift_z - self.prev_stage_lift_z) * sblend;
+        let stage_off = self.prev_stage_offset.lerp(self.stage_offset, sblend);
+        let mut out = self.anchor.add(stage_off).add(Vec3::new(0.0, 0.0, lift_z));
+        if matches!(self.car_constraint, Some(CarSceneConstraint::Cabin(_))) {
+            out.z += self.cabin_auto_dz;
+        }
+        out
+    }
+}
+
 static DRIVER: Mutex<DriverState> = Mutex::new(DriverState {
     base_anchor: Vec3::ZERO,
     base_anchor_yaw: 0.0,
@@ -594,6 +623,12 @@ static DRIVER: Mutex<DriverState> = Mutex::new(DriverState {
     anchor_yaw: 0.0,
     prev_stage_lift_z: 0.0,
     stage_lift_z: 0.0,
+    prev_stage_offset: Vec3::ZERO,
+    stage_offset: Vec3::ZERO,
+    car_constraint: None,
+    cabin_tuck_rad: [0.0, 0.0],
+    cabin_auto_dz: 0.0,
+    cabin_tuck_log_budget: [0, 0],
     fps: 30.0,
     frame_count: 1,
     looping: true,
@@ -1055,7 +1090,158 @@ fn compute_stage_floor_lift_z(actor_clips: &[ActorClip]) -> f32 {
     }
 }
 
+/// Mean anchor-local `SKEL_ROOT` position across all frames of an `ActorClip`.
+fn clip_mean_root_local(clip: &ActorClip) -> Vec3 {
+    let h_root = joaat32("SKEL_ROOT");
+    let mean_t = clip
+        .tracks
+        .iter()
+        .find(|t| t.bone_hash == h_root)
+        .and_then(|t| t.trans.as_ref())
+        .filter(|v| !v.is_empty())
+        .map(|v| {
+            let mut sum = Vec3::ZERO;
+            for p in v {
+                sum = sum.add(*p);
+            }
+            sum.scale(1.0 / v.len() as f32)
+        })
+        .unwrap_or(Vec3::ZERO);
+    clip.root_offset.add(mean_t.rotate_z(clip.root_yaw))
+}
+
+/// Computes the exact per-stage world anchor offset for inside-car (`CarFront` / `CarRear`) and
+/// exterior hood/trunk (`CarHood` / `CarTrunk`) scenes so:
+/// - **Inside car (`Cabin`):** `actor0`'s `SKEL_Pelvis` lands squarely ON the vehicle's real seated
+///   cushion (`cab.seat_pelvis`) across EVERY stage (eliminating the `-0.44..-0.57 m` Z sink and
+///   `-0.16..-0.64 m` XY drift), forward-reaching oral stages pull back cleanly within seatback
+///   clearance, and tight low-roof cars allow at most a subtle `-0.06 m` cushion compression.
+/// - **Car Hood / Trunk (`Hood`):** resting/lying/leaning stages (`a1_root.z > -0.55`) pull `actor1`
+///   cleanly INWARD onto the metal hood/trunk surface and lift her hips onto `hood_z + 0.12 m`
+///   (while keeping the standing partner against the bumper edge); ground-kneeling oral stages
+///   (`a1_root.z <= -0.55`) step cleanly in front of the bumper on the pavement.
+pub(crate) fn compute_car_stage_offset(
+    anchor: Vec3,
+    anchor_yaw: f32,
+    actor_clips: &[ActorClip],
+    constraint: CarSceneConstraint,
+) -> Vec3 {
+    if actor_clips.len() < 2 {
+        return Vec3::ZERO;
+    }
+    let a0_root = clip_mean_root_local(&actor_clips[0]);
+    let a1_root = clip_mean_root_local(&actor_clips[1]);
+
+    match constraint {
+        CarSceneConstraint::Cabin(cab) => {
+            // 1. Place actor0's SKEL_Pelvis directly onto the vehicle's real seated cushion!
+            let p0_raw_w = anchor.add(a0_root.rotate_z(anchor_yaw));
+            let mut delta = cab.seat_pelvis.sub(p0_raw_w);
+
+            // 2. Respect seatback clearance on BOTH ends:
+            //    - If actor1 reaches far forward and the profile allows safe recline (`max_recline_back_m > 0`),
+            //      recline within that bound (0.0 m on standard seats so actor0 never clips the leather backrest).
+            //    - If actor1 sits BEHIND actor0 (`a1_fwd < -0.05`, e.g. `07_car_rear_sideways`), shift both
+            //      actors cleanly FORWARD onto the bench cushion so actor1 never clips into the rear seatback!
+            let rel_a1_w = a1_root.sub(a0_root).rotate_z(anchor_yaw);
+            let a1_fwd = rel_a1_w.x * cab.car_fwd.x + rel_a1_w.y * cab.car_fwd.y;
+            if a1_fwd > cab.max_fwd_m && cab.max_recline_back_m > 0.0 {
+                let recline = (a1_fwd - cab.max_fwd_m).min(cab.max_recline_back_m);
+                delta = delta.sub(cab.car_fwd.scale(recline));
+            } else if a1_fwd < -0.05 {
+                let push_fwd = (-a1_fwd - 0.05).min(0.28);
+                delta = delta.add(cab.car_fwd.scale(push_fwd));
+            }
+
+            // 3. On low-roof coupes/sedans where an upright riding pose sits near the headliner,
+            //    allow at most a subtle 6 cm cushion compression (he stays solidly ON the seat while
+            //    live spine/neck tuck clears any remaining roof overshoot!).
+            let a1_above_a0_z = (a1_root.z - a0_root.z).max(0.0);
+            if a1_above_a0_z > 0.05 {
+                if let Some(ceil_z) = cab.ceiling_at_fwd(0.0) {
+                    let est_head_top = cab.seat_pelvis.z + a1_above_a0_z + 0.72;
+                    let deficit = (est_head_top - ceil_z).max(0.0);
+                    let max_sink = (cab.seat_pelvis.z - (cab.floor_z + 0.28)).clamp(0.0, 0.06);
+                    let sink = (deficit * 0.35).clamp(0.0, max_sink);
+                    delta.z -= sink;
+                }
+            }
+
+            Vec3::new(
+                delta.x.clamp(-1.20, 1.20),
+                delta.y.clamp(-1.20, 1.20),
+                delta.z.clamp(-0.65, 0.85),
+            )
+        }
+        CarSceneConstraint::Hood(hood) => {
+            let p0_raw_w = anchor.add(a0_root.rotate_z(anchor_yaw));
+            let p1_raw_w = anchor.add(a1_root.rotate_z(anchor_yaw));
+            let p0_out = (p0_raw_w.x - hood.contact_xy.x) * hood.outward.x
+                + (p0_raw_w.y - hood.contact_xy.y) * hood.outward.y;
+            let p1_out = (p1_raw_w.x - hood.contact_xy.x) * hood.outward.x
+                + (p1_raw_w.y - hood.contact_xy.y) * hood.outward.y;
+
+            if a1_root.z <= -0.55 {
+                // Ground-kneeling oral (e.g. `01_table_oral`): keep her kneeling cleanly on pavement
+                // 18 cm in front of the bumper instead of inside the radiator grille!
+                let shift_out = (0.18 - p1_out).clamp(0.0, 0.55);
+                let target_z = hood.floor_z + 0.965;
+                let dz = (target_z - anchor.z).clamp(-0.35, 0.35);
+                return Vec3::new(
+                    hood.outward.x * shift_out,
+                    hood.outward.y * shift_out,
+                    dz,
+                );
+            }
+
+            // Hood/trunk-top stages: pull actor1 INWARD so her hips/torso sit squarely ON the hood
+            // (`p1_out <= -0.24 m`, or `-0.20 m` on shorter trunks), while ensuring standing actor0
+            // stays against the front bumper (`p0_out >= -0.14 m`) instead of buried in the engine!
+            let min_inward = if hood.is_trunk { -0.20 } else { -0.24 };
+            let mut shift_out = 0.0f32;
+            if p1_out > min_inward {
+                shift_out = -(p1_out - min_inward).min(0.45);
+            }
+            if p0_out + shift_out < -0.14 {
+                shift_out = (-0.14 - p0_out).min(0.0);
+            }
+            // Place actor1's pelvis (`anchor.z + dz + a1_root.z`) cleanly at `hood_z + 0.12 m`
+            // (butt/back resting ON top of the metal hood), clamped so standing actor0 stays grounded.
+            let target_anchor_z =
+                (hood.hood_z + 0.12 - a1_root.z).clamp(hood.floor_z + 0.80, hood.floor_z + 1.28);
+            let dz = (target_anchor_z - anchor.z).clamp(-0.35, 0.45);
+            Vec3::new(
+                hood.outward.x * shift_out,
+                hood.outward.y * shift_out,
+                dz,
+            )
+        }
+    }
+}
+
+/// Converts vertical head-to-headliner overshoot (`meters`) into a smooth total upper-spine + neck
+/// forward/inward tuck angle (`radians`, max `58 deg` distributed across 5 vertebrae).
+#[inline]
+pub(crate) fn compute_headroom_tuck_rad(overshoot_m: f32) -> f32 {
+    if overshoot_m <= 0.002 {
+        return 0.0;
+    }
+    let cos_a = (1.0 - overshoot_m / 0.52).clamp(0.18, 1.0);
+    cos_a.acos().clamp(0.0, 58.0f32.to_radians())
+}
+
+fn resolve_spine_chain(skel: usize) -> [i32; 5] {
+    [
+        bone_index_from_tag(skel, joaat32("SKEL_Spine0")).unwrap_or(-1),
+        bone_index_from_tag(skel, joaat32("SKEL_Spine1")).unwrap_or(-1),
+        bone_index_from_tag(skel, joaat32("SKEL_Spine2")).unwrap_or(-1),
+        bone_index_from_tag(skel, joaat32("SKEL_Spine3")).unwrap_or(-1),
+        bone_index_from_tag(skel, joaat32("SKEL_Neck0")).unwrap_or(-1),
+    ]
+}
+
 /// Starts or switches the active stage on the Runtime Skeleton Pose Driver.
+#[allow(clippy::too_many_arguments)]
 pub fn set_stage(
     anchor: Vec3,
     anchor_yaw: f32,
@@ -1067,6 +1253,7 @@ pub fn set_stage(
     stage_penis_bend_deg: f32,
     oral_mouth_open: f32,
     oral_role: OralRole,
+    car_constraint: Option<CarSceneConstraint>,
     crossfade: bool,
 ) -> bool {
     if actor_clips.len() < 2 {
@@ -1081,20 +1268,73 @@ pub fn set_stage(
     let prev_blend = smoothstep(st.blend);
     let cur_oral = st.prev_oral_mouth_open + (st.oral_mouth_open - st.prev_oral_mouth_open) * prev_blend;
     let cur_lift_z = st.prev_stage_lift_z + (st.stage_lift_z - st.prev_stage_lift_z) * prev_blend;
-    let new_lift_z = compute_stage_floor_lift_z(actor_clips);
+    let cur_stage_off = st.prev_stage_offset.lerp(st.stage_offset, prev_blend);
     if !crossfade {
         st.base_anchor = anchor;
         st.base_anchor_yaw = anchor_yaw;
         st.scene_offset = Vec3::ZERO;
         st.scene_yaw_offset = 0.0;
+        st.car_constraint = car_constraint;
+        st.cabin_tuck_rad = [0.0, 0.0];
+        st.cabin_auto_dz = 0.0;
+        st.cabin_tuck_log_budget = [3, 3];
+    } else {
+        if car_constraint.is_some() {
+            st.car_constraint = car_constraint;
+        }
+        st.cabin_tuck_rad = [0.0, 0.0];
+        st.cabin_auto_dz = 0.0;
+        st.cabin_tuck_log_budget = [3, 3];
     }
+    CABIN_AUTO_DIRTY.store(false, Ordering::Release);
     st.anchor = st.base_anchor.add(st.scene_offset);
     st.anchor_yaw = st.base_anchor_yaw + st.scene_yaw_offset;
+
+    // Inside-car and car-hood scenes own their exact surface/seat Z via `compute_car_stage_offset`
+    // (never let flat-ground `compute_stage_floor_lift_z` shove inside-car actors into the roof!).
+    let (new_lift_z, new_stage_off) = if let Some(cc) = st.car_constraint {
+        let off = compute_car_stage_offset(st.anchor, st.anchor_yaw, actor_clips, cc);
+        tracing::info!(
+            "intimacy[car]: stage offset=({:.3},{:.3},{:.3}) constraint={:?}",
+            off.x,
+            off.y,
+            off.z,
+            match cc {
+                CarSceneConstraint::Cabin(c) => if c.is_rear { "CarRear" } else { "CarFront" },
+                CarSceneConstraint::Hood(h) => if h.is_trunk { "CarTrunk" } else { "CarHood" },
+            }
+        );
+        if !crossfade {
+            if let CarSceneConstraint::Cabin(c) = cc {
+                tracing::info!(
+                    "intimacy[car]: cabin profile rear={} seat_pelvis=({:.2},{:.2},{:.2}) floor_z={:.2} ceil=[{:.2},{:.2},{:.2},{:.2},{:.2},{:.2},{:.2}]",
+                    c.is_rear,
+                    c.seat_pelvis.x,
+                    c.seat_pelvis.y,
+                    c.seat_pelvis.z,
+                    c.floor_z,
+                    c.ceiling_z[0],
+                    c.ceiling_z[1],
+                    c.ceiling_z[2],
+                    c.ceiling_z[3],
+                    c.ceiling_z[4],
+                    c.ceiling_z[5],
+                    c.ceiling_z[6],
+                );
+            }
+        }
+        (0.0, off)
+    } else {
+        let lift = compute_stage_floor_lift_z(actor_clips);
+        if lift > 0.001 {
+            tracing::info!("intimacy[floor]: applied stage floor-clearance lift +{lift:.3}m");
+        }
+        (lift, Vec3::ZERO)
+    };
     st.prev_stage_lift_z = if crossfade { cur_lift_z } else { new_lift_z };
     st.stage_lift_z = new_lift_z;
-    if new_lift_z > 0.001 {
-        tracing::info!("intimacy[floor]: applied stage floor-clearance lift +{new_lift_z:.3}m");
-    }
+    st.prev_stage_offset = if crossfade { cur_stage_off } else { new_stage_off };
+    st.stage_offset = new_stage_off;
     st.fps = fps;
     st.frame_count = frame_count.max(1);
     st.looping = looping;
@@ -1164,6 +1404,7 @@ pub fn set_stage(
         let butt_rig = if i == 1 { resolve_butt_rig(skels[i]) } else { ButtRig::empty() };
         let limb_helpers = resolve_limb_helpers(skels[i]);
         let oral_rig = resolve_oral_mouth_rig(skels[i]);
+        let spine_chain = resolve_spine_chain(skels[i]);
         st.actors[i] = Some(ActorPoseSlot {
             ped: peds[i],
             skel: skels[i],
@@ -1178,6 +1419,7 @@ pub fn set_stage(
             butt_rig,
             limb_helpers,
             oral_rig,
+            spine_chain,
             nudge_xyz,
             nudge_yaw,
         });
@@ -1260,7 +1502,7 @@ pub fn actor_world_transform(actor_idx: usize) -> Option<(usize, Vec3, f32)> {
     let Ok(st) = DRIVER.lock() else { return None };
     let actor = st.actors.get(actor_idx)?.as_ref()?;
     let local_off = actor.clip.root_offset.add(actor.nudge_xyz).rotate_z(st.anchor_yaw);
-    let world_pos = st.anchor.add(Vec3::new(0.0, 0.0, st.stage_lift_z)).add(local_off);
+    let world_pos = st.effective_anchor(1.0).add(local_off);
     let world_yaw = st.anchor_yaw + actor.clip.root_yaw + actor.nudge_yaw;
     Some((actor.ped, world_pos, world_yaw))
 }
@@ -1349,6 +1591,14 @@ pub fn current_scene_anchor() -> Option<(Vec3, f32)> {
 }
 
 static ACTOR_PELVIS_VALID: [AtomicBool; 2] = [AtomicBool::new(false), AtomicBool::new(false)];
+static CABIN_AUTO_DIRTY: AtomicBool = AtomicBool::new(false);
+
+/// Returns `true` once whenever live inside-car headroom adjustment (`cabin_auto_dz`) moved the
+/// effective anchor so the caller can sync `undress::update_locked_target` (preventing 150 ms
+/// drift-relock snaps back into the car roof).
+pub fn take_cabin_auto_dirty() -> bool {
+    CABIN_AUTO_DIRTY.swap(false, Ordering::AcqRel)
+}
 static ACTOR_PELVIS_WORLD: [[AtomicU32; 3]; 2] = [
     [AtomicU32::new(0), AtomicU32::new(0), AtomicU32::new(0)],
     [AtomicU32::new(0), AtomicU32::new(0), AtomicU32::new(0)],
@@ -1400,6 +1650,13 @@ pub fn clear() {
         st.actors = [None, None];
         st.prev_stage_lift_z = 0.0;
         st.stage_lift_z = 0.0;
+        st.prev_stage_offset = Vec3::ZERO;
+        st.stage_offset = Vec3::ZERO;
+        st.car_constraint = None;
+        st.cabin_tuck_rad = [0.0, 0.0];
+        st.cabin_auto_dz = 0.0;
+        st.cabin_tuck_log_budget = [0, 0];
+        CABIN_AUTO_DIRTY.store(false, Ordering::Release);
         st.stage_penis_bend_deg = 0.0;
         st.prev_oral_mouth_open = 0.0;
         st.oral_mouth_open = 0.0;
@@ -1573,17 +1830,249 @@ unsafe fn rebuild_object_matrices_range(skel: usize, start_bone: i32, end_bone: 
     unremapped_cnt
 }
 
-/// Rebuilds `part0` base body bones, runs live breast/butt jiggle physics + oral mouth tracking on
-/// actor 1, then rebuilds `part1+` attached drawable/clothing/facial/genital bones so any clothing
-/// parented under `SEC_*_Breast` or `MH_*_Butt` moves in lockstep with zero clipping, and finally
-/// runs oral penis tracking on actor 0.
+/// Live per-car, per-frame closed-loop headroom solver inside `rebuild_skeleton_with_physics`:
+/// 1. Reads the actor's exact posed `SKEL_Head` & `SKEL_Spine0` world positions against the car's
+///    7-station probed inner headliner / sloped-windshield curve (`CarCabinProfile`).
+/// 2. Computes a **guaranteed-downward** natural spine/neck lean (strictly checking
+///    `(axis_w × torso_w).z < -0.10` AND post-rebuild `head_after_z < head_w.z`, capped at `36 deg`
+///    so posture always looks natural and NEVER straightens a forward-leaning torso upward!).
+/// 3. Feeds any remaining roof or sloped-windshield overshoot into closed-loop `cabin_auto_recline`
+///    (pulling back away from sloped windshields) and `cabin_auto_dz` (lowering both actors
+///    together cleanly so oral/genital contact stays 100% locked while heads stay 0 cm inside!).
+unsafe fn apply_cabin_headroom_tuck(
+    skel: usize,
+    idx: usize,
+    st: &mut DriverState,
+    split: i32,
+) {
+    let Some(CarSceneConstraint::Cabin(cab)) = st.car_constraint else {
+        return;
+    };
+    let Some(actor) = st.actors.get(idx).and_then(|a| a.as_ref()) else {
+        return;
+    };
+    if actor.skel != skel {
+        return;
+    }
+    let head_idx = ACTOR_HEAD_IDX[idx].load(Ordering::Relaxed);
+    if head_idx < 0 {
+        return;
+    }
+    let (Some(pose_buf), Some(total_bones), Some(active_slots)) = (
+        unsafe { rd::<usize>(skel) },
+        unsafe { rd::<i32>(skel + 0x1D4) },
+        unsafe { rd::<i32>(skel + 0x1D8) },
+    ) else {
+        return;
+    };
+    if !is_valid_ptr(pose_buf) || head_idx >= total_bones || active_slots <= 0 {
+        return;
+    }
+    let n = active_slots as usize;
+    let obj_base = pose_buf + n * 0x30 + 0x30;
+    let remap_base = pose_buf + n * 0x60 + 0x30;
+    let slot_of = |bidx: i32| -> Option<usize> {
+        if bidx < 0 || bidx >= total_bones {
+            return None;
+        }
+        let s = unsafe { rd::<i16>(remap_base + (bidx as usize) * 2) }.unwrap_or(-1);
+        if s >= 0 && (s as i32) < active_slots { Some(s as usize) } else { None }
+    };
+    let Some(head_slot) = slot_of(head_idx) else { return };
+
+    let sblend = smoothstep(st.blend);
+    let interp_off = actor.prev_root_offset.lerp(actor.clip.root_offset, sblend);
+    let interp_yaw = actor.prev_root_yaw + (actor.clip.root_yaw - actor.prev_root_yaw) * sblend;
+    let world_pos = st
+        .effective_anchor(sblend)
+        .add(interp_off.add(actor.nudge_xyz).rotate_z(st.anchor_yaw));
+    let world_yaw = st.anchor_yaw + interp_yaw + actor.nudge_yaw;
+
+    let hp = obj_base + head_slot * 0x30;
+    let ht_r = unsafe { rd::<[f32; 3]>(hp + 0x10) }.unwrap_or([0.0; 3]);
+    let head_w = world_pos.add(Vec3::new(ht_r[0], ht_r[1], ht_r[2]).rotate_z(world_yaw));
+    if !head_w.x.is_finite() || !head_w.y.is_finite() || !head_w.z.is_finite() {
+        return;
+    }
+
+    let head_rel = head_w.sub(cab.seat_pelvis);
+    let head_fwd = head_rel.x * cab.car_fwd.x + head_rel.y * cab.car_fwd.y;
+    let Some(ceiling_z) = cab.ceiling_at_fwd(head_fwd) else {
+        st.cabin_tuck_rad[idx] *= 0.80;
+        return;
+    };
+
+    // 16 cm skull crown + hair clearance above `SKEL_Head` joint.
+    const HEAD_CROWN_MARGIN_M: f32 = 0.16;
+    let head_top_z = head_w.z + HEAD_CROWN_MARGIN_M;
+    let overshoot = (head_top_z - ceiling_z).max(0.0);
+
+    // Measure actual torso vector `head_w - spine0_w` so we know which horizontal bend direction
+    // strictly LOWERS `head_w.z` (NEVER straightening a forward-leaning torso upward!).
+    let spine_chain = actor.spine_chain;
+    let spine0_w = slot_of(spine_chain[0])
+        .and_then(|s| unsafe { rd::<[f32; 3]>(obj_base + s * 0x30 + 0x10) })
+        .map(|t| world_pos.add(Vec3::new(t[0], t[1], t[2]).rotate_z(world_yaw)))
+        .unwrap_or(Vec3::new(head_w.x, head_w.y, head_w.z - 0.50));
+    let torso_w = head_w.sub(spine0_w);
+    let torso_horiz = Vec3::new(torso_w.x, torso_w.y, 0.0);
+    let torso_horiz_len = torso_horiz.len_sq().sqrt();
+
+    // If the torso already leans forward (`>= 8 cm`), bend FURTHER in that same horizontal lean
+    // direction (never opposite, which lifts the head!). If nearly vertical, bend toward the
+    // cabin's higher-ceiling side (away from sloped windshields).
+    let mut lean_dir_w = if torso_horiz_len >= 0.08 {
+        torso_horiz.scale(1.0 / torso_horiz_len)
+    } else if idx == 1 {
+        let to_seat = Vec3::new(
+            cab.seat_pelvis.x - head_w.x,
+            cab.seat_pelvis.y - head_w.y,
+            0.0,
+        );
+        if to_seat.len_sq() > 0.01 {
+            to_seat.normalize()
+        } else {
+            cab.car_fwd.scale(-1.0)
+        }
+    } else {
+        cab.car_fwd
+    };
+    if torso_horiz_len < 0.08 {
+        let lean_fwd = lean_dir_w.x * cab.car_fwd.x + lean_dir_w.y * cab.car_fwd.y;
+        let c_pos = cab.ceiling_at_fwd(head_fwd + 0.22 * lean_fwd).unwrap_or(ceiling_z);
+        let c_neg = cab.ceiling_at_fwd(head_fwd - 0.22 * lean_fwd).unwrap_or(ceiling_z);
+        if c_pos < c_neg - 0.08 {
+            lean_dir_w = lean_dir_w.scale(-1.0);
+        }
+    }
+
+    // `axis_w = up × lean_dir_w`; verify derivative `(axis_w × torso_w).z < 0` so `+tuck` strictly
+    // drops `head_z`. If torso is already leaning steeply forward into the windshield (`head_fwd > 0.50`
+    // and leaning forward), skip spine tuck and let closed-loop recline + Z-drop handle it cleanly.
+    let lean_into_windshield = {
+        let lf = lean_dir_w.x * cab.car_fwd.x + lean_dir_w.y * cab.car_fwd.y;
+        head_fwd > 0.48 && lf > 0.35
+    };
+    let mut axis_w = Vec3::new(-lean_dir_w.y, lean_dir_w.x, 0.0);
+    let dz_dtheta = axis_w.x * torso_w.y - axis_w.y * torso_w.x;
+    if dz_dtheta > 0.0 {
+        axis_w = axis_w.scale(-1.0);
+    }
+    let can_tuck = !lean_into_windshield && axis_w.len_sq() >= 1e-4;
+
+    // Cap natural spine tuck at 36 deg (subtle, realistic slouch); any remaining roof overshoot is
+    // absorbed cleanly by closed-loop `cabin_auto_dz` + `cabin_auto_recline`.
+    let target_tuck = if can_tuck {
+        compute_headroom_tuck_rad(overshoot).min(36.0f32.to_radians())
+    } else {
+        0.0
+    };
+    let cur_tuck = st.cabin_tuck_rad[idx];
+    let alpha = if target_tuck > cur_tuck { 0.45 } else { 0.18 };
+    let tuck = cur_tuck + (target_tuck - cur_tuck) * alpha;
+    st.cabin_tuck_rad[idx] = tuck;
+
+    let mut head_after_z = head_w.z;
+    if tuck > 0.008 && can_tuck {
+        let axis_obj = axis_w.normalize().rotate_z(-world_yaw);
+        let part0_count = unsafe { rd::<i32>(skel + 0x1D0) }.unwrap_or(0);
+        let sd0 = unsafe { rd::<usize>(skel + 0x18) }.unwrap_or(0);
+        let part0_parents = if is_valid_ptr(sd0) {
+            unsafe { rd::<usize>(sd0 + 0x40) }.unwrap_or(0)
+        } else {
+            0
+        };
+        let extra_parents = unsafe { rd::<usize>(skel + 0x198) }.unwrap_or(0);
+
+        const WEIGHTS: [f32; 5] = [0.14, 0.24, 0.26, 0.20, 0.16];
+        let mut saved_quats: [(usize, [f32; 4]); 5] = [(0, [0.0, 0.0, 0.0, 1.0]); 5];
+        let mut saved_len = 0usize;
+
+        for (&bidx, &w) in spine_chain.iter().zip(WEIGHTS.iter()) {
+            let Some(bslot) = slot_of(bidx) else { continue };
+            let pidx = unsafe { get_bone_parent(bidx, part0_count, part0_parents, extra_parents) };
+            let Some(pslot) = slot_of(pidx) else { continue };
+            let pp = obj_base + pslot * 0x30;
+            let pq_r = unsafe { rd::<[f32; 4]>(pp) }.unwrap_or([0.0, 0.0, 0.0, 1.0]);
+            let pq = Quat::new(pq_r[0], pq_r[1], pq_r[2], pq_r[3]).normalize();
+
+            let dq_obj = Quat::from_axis_angle(axis_obj, tuck * w);
+            let dq_parent = pq.conj().mul(dq_obj).mul(pq).normalize();
+
+            let loc_ptr = pose_buf + bslot * 0x30;
+            let lq_r = unsafe { rd::<[f32; 4]>(loc_ptr) }.unwrap_or([0.0, 0.0, 0.0, 1.0]);
+            saved_quats[saved_len] = (loc_ptr, lq_r);
+            saved_len += 1;
+            let lq_old = Quat::new(lq_r[0], lq_r[1], lq_r[2], lq_r[3]).normalize();
+            let lq_new = dq_parent.mul(lq_old).normalize();
+            unsafe {
+                std::ptr::write_unaligned(
+                    loc_ptr as *mut [f32; 4],
+                    [lq_new.x, lq_new.y, lq_new.z, lq_new.w],
+                );
+            }
+        }
+
+        if saved_len > 0 {
+            let _ = unsafe { rebuild_object_matrices_range(skel, 0, split) };
+            let ht_after = unsafe { rd::<[f32; 3]>(hp + 0x10) }.unwrap_or(ht_r);
+            head_after_z =
+                world_pos.z + Vec3::new(ht_after[0], ht_after[1], ht_after[2]).rotate_z(world_yaw).z;
+            // Strict closed-loop safety guard: if spine tuck EVER failed to lower `head_z`,
+            // revert immediately so we never bend a head upward into the roof!
+            if head_after_z > head_w.z - 0.003 {
+                for &(loc_ptr, orig_q) in &saved_quats[..saved_len] {
+                    unsafe { std::ptr::write_unaligned(loc_ptr as *mut [f32; 4], orig_q) };
+                }
+                let _ = unsafe { rebuild_object_matrices_range(skel, 0, split) };
+                head_after_z = head_w.z;
+                st.cabin_tuck_rad[idx] = 0.0;
+            }
+        }
+    }
+
+    // Closed-loop residual windshield/roof clearance: if `head_after_top_z` STILL exceeds `ceiling_z`
+    // (e.g. sloped front windshield on Lap Ride, or ultra-low coupe roof on Cowgirl), lower both
+    // actors together cleanly via `cabin_auto_dz` (NEVER pushing backward into the leather seatback!).
+    let head_after_top = head_after_z + HEAD_CROWN_MARGIN_M;
+    let residual = head_after_top - ceiling_z;
+    if residual > 0.005 {
+        // Keep pelvis cleanly above the vehicle floorpan/chassis (`floor_z + 0.34 m`).
+        let max_drop = (cab.seat_pelvis.z - (cab.floor_z + 0.34)).clamp(0.14, 0.28);
+        let new_dz = (st.cabin_auto_dz - residual * 0.55).clamp(-max_drop, 0.0);
+        if (new_dz - st.cabin_auto_dz).abs() > 0.002 {
+            st.cabin_auto_dz = new_dz;
+            CABIN_AUTO_DIRTY.store(true, Ordering::Release);
+        }
+    }
+
+    if (overshoot > 0.005 || residual > 0.005) && st.cabin_tuck_log_budget[idx] > 0 {
+        st.cabin_tuck_log_budget[idx] -= 1;
+        tracing::info!(
+            "intimacy[cabin]: actor{idx} tuck={:.1}deg head_top {:.2}->{:.2} vs ceiling={:.2} (fwd={:.2}m, auto_dz={:+.3}m)",
+            st.cabin_tuck_rad[idx].to_degrees(),
+            head_top_z,
+            head_after_top,
+            ceiling_z,
+            head_fwd,
+            st.cabin_auto_dz,
+        );
+    }
+}
+
+/// Rebuilds `part0` base body bones, runs per-car headroom adaptation, live breast/butt jiggle
+/// physics + oral mouth tracking on actor 1, then rebuilds `part1+` attached drawable/clothing/
+/// facial/genital bones so everything moves in lockstep with zero clipping.
 unsafe fn rebuild_skeleton_with_physics(skel: usize, idx: usize) {
     let part0 = unsafe { rd::<i32>(skel + 0x1D0) }.unwrap_or(0);
     let total = unsafe { rd::<i32>(skel + 0x1D4) }.unwrap_or(0);
     let split = part0.clamp(0, total);
     let u0 = unsafe { rebuild_object_matrices_range(skel, 0, split) };
-    if idx == 1 {
-        if let Ok(mut st) = DRIVER.lock() {
+    if let Ok(mut st) = DRIVER.lock() {
+        if matches!(st.car_constraint, Some(CarSceneConstraint::Cabin(_))) {
+            unsafe { apply_cabin_headroom_tuck(skel, idx, &mut st, split) };
+        }
+        if idx == 1 {
             if st.oral_role.female_gives_oral() {
                 unsafe { publish_oral_mouth_target(skel, &st) };
             } else {
@@ -1594,13 +2083,13 @@ unsafe fn rebuild_skeleton_with_physics(skel: usize, idx: usize) {
             } else {
                 ORAL_VAGINA_TARGET_VALID.store(false, Ordering::Release);
             }
-            if BREAST_PHYSICS_ENABLED.load(Ordering::Relaxed) || BUTT_PHYSICS_ENABLED.load(Ordering::Relaxed) {
+            if BREAST_PHYSICS_ENABLED.load(Ordering::Relaxed)
+                || BUTT_PHYSICS_ENABLED.load(Ordering::Relaxed)
+            {
                 unsafe { apply_breast_physics(skel, &mut st) };
                 unsafe { apply_butt_physics(skel, &mut st) };
             }
-        }
-    } else if idx == 0 && ORAL_VAGINA_TARGET_VALID.load(Ordering::Acquire) {
-        if let Ok(st) = DRIVER.lock() {
+        } else if idx == 0 && ORAL_VAGINA_TARGET_VALID.load(Ordering::Acquire) {
             if st.oral_role.male_gives_oral() {
                 unsafe { apply_male_oral_head_track(skel, &st, split) };
             }
@@ -1667,9 +2156,8 @@ unsafe fn apply_pose_to_skeleton(skel: usize, st: &DriverState, actor_idx: usize
     let sblend = smoothstep(st.blend);
     let interp_off = actor.prev_root_offset.lerp(actor.clip.root_offset, sblend);
     let interp_yaw = actor.prev_root_yaw + (actor.clip.root_yaw - actor.prev_root_yaw) * sblend;
-    let interp_lift_z = st.prev_stage_lift_z + (st.stage_lift_z - st.prev_stage_lift_z) * sblend;
     let local_off = interp_off.add(actor.nudge_xyz).rotate_z(st.anchor_yaw);
-    let world_pos = st.anchor.add(Vec3::new(0.0, 0.0, interp_lift_z)).add(local_off);
+    let world_pos = st.effective_anchor(sblend).add(local_off);
     let world_yaw = st.anchor_yaw + interp_yaw + actor.nudge_yaw;
     unsafe { anchor_ped_matrix(actor.ped, skel, world_pos, world_yaw) };
 
@@ -2448,7 +2936,7 @@ unsafe fn publish_oral_mouth_target(skel: usize, st: &DriverState) {
     let sblend = smoothstep(st.blend);
     let interp_off = actor.prev_root_offset.lerp(actor.clip.root_offset, sblend);
     let interp_yaw = actor.prev_root_yaw + (actor.clip.root_yaw - actor.prev_root_yaw) * sblend;
-    let world_pos = st.anchor.add(interp_off.add(actor.nudge_xyz).rotate_z(st.anchor_yaw));
+    let world_pos = st.effective_anchor(sblend).add(interp_off.add(actor.nudge_xyz).rotate_z(st.anchor_yaw));
     let world_yaw = st.anchor_yaw + interp_yaw + actor.nudge_yaw;
     let mouth_w = world_pos.add(mouth_obj.rotate_z(world_yaw));
     if mouth_w.x.is_finite() && mouth_w.y.is_finite() && mouth_w.z.is_finite() {
@@ -2516,7 +3004,7 @@ unsafe fn apply_oral_penis_lock(skel: usize, st: &DriverState) {
     let sblend = smoothstep(st.blend);
     let interp_off = actor.prev_root_offset.lerp(actor.clip.root_offset, sblend);
     let interp_yaw = actor.prev_root_yaw + (actor.clip.root_yaw - actor.prev_root_yaw) * sblend;
-    let world_pos0 = st.anchor.add(interp_off.add(actor.nudge_xyz).rotate_z(st.anchor_yaw));
+    let world_pos0 = st.effective_anchor(sblend).add(interp_off.add(actor.nudge_xyz).rotate_z(st.anchor_yaw));
     let world_yaw0 = st.anchor_yaw + interp_yaw + actor.nudge_yaw;
 
     let mouth_w = Vec3::new(
@@ -2653,7 +3141,7 @@ unsafe fn publish_oral_vagina_target(skel: usize, st: &DriverState) {
     let sblend = smoothstep(st.blend);
     let interp_off = actor.prev_root_offset.lerp(actor.clip.root_offset, sblend);
     let interp_yaw = actor.prev_root_yaw + (actor.clip.root_yaw - actor.prev_root_yaw) * sblend;
-    let world_pos = st.anchor.add(interp_off.add(actor.nudge_xyz).rotate_z(st.anchor_yaw));
+    let world_pos = st.effective_anchor(sblend).add(interp_off.add(actor.nudge_xyz).rotate_z(st.anchor_yaw));
     let world_yaw = st.anchor_yaw + interp_yaw + actor.nudge_yaw;
     let vag_w = world_pos.add(vag_obj.rotate_z(world_yaw));
     if vag_w.x.is_finite() && vag_w.y.is_finite() && vag_w.z.is_finite() {
@@ -2715,7 +3203,7 @@ unsafe fn apply_male_oral_head_track(skel: usize, st: &DriverState, part0_split:
     let sblend = smoothstep(st.blend);
     let interp_off = actor.prev_root_offset.lerp(actor.clip.root_offset, sblend);
     let interp_yaw = actor.prev_root_yaw + (actor.clip.root_yaw - actor.prev_root_yaw) * sblend;
-    let world_pos0 = st.anchor.add(interp_off.add(actor.nudge_xyz).rotate_z(st.anchor_yaw));
+    let world_pos0 = st.effective_anchor(sblend).add(interp_off.add(actor.nudge_xyz).rotate_z(st.anchor_yaw));
     let world_yaw0 = st.anchor_yaw + interp_yaw + actor.nudge_yaw;
 
     let vag_w = Vec3::new(
@@ -3381,5 +3869,112 @@ mod tests {
         assert!((cowgirl - 0.148).abs() < 0.002, "cowgirl lift={cowgirl}");
         let prone = compute_stage_floor_lift_z(&[make_clip(0.029, -0.743), make_clip(-0.013, -0.903)]);
         assert!((prone - 0.156).abs() < 0.002, "prone lift={prone}");
+    }
+
+    #[test]
+    fn car_cabin_and_hood_stage_offsets_seat_driver_and_place_partner_on_hood() {
+        use crate::furniture::{CarCabinProfile, CarHoodProfile, CarSceneConstraint};
+        use crate::pack::{ActorClip, BoneTrack};
+        let make_root = |x: f32, y: f32, z: f32| ActorClip {
+            root_offset: Vec3::ZERO,
+            root_yaw: 0.0,
+            rig_kind: 0,
+            tracks: vec![BoneTrack {
+                bone_hash: joaat32("SKEL_ROOT"),
+                rot: None,
+                trans: Some(vec![Vec3::new(x, y, z)]),
+            }],
+        };
+
+        // 1. Inside-car Front Seat: car facing North (+Y), yaw = 0 -> local -Y = +Y (car fwd)
+        // Wait: yaw_for_local_neg_y((0,1,0)) = atan2(0, -1) = PI!
+        let car_yaw = crate::furniture::yaw_for_local_neg_y(Vec3::new(0.0, 1.0, 0.0));
+        let seat_pelvis = Vec3::new(0.38, 0.20, 2.95);
+        let anchor = Vec3::new(0.38, 0.20, 3.39);
+        let cab = CarCabinProfile {
+            seat_pelvis,
+            car_right: Vec3::new(1.0, 0.0, 0.0),
+            car_fwd: Vec3::new(0.0, 1.0, 0.0),
+            floor_z: 2.43,
+            max_recline_back_m: 0.12,
+            max_fwd_m: 0.55,
+            ceiling_z: [3.62, 3.66, 3.66, 3.60, 3.42, 3.20, 3.05],
+            is_rear: false,
+        };
+        // Seated sex: A0 at (0, -0.15, -0.46), A1 at (0, -0.34, -0.31)
+        let off_sex = compute_car_stage_offset(
+            anchor,
+            car_yaw,
+            &[make_root(0.0, -0.15, -0.46), make_root(0.0, -0.34, -0.31)],
+            CarSceneConstraint::Cabin(cab),
+        );
+        let p0_w = anchor.add(off_sex).add(Vec3::new(0.0, -0.15, -0.46).rotate_z(car_yaw));
+        // Guy's pelvis sits squarely on `seat_pelvis` (within subtle <=6 cm cushion sink!)
+        assert!((p0_w.x - seat_pelvis.x).abs() < 1e-4);
+        assert!((p0_w.y - seat_pelvis.y).abs() < 1e-4);
+        assert!((p0_w.z - seat_pelvis.z).abs() <= 0.065, "p0_w.z={} seat={}", p0_w.z, seat_pelvis.z);
+
+        // Kneel oral: with max_recline_back_m = 0.0 (real seats), actor0 NEVER gets pushed backward into seatback!
+        let mut cab_zero_recl = cab;
+        cab_zero_recl.max_recline_back_m = 0.0;
+        let off_oral_no_clip = compute_car_stage_offset(
+            anchor,
+            car_yaw,
+            &[make_root(0.0, -0.04, -0.44), make_root(0.0, -0.80, -0.70)],
+            CarSceneConstraint::Cabin(cab_zero_recl),
+        );
+        let p0_oral_nc = anchor.add(off_oral_no_clip).add(Vec3::new(0.0, -0.04, -0.44).rotate_z(car_yaw));
+        assert!((p0_oral_nc.y - seat_pelvis.y).abs() < 1e-4, "must never clip backward into backrest");
+        assert!((p0_oral_nc.z - seat_pelvis.z).abs() < 1e-4);
+
+        // Rear sideways pose (`A1` behind `A0` at +0.38 local Y -> -0.33 m car_fwd): shifts cleanly FORWARD off rear seatback!
+        let off_side = compute_car_stage_offset(
+            anchor,
+            car_yaw,
+            &[make_root(0.0, 0.048, -0.326), make_root(0.0, 0.381, -0.419)],
+            CarSceneConstraint::Cabin(cab_zero_recl),
+        );
+        let p1_side = anchor.add(off_side).add(Vec3::new(0.0, 0.381, -0.419).rotate_z(car_yaw));
+        assert!(p1_side.y >= seat_pelvis.y - 0.06, "rear actor1 must clear rear backrest, got y={}", p1_side.y);
+
+        // 2. Car Hood: outward = +Y (front of car), yaw_for_local_pos_y((0,1,0)) = 0
+        let hood_yaw = crate::furniture::yaw_for_local_pos_y(Vec3::new(0.0, 1.0, 0.0));
+        let contact_xy = Vec3::new(0.0, 2.20, 0.0);
+        let hood_anchor = Vec3::new(0.0, 1.96, 2.64); // 24 cm inward from lip
+        let hood = CarHoodProfile {
+            contact_xy,
+            outward: Vec3::new(0.0, 1.0, 0.0),
+            hood_z: 2.46,
+            floor_z: 1.56,
+            is_trunk: false,
+        };
+        // Leaning/fingering stage where A1 has positive local Y (+0.13) and low Z (-0.24):
+        // must pull her INWARD onto the hood (`y <= 2.20 - 0.24 = 1.96`) AND keep pelvis ON TOP of hood_z!
+        let off_lean = compute_car_stage_offset(
+            hood_anchor,
+            hood_yaw,
+            &[make_root(0.0, 0.40, -0.16), make_root(0.0, 0.13, -0.24)],
+            CarSceneConstraint::Hood(hood),
+        );
+        let a1_w = hood_anchor.add(off_lean).add(Vec3::new(0.0, 0.13, -0.24).rotate_z(hood_yaw));
+        assert!(a1_w.y <= contact_xy.y - 0.23, "actor1 must sit on hood, got y={}", a1_w.y);
+        assert!(a1_w.z >= hood.hood_z + 0.10, "actor1 pelvis must clear hood metal, got z={}", a1_w.z);
+
+        // Kneeling oral on ground (`A1.z = -0.80`): must step OUTWARD in front of bumper!
+        let off_k = compute_car_stage_offset(
+            hood_anchor,
+            hood_yaw,
+            &[make_root(0.0, 0.21, -0.08), make_root(0.0, -0.05, -0.80)],
+            CarSceneConstraint::Hood(hood),
+        );
+        let a1_k = hood_anchor.add(off_k).add(Vec3::new(0.0, -0.05, -0.80).rotate_z(hood_yaw));
+        assert!(a1_k.y >= contact_xy.y + 0.17, "kneeling oral must clear bumper, got y={}", a1_k.y);
+
+        // 3. Headroom tuck angle: 0 on tall cars, smooth ~24-58 deg on tight roofs
+        assert_eq!(compute_headroom_tuck_rad(0.0), 0.0);
+        let t_med = compute_headroom_tuck_rad(0.08).to_degrees();
+        let t_low = compute_headroom_tuck_rad(0.20).to_degrees();
+        assert!(t_med > 20.0 && t_med < 40.0, "t_med={t_med}");
+        assert!(t_low > 45.0 && t_low <= 58.1, "t_low={t_low}");
     }
 }

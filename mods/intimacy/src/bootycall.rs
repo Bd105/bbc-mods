@@ -1642,6 +1642,8 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
                         keep_work = true;
                         let player_yaw = crate::rva::entity_yaw(player);
                         if let Some((prim, sec)) = crate::furniture::scan_context_targets(
+                            player,
+                            live_partner,
                             ppos,
                             player_yaw,
                             mpos,
@@ -2330,6 +2332,8 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
                 let on_foot_near = jason_veh.is_none() && mandy_veh.is_none() && dist <= CRIB_PROMPT_DIST_M;
                 let player_yaw = crate::rva::entity_yaw(player);
                 if let Some((prim, sec)) = crate::furniture::scan_context_targets(
+                    player,
+                    mandy,
                     ppos,
                     player_yaw,
                     mpos,

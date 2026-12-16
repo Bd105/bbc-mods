@@ -36,6 +36,21 @@ pub const TXT_FLIRT_BODY: u32 = 0xBEBE_5011;
 pub const TXT_FLIRT_SMOOTH: u32 = 0xBEBE_5012;
 pub const TXT_FLIRT_BOLD: u32 = 0xBEBE_5013;
 pub const TXT_FLIRT_BACK: u32 = 0xBEBE_5014;
+pub const TXT_CLUB_CLOCKIN_TITLE: u32 = 0xBEBE_5020;
+pub const TXT_CLUB_CLOCKIN_BODY: u32 = 0xBEBE_5021;
+pub const TXT_CLUB_CLOCKIN_LINGERIE: u32 = 0xBEBE_5022;
+pub const TXT_CLUB_CLOCKIN_KEEP: u32 = 0xBEBE_5023;
+pub const TXT_CLUB_CLOCKIN_CANCEL: u32 = 0xBEBE_5024;
+pub const TXT_CLUB_OFFER_TITLE: u32 = 0xBEBE_5025;
+pub const TXT_CLUB_OFFER_BODY: u32 = 0xBEBE_5026;
+pub const TXT_CLUB_OFFER_LAP: u32 = 0xBEBE_5027;
+pub const TXT_CLUB_OFFER_VIP: u32 = 0xBEBE_5028;
+pub const TXT_CLUB_OFFER_CANCEL: u32 = 0xBEBE_5029;
+pub const TXT_CLUB_UPSELL_TITLE: u32 = 0xBEBE_502A;
+pub const TXT_CLUB_UPSELL_BODY: u32 = 0xBEBE_502B;
+pub const TXT_CLUB_UPSELL_HAPPY: u32 = 0xBEBE_502C;
+pub const TXT_CLUB_UPSELL_STRIP: u32 = 0xBEBE_502D;
+pub const TXT_CLUB_UPSELL_CANCEL: u32 = 0xBEBE_502E;
 
 // Verified `UI_EVENT_CHANNEL_FEED` (`channel == 0`) button event hashes (`0x1427E6650`, `0x1428B9857`).
 const UI_CHANNEL_FEED: u32 = 0;
@@ -66,6 +81,9 @@ const MODAL_KIND_CRIB: u8 = 0;
 const MODAL_KIND_MISSION: u8 = 1;
 const MODAL_KIND_STREET: u8 = 2;
 const MODAL_KIND_FLIRT: u8 = 3;
+const MODAL_KIND_CLUB_CLOCKIN: u8 = 4;
+const MODAL_KIND_CLUB_OFFER: u8 = 5;
+const MODAL_KIND_CLUB_UPSELL: u8 = 6;
 
 static MODAL_HANDLE: AtomicU32 = AtomicU32::new(0);
 static MODAL_PENDING_OPEN: AtomicBool = AtomicBool::new(false);
@@ -107,6 +125,30 @@ pub fn register_labels() {
     bbc_mods::pause_entries::set_label(TXT_FLIRT_SMOOTH, Some(c"Smooth Flirt (Safer)"));
     bbc_mods::pause_entries::set_label(TXT_FLIRT_BOLD, Some(c"Bold Invite Home (Riskier)"));
     bbc_mods::pause_entries::set_label(TXT_FLIRT_BACK, Some(c"Walk Away"));
+    bbc_mods::pause_entries::set_label(TXT_CLUB_CLOCKIN_TITLE, Some(c"THE JACK OF HEARTS"));
+    bbc_mods::pause_entries::set_label(
+        TXT_CLUB_CLOCKIN_BODY,
+        Some(c"Ready to clock in for your stripper shift? Choose your stage outfit:"),
+    );
+    bbc_mods::pause_entries::set_label(TXT_CLUB_CLOCKIN_LINGERIE, Some(c"Clock In (Stage Lingerie)"));
+    bbc_mods::pause_entries::set_label(TXT_CLUB_CLOCKIN_KEEP, Some(c"Clock In (Keep Current Outfit)"));
+    bbc_mods::pause_entries::set_label(TXT_CLUB_CLOCKIN_CANCEL, Some(c"Not Now"));
+    bbc_mods::pause_entries::set_label(TXT_CLUB_OFFER_TITLE, Some(c"PRIVATE DANCE"));
+    bbc_mods::pause_entries::set_label(
+        TXT_CLUB_OFFER_BODY,
+        Some(c"Invite this patron to a VIP booth? Set your offer:"),
+    );
+    bbc_mods::pause_entries::set_label(TXT_CLUB_OFFER_LAP, Some(c"Standard Lap Dance - $150"));
+    bbc_mods::pause_entries::set_label(TXT_CLUB_OFFER_VIP, Some(c"VIP Happy Ending - $400"));
+    bbc_mods::pause_entries::set_label(TXT_CLUB_OFFER_CANCEL, Some(c"Never Mind"));
+    bbc_mods::pause_entries::set_label(TXT_CLUB_UPSELL_TITLE, Some(c"VIP BOOTH"));
+    bbc_mods::pause_entries::set_label(
+        TXT_CLUB_UPSELL_BODY,
+        Some(c"He's hooked on your dance. Take it further right here in the VIP booth?"),
+    );
+    bbc_mods::pause_entries::set_label(TXT_CLUB_UPSELL_HAPPY, Some(c"Offer Happy Ending (+$250)"));
+    bbc_mods::pause_entries::set_label(TXT_CLUB_UPSELL_STRIP, Some(c"Strip / Tease Layer"));
+    bbc_mods::pause_entries::set_label(TXT_CLUB_UPSELL_CANCEL, Some(c"Keep Dancing"));
 }
 
 /// Maps a `UI_EVENT_CHANNEL_FEED` hash payload to a `KitchenChoice`.
@@ -259,6 +301,78 @@ pub fn open_flirt_choice_modal(is_club: bool, club_name: Option<&str>) {
     tracing::info!("intimacy: queued native in-game flirt modal choice dialog (is_club={is_club}, club={club_name:?})");
 }
 
+/// Queues opening the game's native Modal Choice Dialog for clocking in at a strip club.
+pub fn open_club_clockin_modal(club_name: &str) {
+    if is_modal_open() {
+        return;
+    }
+    if let Ok(t) = std::ffi::CString::new(club_name.to_uppercase()) {
+        bbc_mods::pause_entries::set_label(TXT_CLUB_CLOCKIN_TITLE, Some(Box::leak(t.into_boxed_c_str())));
+    }
+    PENDING_CHOICE.store(CHOICE_NONE, Ordering::Release);
+    MODAL_FROM_MISSION.store(false, Ordering::Release);
+    MODAL_KIND.store(MODAL_KIND_CLUB_CLOCKIN, Ordering::Release);
+    MODAL_PENDING_OPEN.store(true, Ordering::Release);
+    crate::undress::request_open_modal(
+        TXT_CLUB_CLOCKIN_TITLE,
+        TXT_CLUB_CLOCKIN_BODY,
+        TXT_CLUB_CLOCKIN_LINGERIE,
+        TXT_CLUB_CLOCKIN_KEEP,
+        TXT_CLUB_CLOCKIN_CANCEL,
+    );
+    tracing::info!("intimacy[club]: queued native clock-in modal for '{club_name}'");
+}
+
+/// Queues opening the game's native Modal Choice Dialog for inviting a club patron to a VIP booth.
+pub fn open_club_offer_modal(lap_usd: u32, vip_usd: u32) {
+    if is_modal_open() {
+        return;
+    }
+    if let Ok(a) = std::ffi::CString::new(format!("Standard Lap Dance - ${lap_usd}")) {
+        bbc_mods::pause_entries::set_label(TXT_CLUB_OFFER_LAP, Some(Box::leak(a.into_boxed_c_str())));
+    }
+    if let Ok(o) = std::ffi::CString::new(format!("VIP Happy Ending - ${vip_usd}")) {
+        bbc_mods::pause_entries::set_label(TXT_CLUB_OFFER_VIP, Some(Box::leak(o.into_boxed_c_str())));
+    }
+    PENDING_CHOICE.store(CHOICE_NONE, Ordering::Release);
+    MODAL_FROM_MISSION.store(false, Ordering::Release);
+    MODAL_KIND.store(MODAL_KIND_CLUB_OFFER, Ordering::Release);
+    MODAL_PENDING_OPEN.store(true, Ordering::Release);
+    crate::undress::request_open_modal(
+        TXT_CLUB_OFFER_TITLE,
+        TXT_CLUB_OFFER_BODY,
+        TXT_CLUB_OFFER_LAP,
+        TXT_CLUB_OFFER_VIP,
+        TXT_CLUB_OFFER_CANCEL,
+    );
+    tracing::info!("intimacy[club]: queued native private dance offer modal (${lap_usd} / ${vip_usd})");
+}
+
+/// Queues opening the game's native Modal Choice Dialog for mid-dance VIP Happy Ending upsell or strip.
+pub fn open_club_upsell_modal(bonus_usd: u32, strip_label: &str) {
+    if is_modal_open() {
+        return;
+    }
+    if let Ok(a) = std::ffi::CString::new(format!("Offer Happy Ending (+${bonus_usd})")) {
+        bbc_mods::pause_entries::set_label(TXT_CLUB_UPSELL_HAPPY, Some(Box::leak(a.into_boxed_c_str())));
+    }
+    if let Ok(o) = std::ffi::CString::new(strip_label) {
+        bbc_mods::pause_entries::set_label(TXT_CLUB_UPSELL_STRIP, Some(Box::leak(o.into_boxed_c_str())));
+    }
+    PENDING_CHOICE.store(CHOICE_NONE, Ordering::Release);
+    MODAL_FROM_MISSION.store(false, Ordering::Release);
+    MODAL_KIND.store(MODAL_KIND_CLUB_UPSELL, Ordering::Release);
+    MODAL_PENDING_OPEN.store(true, Ordering::Release);
+    crate::undress::request_open_modal(
+        TXT_CLUB_UPSELL_TITLE,
+        TXT_CLUB_UPSELL_BODY,
+        TXT_CLUB_UPSELL_HAPPY,
+        TXT_CLUB_UPSELL_STRIP,
+        TXT_CLUB_UPSELL_CANCEL,
+    );
+    tracing::info!("intimacy[club]: queued native VIP booth upsell modal (+${bonus_usd}, strip='{strip_label}')");
+}
+
 /// Queues opening the game's native Modal Choice Dialog for Mandy's safehouse hangout (`from_mission = false`).
 pub fn open_crib_choice_modal() {
     if is_modal_open() {
@@ -304,10 +418,10 @@ pub fn dismiss_kitchen_choice_modal() {
 }
 
 /// Takes any completed player choice from the native modal dialog: `(choice, from_mission)`.
-/// Only consumes Mission/Crib choices (leaves StreetEscort & Flirt choices to their own consumers).
+/// Only consumes Mission/Crib choices (leaves StreetEscort, Flirt & StripClub choices for their own consumers).
 pub fn take_choice() -> Option<(KitchenChoice, bool)> {
     let kind = MODAL_KIND.load(Ordering::Acquire);
-    if kind == MODAL_KIND_STREET || kind == MODAL_KIND_FLIRT {
+    if kind != MODAL_KIND_CRIB && kind != MODAL_KIND_MISSION {
         return None;
     }
     let raw = PENDING_CHOICE.swap(CHOICE_NONE, Ordering::AcqRel);
@@ -334,9 +448,8 @@ pub fn take_flirt_choice() -> Option<FlirtApproach> {
     }
 }
 
-/// Takes any completed player choice from the native Street Escort negotiation modal.
-pub fn take_street_escort_choice() -> Option<KitchenChoice> {
-    if MODAL_KIND.load(Ordering::Acquire) != MODAL_KIND_STREET {
+fn take_choice_for_kind(expected_kind: u8) -> Option<KitchenChoice> {
+    if MODAL_KIND.load(Ordering::Acquire) != expected_kind {
         return None;
     }
     let raw = PENDING_CHOICE.swap(CHOICE_NONE, Ordering::AcqRel);
@@ -346,6 +459,26 @@ pub fn take_street_escort_choice() -> Option<KitchenChoice> {
         CHOICE_DECLINE => Some(KitchenChoice::Decline),
         _ => None,
     }
+}
+
+/// Takes any completed player choice from the native Street Escort negotiation modal.
+pub fn take_street_escort_choice() -> Option<KitchenChoice> {
+    take_choice_for_kind(MODAL_KIND_STREET)
+}
+
+/// Takes any completed player choice from the native Strip Club clock-in modal.
+pub fn take_club_clockin_choice() -> Option<KitchenChoice> {
+    take_choice_for_kind(MODAL_KIND_CLUB_CLOCKIN)
+}
+
+/// Takes any completed player choice from the native Strip Club private-dance offer modal.
+pub fn take_club_offer_choice() -> Option<KitchenChoice> {
+    take_choice_for_kind(MODAL_KIND_CLUB_OFFER)
+}
+
+/// Takes any completed player choice from the native Strip Club mid-dance VIP upsell modal.
+pub fn take_club_upsell_choice() -> Option<KitchenChoice> {
+    take_choice_for_kind(MODAL_KIND_CLUB_UPSELL)
 }
 
 /// Detour of `UIEventBus::Dispatch(bus, uiEvent*)` (`0x14224CD60`).

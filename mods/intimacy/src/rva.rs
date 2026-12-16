@@ -602,6 +602,26 @@ pub const ENTRY_SET_ENTITY_VISIBLE_MODULE: &[u8] =
 pub const RVA_SET_ENTITY_COORDS: usize = 0x01B7_4350;
 pub const ENTRY_SET_ENTITY_COORDS: &[u8] = &[0x56, 0x57, 0x55, 0x53, 0x48, 0x81, 0xEC, 0x98, 0x00, 0x00, 0x00];
 
+/// Native `camInterface::FadeOut(duration_ms: u32, hold_black: u8)` (`0x143DDC280`):
+/// fades the viewport smoothly to solid ARGB black (`0xFF000000`) and holds black at the end
+/// when `hold_black = 1` (verified against engine callers `0x006AE67C` & `0x021C3B97`).
+pub const RVA_CAM_FADE_OUT: usize = 0x03DD_C280;
+pub const ENTRY_CAM_FADE_OUT: &[u8] = &[0x48, 0x83, 0xEC, 0x38, 0x4C, 0x8D, 0x44, 0x24];
+
+/// Native `camInterface::FadeIn(duration_ms: u32)` (`0x145B6DA90`):
+/// fades the viewport smoothly back in from solid black (verified against engine callers
+/// `0x006AE653` & `0x021C3BA5`).
+pub const RVA_CAM_FADE_IN: usize = 0x05B6_DA90;
+pub const ENTRY_CAM_FADE_IN: &[u8] = &[0x48, 0x83, 0xEC, 0x28, 0x48, 0x8D, 0x54, 0x24];
+
+/// Native `camInterface::IsFadedOut() -> u8` (`0x144F862F0`, wrapped by script native `0x03CD4910`).
+pub const RVA_CAM_IS_FADED_OUT: usize = 0x04F8_62F0;
+pub const ENTRY_CAM_IS_FADED_OUT: &[u8] = &[0x48, 0x83, 0xEC, 0x28, 0xE8, 0x27, 0x00, 0x00];
+
+/// Native `camInterface::IsFadedIn() -> u8` (`0x144F61CE0`, wrapped by script native `0x03CD48C0`).
+pub const RVA_CAM_IS_FADED_IN: usize = 0x04F6_1CE0;
+pub const ENTRY_CAM_IS_FADED_IN: &[u8] = &[0x48, 0x83, 0xEC, 0x28, 0xE8, 0x37, 0x46, 0x02];
+
 /// Legacy `RVA_CLEAR_PED_TASKS_IMM` (`0x144AA4B50`, retained unchanged for existing callers).
 pub const RVA_CLEAR_PED_TASKS_IMM: usize = 0x04AA_4B50;
 pub const ENTRY_CLEAR_PED_TASKS_IMM: &[u8] = &[0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x40];
@@ -883,6 +903,82 @@ pub const ENTRY_GET_SCRIPT_TASK_STATUS: &[u8] =
 pub const RVA_TASK_TURN_PED_TO_FACE_ENTITY: usize = 0x044E_C280;
 pub const ENTRY_TASK_TURN_PED_TO_FACE_ENTITY: &[u8] =
     &[0x41, 0x57, 0x41, 0x56, 0x56, 0x57, 0x53, 0x48, 0x81, 0xEC, 0xA0, 0x00];
+
+/// Native PTFX streaming & non-looped coordinate playback RVAs (1.0.2.1).
+/// Disassembly verified: `0x03C2_22E0` -> `0x03C2_20E0` (`START_PARTICLE_FX_NON_LOOPED_AT_COORD`),
+/// whereas `0x03C2_30B0` -> `0x03C2_2EE0` is the looped variant returning a handle.
+pub const RVA_REQ_NAMED_PTFX: usize = 0x0446_BB40;
+pub const ENTRY_REQ_NAMED_PTFX: &[u8] =
+    &[0x56, 0x48, 0x83, 0xEC, 0x60, 0x89, 0xCE, 0xE8, 0x24, 0xE8];
+pub const RVA_HAS_NAMED_PTFX: usize = 0x0446_CA30;
+pub const ENTRY_HAS_NAMED_PTFX: &[u8] =
+    &[0x48, 0x83, 0xEC, 0x28, 0xE8, 0xE7, 0x70, 0x51, 0xFE, 0x48];
+pub const RVA_USE_PTFX_ASSET: usize = 0x03C2_1790;
+pub const ENTRY_USE_PTFX_ASSET: &[u8] =
+    &[0x56, 0x48, 0x83, 0xEC, 0x20, 0x89, 0xCE, 0xE8, 0xD4, 0x8B];
+pub const RVA_START_PTFX_NL_COORD: usize = 0x03C2_22E0;
+pub const ENTRY_START_PTFX_NL_COORD: &[u8] =
+    &[0x56, 0x48, 0x81, 0xEC, 0x90, 0x00, 0x00, 0x00, 0xC4, 0xC1, 0x78, 0x28];
+
+/// Verified native jump/climb stage-blocking detours & club shift staff/trespass RVAs (1.0.2.1).
+/// - `RVA_IS_JUMP_OR_CLIMB_BLOCKED` (`0x009F_5140`, 7-byte RIP-free prologue): checks the 96-bit
+///   `JumpClimbVolumeLockMask` (`0x05F0_2ED0`) + `[CPlayerInfo + 0x10C0]` interior climb ban.
+/// - `RVA_IS_POS_IN_RESTRICTED_CLIMB_ZONE` (`0x0541_4F10`, 12-byte RIP-free prologue): called inside
+///   `CanClimbHandHold` (`0x040D_F589`, `0x040D_F707`) on stage ledge & stand-up positions.
+/// - `RVA_PROCESS_PED_BLOCKING_PUSH_OUT` (`0x00BF_8E50`, 11-byte RIP-free prologue): called by ped
+///   locomotion/motion tasks to slide/steer the player off stage blocking polygons (`[CPlayerInfo+0x1068]`)
+///   and re-assert jump/action block bits (`[CPlayerInfo+0x1080]+0x101 |= 0x80`, `[CPedIntelligence+0x16D] |= 4`).
+pub const RVA_IS_JUMP_OR_CLIMB_BLOCKED: usize = 0x009F_5140;
+pub const ENTRY_IS_JUMP_OR_CLIMB_BLOCKED: &[u8] = &[0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x20];
+pub const RVA_IS_POS_IN_RESTRICTED_CLIMB_ZONE: usize = 0x0541_4F10;
+pub const ENTRY_IS_POS_IN_RESTRICTED_CLIMB_ZONE: &[u8] =
+    &[0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53];
+pub const RVA_PROCESS_PED_BLOCKING_PUSH_OUT: usize = 0x00BF_8E50;
+pub const ENTRY_PROCESS_PED_BLOCKING_PUSH_OUT: &[u8] =
+    &[0x56, 0x57, 0x55, 0x53, 0x48, 0x81, 0xEC, 0x88, 0x00, 0x00, 0x00];
+
+/// Native shift worker clearing, scenario blocking & trespass authorization RVAs (1.0.2.1).
+pub const RVA_STOP_CURRENT_PLAYING_SPEECH: usize = 0x03CE_A820;
+pub const ENTRY_STOP_CURRENT_PLAYING_SPEECH: &[u8] =
+    &[0x48, 0x83, 0xEC, 0x28, 0x48, 0x85, 0xC9, 0x74, 0x24, 0x8B, 0x89, 0x9C];
+pub const RVA_SAFE_DESTROY_PED_CORE: usize = 0x01A2_3380;
+pub const ENTRY_SAFE_DESTROY_PED_CORE: &[u8] =
+    &[0x56, 0x57, 0x48, 0x83, 0xEC, 0x28, 0x8B, 0xB9, 0x9C, 0x00, 0x00, 0x00];
+pub const RVA_ADD_SCENARIO_BLOCKING_AABB: usize = 0x02CE_FA90;
+pub const ENTRY_ADD_SCENARIO_BLOCKING_AABB: &[u8] =
+    &[0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x40, 0x80, 0x3D, 0x06, 0x79, 0xF3];
+pub const RVA_REMOVE_SCENARIO_BLOCKING_AREA: usize = 0x058C_A8C0;
+pub const ENTRY_REMOVE_SCENARIO_BLOCKING_AREA: &[u8] =
+    &[0x48, 0x83, 0xEC, 0x28, 0x83, 0xF9, 0xFF, 0x74, 0x38, 0x89, 0xC8, 0x25];
+pub const RVA_GET_COMP_33: usize = 0x04DA_6540;
+pub const ENTRY_GET_COMP_33: &[u8] =
+    &[0x89, 0xC8, 0x25, 0x00, 0x00, 0x3E, 0x00, 0x3D, 0x00, 0x00, 0x06, 0x00];
+pub const RVA_GET_WANTED_COMP: usize = 0x04F6_8B80;
+pub const ENTRY_GET_WANTED_COMP: &[u8] =
+    &[0x89, 0xC8, 0x25, 0x00, 0x00, 0x3E, 0x00, 0x3D, 0x00, 0x00];
+pub const RVA_RESET_TRESPASS_SUBTRACKER: usize = 0x0583_5130;
+pub const ENTRY_RESET_TRESPASS_SUBTRACKER: &[u8] =
+    &[0xC5, 0xFA, 0x10, 0x0D, 0xF0, 0x73, 0x92, 0x00, 0x31, 0xC0, 0xC5, 0xF8];
+pub const RVA_GET_PED_FLAGS: usize = 0x04EF_6280;
+pub const ENTRY_GET_PED_FLAGS: &[u8] =
+    &[0x89, 0xC8, 0x25, 0x00, 0x00, 0x3E, 0x00, 0x3D, 0x00, 0x00];
+/// Verified ECS ped component `0x13` getter (`0x1450BD950`), checked for `+0x11 bit 7` in both
+/// `JumpDisabledCheck` (`0x0433_DD50`) and `ClimbDisabledCheck` (`0x0433_DD10`).
+pub const RVA_GET_COMP_13_JUMP_CLIMB: usize = 0x050B_D950;
+pub const ENTRY_GET_COMP_13_JUMP_CLIMB: &[u8] =
+    &[0x89, 0xC8, 0x25, 0x00, 0x00, 0x3E, 0x00, 0x3D, 0x00, 0x00, 0x06, 0x00];
+pub const RVA_IS_PED_IN_CZ_ROSTER: usize = 0x04BE_87A0;
+pub const ENTRY_IS_PED_IN_CZ_ROSTER: &[u8] =
+    &[0x48, 0x83, 0xEC, 0x28, 0x48, 0x8B, 0x05, 0xAD, 0x08, 0xE0, 0x05, 0x44];
+pub const RVA_GET_COMP_3B_PED_CZ: usize = 0x04EF_6110;
+pub const ENTRY_GET_COMP_3B_PED_CZ: &[u8] =
+    &[0x89, 0xC8, 0x25, 0x00, 0x00, 0x3E, 0x00, 0x3D, 0x00, 0x00, 0x06, 0x00];
+pub const RVA_GET_PED_CZ_HASH: usize = 0x0214_5130;
+pub const ENTRY_GET_PED_CZ_HASH: &[u8] =
+    &[0x56, 0x48, 0x83, 0xEC, 0x30, 0x31, 0xF6, 0x48, 0x85, 0xC9, 0x74, 0x25];
+pub const RVA_SET_CZ_GROUP_ALERTED: usize = 0x04BD_F660;
+pub const ENTRY_SET_CZ_GROUP_ALERTED: &[u8] =
+    &[0x48, 0x8B, 0x05, 0xF1, 0x99, 0xE0, 0x05, 0x44, 0x8B, 0x88, 0x80, 0x00];
 pub const DEFAULT_NAVMESH_FINAL_HEADING: f32 = 40_000.0;
 pub const RVA_TASK_GO_STRAIGHT_TO_COORD: usize = 0x044E_8930;
 pub const ENTRY_TASK_GO_STRAIGHT_TO_COORD: &[u8] = &[
@@ -1225,6 +1321,10 @@ pub fn verify_all_entries(b: usize) -> Result<(), String> {
         ("aiTaskTree::UpdateTask", RVA_AI_TASK_UPDATE, ENTRY_AI_TASK_UPDATE),
         ("fwAnimDirector::UpdateMotionTree", RVA_ANIM_DIR_UPDATE_MOTION, ENTRY_ANIM_DIR_UPDATE_MOTION),
         ("CPed::SetMatrix", RVA_PED_SET_MATRIX, ENTRY_PED_SET_MATRIX),
+        ("ReqNamedPtfx", RVA_REQ_NAMED_PTFX, ENTRY_REQ_NAMED_PTFX),
+        ("HasNamedPtfx", RVA_HAS_NAMED_PTFX, ENTRY_HAS_NAMED_PTFX),
+        ("UsePtfxAsset", RVA_USE_PTFX_ASSET, ENTRY_USE_PTFX_ASSET),
+        ("StartPtfxNonLoopedCoord", RVA_START_PTFX_NL_COORD, ENTRY_START_PTFX_NL_COORD),
         ("CEntity::SetPosition", RVA_ENTITY_SET_POSITION, ENTRY_ENTITY_SET_POSITION),
         ("EveryFrameStreamTick", RVA_EVERY_FRAME_STREAM, ENTRY_EVERY_FRAME_STREAM),
         ("Native::GET_GAME_TIMER", RVA_NATIVE_GET_GAME_TIMER, ENTRY_NATIVE_SIMPLE_TIMER),
@@ -1257,6 +1357,10 @@ pub fn verify_all_entries(b: usize) -> Result<(), String> {
         ("GetDoorEntity", RVA_GET_DOOR_ENTITY, ENTRY_GET_DOOR_ENTITY),
         ("SetEntityVisibleForModule", RVA_SET_ENTITY_VISIBLE_MODULE, ENTRY_SET_ENTITY_VISIBLE_MODULE),
         ("SetEntityCoords", RVA_SET_ENTITY_COORDS, ENTRY_SET_ENTITY_COORDS),
+        ("camInterface::FadeOut", RVA_CAM_FADE_OUT, ENTRY_CAM_FADE_OUT),
+        ("camInterface::FadeIn", RVA_CAM_FADE_IN, ENTRY_CAM_FADE_IN),
+        ("camInterface::IsFadedOut", RVA_CAM_IS_FADED_OUT, ENTRY_CAM_IS_FADED_OUT),
+        ("camInterface::IsFadedIn", RVA_CAM_IS_FADED_IN, ENTRY_CAM_IS_FADED_IN),
         ("ClearPedTasksImm", RVA_CLEAR_PED_TASKS_IMM, ENTRY_CLEAR_PED_TASKS_IMM),
         ("ClearPedTasks", RVA_CLEAR_PED_TASKS, ENTRY_CLEAR_PED_TASKS),
         ("ClearPedTasksImmReal", RVA_CLEAR_PED_TASKS_IMM_REAL, ENTRY_CLEAR_PED_TASKS_IMM_REAL),
@@ -1405,6 +1509,26 @@ pub fn verify_all_entries(b: usize) -> Result<(), String> {
         ("CControlInputMap::GetEntry", RVA_CTRL_GET_ENTRY, ENTRY_CTRL_GET_ENTRY),
         ("CControlInputMap::DisableInputInner", RVA_CTRL_DISABLE_INNER, ENTRY_CTRL_DISABLE_INNER),
         ("CControlInputMap::HashToInput", RVA_CTRL_HASH_TO_INPUT, ENTRY_CTRL_HASH_TO_INPUT),
+        ("PTFX::ReqNamedAsset", RVA_REQ_NAMED_PTFX, ENTRY_REQ_NAMED_PTFX),
+        ("PTFX::HasNamedAsset", RVA_HAS_NAMED_PTFX, ENTRY_HAS_NAMED_PTFX),
+        ("PTFX::UseAsset", RVA_USE_PTFX_ASSET, ENTRY_USE_PTFX_ASSET),
+        ("PTFX::StartNonLoopedAtCoord", RVA_START_PTFX_NL_COORD, ENTRY_START_PTFX_NL_COORD),
+        ("IsJumpOrClimbBlocked", RVA_IS_JUMP_OR_CLIMB_BLOCKED, ENTRY_IS_JUMP_OR_CLIMB_BLOCKED),
+        ("IsPosInRestrictedClimbZone", RVA_IS_POS_IN_RESTRICTED_CLIMB_ZONE, ENTRY_IS_POS_IN_RESTRICTED_CLIMB_ZONE),
+        ("ProcessPedBlockingPushOut", RVA_PROCESS_PED_BLOCKING_PUSH_OUT, ENTRY_PROCESS_PED_BLOCKING_PUSH_OUT),
+        ("StopCurrentPlayingSpeech", RVA_STOP_CURRENT_PLAYING_SPEECH, ENTRY_STOP_CURRENT_PLAYING_SPEECH),
+        ("SafeDestroyPed_Core", RVA_SAFE_DESTROY_PED_CORE, ENTRY_SAFE_DESTROY_PED_CORE),
+        ("AddScenarioBlockingAABB", RVA_ADD_SCENARIO_BLOCKING_AABB, ENTRY_ADD_SCENARIO_BLOCKING_AABB),
+        ("RemoveScenarioBlockingArea", RVA_REMOVE_SCENARIO_BLOCKING_AREA, ENTRY_REMOVE_SCENARIO_BLOCKING_AREA),
+        ("GetComp33_PlayerInfo", RVA_GET_COMP_33, ENTRY_GET_COMP_33),
+        ("GetWantedComp", RVA_GET_WANTED_COMP, ENTRY_GET_WANTED_COMP),
+        ("ResetTrespassSubtracker", RVA_RESET_TRESPASS_SUBTRACKER, ENTRY_RESET_TRESPASS_SUBTRACKER),
+        ("GetPedFlags", RVA_GET_PED_FLAGS, ENTRY_GET_PED_FLAGS),
+        ("GetComp13_JumpClimb", RVA_GET_COMP_13_JUMP_CLIMB, ENTRY_GET_COMP_13_JUMP_CLIMB),
+        ("IsPedInCzRoster", RVA_IS_PED_IN_CZ_ROSTER, ENTRY_IS_PED_IN_CZ_ROSTER),
+        ("GetComp3B_PedCz", RVA_GET_COMP_3B_PED_CZ, ENTRY_GET_COMP_3B_PED_CZ),
+        ("GetPedCzHash", RVA_GET_PED_CZ_HASH, ENTRY_GET_PED_CZ_HASH),
+        ("SetCzGroupAlerted", RVA_SET_CZ_GROUP_ALERTED, ENTRY_SET_CZ_GROUP_ALERTED),
     ];
     for &(name, rva, expected) in table {
         if !check_bytes(b + rva, expected) {
@@ -2657,6 +2781,52 @@ pub unsafe fn set_entity_coords_locked(ped: usize, pos: Vec3, yaw_rad: f32) {
     let f: unsafe extern "system" fn(*const EntityRef16, *const Coords4, f32, u8, u8, f32) =
         unsafe { std::mem::transmute(b + RVA_SET_ENTITY_COORDS) };
     unsafe { f(&r, &coords, yaw_rad, 1, 1, 0.0) };
+}
+
+/// Fades the screen smoothly to solid black (`camInterface::FadeOut`, `0x143DDC280`).
+/// Pass `hold_black = true` so the screen remains black until `cam_fade_in_locked` is called.
+/// Must be called on the script thread under `RVA_NATIVES_LOCK`.
+pub unsafe fn cam_fade_out_locked(duration_ms: u32, hold_black: bool) {
+    let b = base();
+    if b == 0 {
+        return;
+    }
+    let f: unsafe extern "system" fn(u32, u8) = unsafe { std::mem::transmute(b + RVA_CAM_FADE_OUT) };
+    unsafe { f(duration_ms, u8::from(hold_black)) };
+}
+
+/// Fades the screen smoothly back in from black (`camInterface::FadeIn`, `0x145B6DA90`).
+/// Must be called on the script thread under `RVA_NATIVES_LOCK`.
+pub unsafe fn cam_fade_in_locked(duration_ms: u32) {
+    let b = base();
+    if b == 0 {
+        return;
+    }
+    let f: unsafe extern "system" fn(u32) = unsafe { std::mem::transmute(b + RVA_CAM_FADE_IN) };
+    unsafe { f(duration_ms) };
+}
+
+/// Returns `true` when the screen has finished fading out to solid black (`camInterface::IsFadedOut`, `0x144F862F0`).
+/// Must be called on the script thread under `RVA_NATIVES_LOCK`.
+pub unsafe fn cam_is_faded_out_locked() -> bool {
+    let b = base();
+    if b == 0 {
+        return false;
+    }
+    let f: unsafe extern "system" fn() -> u8 = unsafe { std::mem::transmute(b + RVA_CAM_IS_FADED_OUT) };
+    unsafe { f() != 0 }
+}
+
+/// Returns `true` when the screen is fully faded in (`camInterface::IsFadedIn`, `0x144F61CE0`).
+/// Must be called on the script thread under `RVA_NATIVES_LOCK`.
+#[allow(dead_code)]
+pub unsafe fn cam_is_faded_in_locked() -> bool {
+    let b = base();
+    if b == 0 {
+        return true;
+    }
+    let f: unsafe extern "system" fn() -> u8 = unsafe { std::mem::transmute(b + RVA_CAM_IS_FADED_IN) };
+    unsafe { f() != 0 }
 }
 
 /// Posts a native in-game Type 1 on-screen feed toast (`0x14225C6F0`, verified against `game_scarlett_master.exe`).
@@ -4928,4 +5098,382 @@ pub unsafe fn task_turn_ped_to_face_entity_locked(
         unsafe { std::mem::transmute(b + RVA_TASK_TURN_PED_TO_FACE_ENTITY) };
     unsafe { f(&ped_ref, target_ent, safe_ms) };
     true
+}
+
+/// Requests a named native PTFX asset (`STREAMING::REQUEST_NAMED_PTFX_ASSET` `0x0446_BB40`).
+/// Must run on the script thread under `RVA_NATIVES_LOCK`.
+pub unsafe fn request_named_ptfx_asset_locked(asset_hash: u32) {
+    let b = base();
+    if b == 0 || asset_hash == 0 || !unsafe { has_current_script_handler_locked() } {
+        return;
+    }
+    let f: unsafe extern "win64" fn(u32) = unsafe { std::mem::transmute(b + RVA_REQ_NAMED_PTFX) };
+    unsafe { f(asset_hash) };
+}
+
+/// Queries whether a named native PTFX asset has finished streaming (`0x0446_CA30`).
+/// Must run on the script thread under `RVA_NATIVES_LOCK`.
+pub unsafe fn has_named_ptfx_asset_loaded_locked(asset_hash: u32) -> bool {
+    let b = base();
+    if b == 0 || asset_hash == 0 || !unsafe { has_current_script_handler_locked() } {
+        return false;
+    }
+    let f: unsafe extern "win64" fn(u32) -> u8 =
+        unsafe { std::mem::transmute(b + RVA_HAS_NAMED_PTFX) };
+    unsafe { f(asset_hash) != 0 }
+}
+
+/// Spawns a native non-looped PTFX effect at exact world coordinates (`0x03C2_1790` + `0x03C2_22E0`).
+/// Both `pos` and `rot_deg` (Euler degrees) are 16-byte aligned as required by `vmovaps`.
+/// Must run on the script thread under `RVA_NATIVES_LOCK`.
+pub unsafe fn spawn_ptfx_at_coord_locked(
+    asset_hash: u32,
+    effect_hash: u32,
+    pos: Vec3,
+    rot_deg: Vec3,
+    scale: f32,
+) -> bool {
+    let b = base();
+    if b == 0
+        || asset_hash == 0
+        || effect_hash == 0
+        || !pos.x.is_finite()
+        || !pos.y.is_finite()
+        || !pos.z.is_finite()
+        || !unsafe { has_current_script_handler_locked() }
+    {
+        return false;
+    }
+    #[repr(C, align(16))]
+    struct Vec4A([f32; 4]);
+    let p4 = Vec4A([pos.x, pos.y, pos.z, 0.0]);
+    let r4 = Vec4A([rot_deg.x, rot_deg.y, rot_deg.z, 0.0]);
+    let use_asset: unsafe extern "win64" fn(u32) =
+        unsafe { std::mem::transmute(b + RVA_USE_PTFX_ASSET) };
+    let start_fx: unsafe extern "win64" fn(u32, *const [f32; 4], *const [f32; 4], f32, u8, u8, u8, u32) =
+        unsafe { std::mem::transmute(b + RVA_START_PTFX_NL_COORD) };
+    unsafe {
+        use_asset(asset_hash);
+        start_fx(effect_hash, &p4.0, &r4.0, scale, 0, 0, 0, 0);
+    }
+    true
+}
+
+// ============================================================================
+// Native Club Shift Staff Clearing, Scenario Blocking & Trespass Authorization
+// ============================================================================
+
+/// Engine-verified `CScenarioBlockingAreas` flags (`bBlocksPeds | scenario/ambient/attraction`).
+const SCENARIO_BLOCK_FLAGS_STAGE: u32 = 0xD7;
+/// Player `CControlledZoneManager` target ignore (`[player_flags + 0x93] & 1`, `0x04EF_556C`).
+const PED_CONFIG_FLAG_PLAYER_CZ_IGNORE: u32 = 1048;
+/// `CRIME_TRESPASSING` bits in `*(u32*)(law_cfg + 0x18)` (`CanPedTrespass` `0x0301_9910`).
+const CRIME_SUPPRESS_MASK_18: u32 = (1 << 16) | (1 << 18) | (1 << 19) | (1 << 31);
+/// Trespass crime bit `0x38` in `*(u32*)(law_cfg + 0x1C)` (`0x0301_6C20`).
+const CRIME_SUPPRESS_MASK_1C: u32 = 1 << 24;
+
+/// Saved player trespass-suppression state from `*(usize*)(comp_33 + 0x1080)` so vanilla
+/// crime behavior is restored identically on clock-out.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct SavedPlayerTrespass {
+    pub active: bool,
+    pub law_cfg: usize,
+    pub orig_mask_18: u32,
+    pub orig_mask_1c: u32,
+}
+
+/// Fast entity-ID check matching the current local player ped (`[ped + 0x9C]`).
+#[inline]
+pub fn is_local_player_entity_id(entity_id: u32) -> bool {
+    if entity_id == 0 {
+        return false;
+    }
+    let Some(player) = local_player_ped() else {
+        return false;
+    };
+    unsafe { rd::<u32>(player + 0x9C) == Some(entity_id) }
+}
+
+/// Enables native on-duty shift authorization for the local player:
+/// 1. `PED_CONFIG_FLAG 1048 = 1` (exempts player from `CControlledZoneManager` security targeting).
+/// 2. Suppresses `CRIME_TRESPASSING` bits in `comp_33 -> +0x1080` (leaves violent crimes untouched).
+/// 3. Resets any active trespass countdown timer on `CWanted + 0x5510`.
+pub fn enable_player_shift_authorization(player_ped: usize, saved: &mut SavedPlayerTrespass) {
+    let b = base();
+    if b == 0 || !speech_api_verified() || !is_ped_live(player_ped) {
+        return;
+    }
+    let Some(eid) = (unsafe { rd::<u32>(player_ped + 0x9C) }) else { return };
+    unsafe {
+        let set_flag: unsafe extern "win64" fn(usize, u32, u8) =
+            std::mem::transmute(b + RVA_SET_PED_CONFIG_FLAG);
+        set_flag(player_ped, PED_CONFIG_FLAG_PLAYER_CZ_IGNORE, 1);
+
+        let get_comp33: unsafe extern "win64" fn(u32) -> usize =
+            std::mem::transmute(b + RVA_GET_COMP_33);
+        let comp33 = get_comp33(eid);
+        if is_valid_ptr(comp33) {
+            if let Some(law_cfg) = rd::<usize>(comp33 + 0x1080).filter(|&p| is_valid_ptr(p)) {
+                let cur18 = rd::<u32>(law_cfg + 0x18).unwrap_or(0);
+                let cur1c = rd::<u32>(law_cfg + 0x1C).unwrap_or(0);
+                if !saved.active || saved.law_cfg != law_cfg {
+                    saved.active = true;
+                    saved.law_cfg = law_cfg;
+                    saved.orig_mask_18 = cur18;
+                    saved.orig_mask_1c = cur1c;
+                    tracing::info!(
+                        "intimacy[club]: enabled shift trespass auth (comp33={comp33:#x}, law_cfg={law_cfg:#x}, orig_18=0x{cur18:08X}, orig_1c=0x{cur1c:08X})"
+                    );
+                }
+                wr::<u32>(law_cfg + 0x18, cur18 | CRIME_SUPPRESS_MASK_18);
+                wr::<u32>(law_cfg + 0x1C, cur1c | CRIME_SUPPRESS_MASK_1C);
+            }
+        }
+
+        let get_w: unsafe extern "win64" fn(u32) -> usize =
+            std::mem::transmute(b + RVA_GET_WANTED_COMP);
+        let wanted = get_w(eid);
+        if is_valid_ptr(wanted) {
+            let reset_sub: unsafe extern "win64" fn(usize) =
+                std::mem::transmute(b + RVA_RESET_TRESPASS_SUBTRACKER);
+            reset_sub(wanted + 0x5510);
+        }
+    }
+}
+
+/// Restores vanilla player trespassing and `CControlledZoneManager` targeting on clock-out.
+pub fn disable_player_shift_authorization(player_ped: usize, saved: &mut SavedPlayerTrespass) {
+    let b = base();
+    if b == 0 || !speech_api_verified() {
+        saved.active = false;
+        saved.law_cfg = 0;
+        return;
+    }
+    unsafe {
+        if is_ped_live(player_ped) {
+            let set_flag: unsafe extern "win64" fn(usize, u32, u8) =
+                std::mem::transmute(b + RVA_SET_PED_CONFIG_FLAG);
+            set_flag(player_ped, PED_CONFIG_FLAG_PLAYER_CZ_IGNORE, 0);
+        }
+        if saved.active && is_valid_ptr(saved.law_cfg) {
+            let cur18 = rd::<u32>(saved.law_cfg + 0x18).unwrap_or(0);
+            let cur1c = rd::<u32>(saved.law_cfg + 0x1C).unwrap_or(0);
+            let rest18 = (cur18 & !CRIME_SUPPRESS_MASK_18) | (saved.orig_mask_18 & CRIME_SUPPRESS_MASK_18);
+            let rest1c = (cur1c & !CRIME_SUPPRESS_MASK_1C) | (saved.orig_mask_1c & CRIME_SUPPRESS_MASK_1C);
+            wr::<u32>(saved.law_cfg + 0x18, rest18);
+            wr::<u32>(saved.law_cfg + 0x1C, rest1c);
+            tracing::info!(
+                "intimacy[club]: restored vanilla trespass bits (law_cfg={:#x}, 18=0x{:08X}, 1c=0x{:08X})",
+                saved.law_cfg,
+                rest18,
+                rest1c
+            );
+        }
+    }
+    saved.active = false;
+    saved.law_cfg = 0;
+}
+
+/// Verified jump/climb/vault `VolumeLock` bitmasks in `[CPlayerInfo + 0x1080] + 0x1C/+0x20`
+/// (disjoint from `CRIME_SUPPRESS_MASK_1C = 1 << 24`).
+pub const CLUB_STAGE_VL_WORD1_MASK: u32 = 0x0021_586E;
+pub const CLUB_STAGE_VL_WORD2_MASK: u32 = 0x0024_0080;
+
+/// Clears per-frame interior jump/climb ban flags on `CPedFlags` (`PCF_DisableJumping = 527`,
+/// `PCF_DisableClimbing = 528`), `CPedIntelligence + 0x16D`, and `[CPlayerInfo + 0x1080] + 0x1C/+0x20`
+/// while clocked into a club stage shift so the player can jump/climb onto the stage cleanly.
+pub fn clear_player_jump_climb_ped_flags(player_ped: usize) {
+    let b = base();
+    if b == 0 || !speech_api_verified() || !is_ped_live(player_ped) {
+        return;
+    }
+    let Some(eid) = (unsafe { rd::<u32>(player_ped + 0x9C) }) else { return };
+    unsafe {
+        let get_flags: unsafe extern "win64" fn(u32) -> usize =
+            std::mem::transmute(b + RVA_GET_PED_FLAGS);
+        let flags = get_flags(eid);
+        if is_valid_ptr(flags) {
+            // PCF_DisableJumping = 527 (+0x51 / +0xDD bit 7)
+            if let Some(v) = rd::<u8>(flags + 0x51) {
+                if (v & 0x80) != 0 {
+                    wr::<u8>(flags + 0x51, v & !0x80);
+                }
+            }
+            if let Some(v) = rd::<u8>(flags + 0xDD) {
+                if (v & 0x80) != 0 {
+                    wr::<u8>(flags + 0xDD, v & !0x80);
+                }
+            }
+            // PCF_DisableClimbing = 528 (+0x52 / +0xDE bit 0)
+            if let Some(v) = rd::<u8>(flags + 0x52) {
+                if (v & 0x01) != 0 {
+                    wr::<u8>(flags + 0x52, v & !0x01);
+                }
+            }
+            if let Some(v) = rd::<u8>(flags + 0xDE) {
+                if (v & 0x01) != 0 {
+                    wr::<u8>(flags + 0xDE, v & !0x01);
+                }
+            }
+        }
+        let get_intel: unsafe extern "win64" fn(u32) -> usize =
+            std::mem::transmute(b + RVA_GET_PED_INTEL_EVENTS);
+        let intel = get_intel(eid);
+        if is_valid_ptr(intel) {
+            // +0x16D bit 0 (climb disabled) & bit 2 (jump disabled)
+            if let Some(v) = rd::<u8>(intel + 0x16D) {
+                if (v & 0x05) != 0 {
+                    wr::<u8>(intel + 0x16D, v & !0x05);
+                }
+            }
+        }
+        // Clear verified ped component 0x13 `+0x11 bit 7` (checked by JumpDisabledCheck 0x0433DD50
+        // and ClimbDisabledCheck 0x0433DD10) and component 0x20 `+0x12 bit 2` (ClimbDisabledCheck
+        // 0x0433DD28) so interior zones cannot suppress jump/climb on shift.
+        let get_comp13: unsafe extern "win64" fn(u32) -> usize =
+            std::mem::transmute(b + RVA_GET_COMP_13_JUMP_CLIMB);
+        let comp13 = get_comp13(eid);
+        if is_valid_ptr(comp13) {
+            if let Some(v) = rd::<u8>(comp13 + 0x11) {
+                if (v & 0x80) != 0 {
+                    wr::<u8>(comp13 + 0x11, v & !0x80);
+                }
+            }
+        }
+        let get_comp20: unsafe extern "win64" fn(u32) -> usize =
+            std::mem::transmute(b + RVA_GET_PED_EVENT_BLOCKING_COMP);
+        let comp20 = get_comp20(eid);
+        if is_valid_ptr(comp20) {
+            if let Some(v) = rd::<u8>(comp20 + 0x12) {
+                if (v & 0x04) != 0 {
+                    wr::<u8>(comp20 + 0x12, v & !0x04);
+                }
+            }
+        }
+        // Also strip jump/climb VolumeLock bits immediately on `[CPlayerInfo + 0x1080]`
+        let get_comp33: unsafe extern "win64" fn(u32) -> usize =
+            std::mem::transmute(b + RVA_GET_COMP_33);
+        let comp33 = get_comp33(eid);
+        if is_valid_ptr(comp33) {
+            if let Some(vl) = rd::<usize>(comp33 + 0x1080).filter(|&p| is_valid_ptr(p)) {
+                let w1 = rd::<u32>(vl + 0x1C).unwrap_or(0);
+                let w2 = rd::<u32>(vl + 0x20).unwrap_or(0);
+                if (w1 & CLUB_STAGE_VL_WORD1_MASK) != 0 {
+                    wr::<u32>(vl + 0x1C, w1 & !CLUB_STAGE_VL_WORD1_MASK);
+                }
+                if (w2 & CLUB_STAGE_VL_WORD2_MASK) != 0 {
+                    wr::<u32>(vl + 0x20, w2 & !CLUB_STAGE_VL_WORD2_MASK);
+                }
+                // Clear `[CPlayerInfo + 0x1080] + 0x101 bit 7` written by `ApplyBlockingVolumePushOut` (`0x00BF_8FA4`).
+                if let Some(b101) = rd::<u8>(vl + 0x101) {
+                    if (b101 & 0x80) != 0 {
+                        wr::<u8>(vl + 0x101, b101 & !0x80);
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Returns `Some(cz_hash)` if `ped` is registered in a `CControlledZone` staff/worker roster
+/// (`0x04BE_87A0`), or `None` for regular patrons.
+pub fn ped_cz_staff_roster_hash_native(ped: usize) -> Option<u32> {
+    let b = base();
+    if b == 0 || !speech_api_verified() || !is_ped_live(ped) || local_player_ped() == Some(ped) {
+        return None;
+    }
+    let eid = unsafe { rd::<u32>(ped + 0x9C) }?;
+    unsafe {
+        let is_roster: unsafe extern "win64" fn(usize, u32) -> u8 =
+            std::mem::transmute(b + RVA_IS_PED_IN_CZ_ROSTER);
+        let get_3b: unsafe extern "win64" fn(u32) -> usize =
+            std::mem::transmute(b + RVA_GET_COMP_3B_PED_CZ);
+        let comp_3b = get_3b(eid);
+        if is_valid_ptr(comp_3b) {
+            let staff_cz = rd::<u32>(comp_3b + 0x108).unwrap_or(0);
+            if staff_cz != 0 && is_roster(ped, staff_cz) != 0 {
+                return Some(staff_cz);
+            }
+        }
+        let get_cz: unsafe extern "win64" fn(usize) -> u32 =
+            std::mem::transmute(b + RVA_GET_PED_CZ_HASH);
+        let vol_cz = get_cz(ped);
+        if vol_cz != 0 && is_roster(ped, vol_cz) != 0 {
+            return Some(vol_cz);
+        }
+    }
+    None
+}
+
+/// Clears a `CControlledZone`'s alert/lockdown flag (`0x04BD_F660(cz_hash, 0)`).
+pub fn clear_cz_group_alert_native(cz_hash: u32) {
+    let b = base();
+    if b == 0 || !speech_api_verified() || cz_hash == 0 {
+        return;
+    }
+    unsafe {
+        let set_alert: unsafe extern "win64" fn(u32, u8) =
+            std::mem::transmute(b + RVA_SET_CZ_GROUP_ALERTED);
+        set_alert(cz_hash, 0);
+    }
+}
+
+/// Cleanly silences & removes an ambient stage worker NPC via `StopCurrentPlayingSpeech`
+/// (`0x03CE_A820`) + `SafeDestroyPed_Core` (`0x01A2_3380`), which unregisters their
+/// `CScenarioPoint` and `CControlledZone` roster slot and queues atomic destruction without
+/// touching mission or player peds.
+pub fn dismiss_ambient_ped_native(ped: usize) -> bool {
+    let b = base();
+    if b == 0 || !speech_api_verified() || !is_ped_live(ped) || local_player_ped() == Some(ped) {
+        return false;
+    }
+    unsafe {
+        let stop_speech: unsafe extern "win64" fn(usize) =
+            std::mem::transmute(b + RVA_STOP_CURRENT_PLAYING_SPEECH);
+        stop_speech(ped);
+        let destroy_ped: unsafe extern "win64" fn(usize) -> u8 =
+            std::mem::transmute(b + RVA_SAFE_DESTROY_PED_CORE);
+        destroy_ped(ped) != 0
+    }
+}
+
+/// Registers a native `CScenarioBlockingAreas` AABB (`0x02CE_FA90`, flags `0xD7`) scoped tightly
+/// to the stage so ambient stage dancers do not respawn mid-shift while club patrons stay active.
+pub fn add_scenario_blocking_area_native(min: Vec3, max: Vec3) -> i32 {
+    let b = base();
+    if b == 0
+        || !speech_api_verified()
+        || !min.x.is_finite()
+        || !min.y.is_finite()
+        || !min.z.is_finite()
+        || !max.x.is_finite()
+        || !max.y.is_finite()
+        || !max.z.is_finite()
+    {
+        return -1;
+    }
+    #[repr(C, align(16))]
+    struct Vec4A([f32; 4]);
+    let lo = Vec4A([min.x.min(max.x), min.y.min(max.y), min.z.min(max.z), 0.0]);
+    let hi = Vec4A([min.x.max(max.x), min.y.max(max.y), min.z.max(max.z), 0.0]);
+    let flags = SCENARIO_BLOCK_FLAGS_STAGE;
+    unsafe {
+        let add_area: unsafe extern "win64" fn(*const Vec4A, *const Vec4A, *const u32) -> i32 =
+            std::mem::transmute(b + RVA_ADD_SCENARIO_BLOCKING_AABB);
+        add_area(&lo, &hi, &flags)
+    }
+}
+
+/// Removes a previously registered native `CScenarioBlockingAreas` handle (`0x058C_A8C0`),
+/// restoring normal ambient stage spawning immediately on clock-out.
+pub fn remove_scenario_blocking_area_native(handle: i32) {
+    let b = base();
+    if b == 0 || !speech_api_verified() || handle < 0 {
+        return;
+    }
+    unsafe {
+        let remove_area: unsafe extern "win64" fn(i32) =
+            std::mem::transmute(b + RVA_REMOVE_SCENARIO_BLOCKING_AREA);
+        remove_area(handle);
+    }
 }
