@@ -356,6 +356,8 @@ const EV_EXIT_CI: u32 = 0x728E_4B44;
 const EV_EXIT_CS: u32 = 0xBF6F_79CF;
 const EV_TEMP_EXIT_CI: u32 = 0xDE4D_21CB;
 const EV_TEMP_EXIT_CS: u32 = 0x15CA_731E;
+const EV_LAUNCH_FOCUSED_CI: u32 = 0xE15D_E0A1;
+const EV_LAUNCH_FOCUSED_CS: u32 = 0x9C7D_AD63;
 
 // Cellphone UIApp transitions (`data.rpf` `phone_launcher` & `app_text_messenger`)
 const TRANS_TO_APP_CONTACTS: u32 = 0x5A77_E648;
@@ -363,6 +365,9 @@ const TRANS_TO_APP_TEXT_MESSENGER: u32 = 0xAEBD_6A85;
 const TRANS_TO_TEXT_MESSENGER_MAIN: u32 = 0x696A_83F2;
 const TRANS_TO_TEXT_MESSENGER_CHATROOM: u32 = 0x8893_0F92;
 const TRANS_EXIT_APP: u32 = 0xF3D4_D121;
+const MAX_DEFERRED_TRANSITION_RETRIES: u8 = 25;
+const DEFERRED_TRANSITION_RETRY_MS: u64 = 80;
+const DEFERRED_TRANSITION_STEP_MS: u64 = 220;
 
 // Disjoint custom label hashes served via `bbc_mods::pause_entries::set_label` (`native_ui.rs` uses `0xBEBE_5000..5004`)
 const TXT_PREVIEW_IDLE: u32 = 0xBEBE_5100;
@@ -574,6 +579,7 @@ static PENDING_TRANSITION_AT_MS: AtomicU64 = AtomicU64::new(0);
 static PENDING_TRANSITION_HASH: AtomicU32 = AtomicU32::new(0);
 /// Second queued transition step (used for 3-step `app_news -> exit_app -> to_app_text_messenger -> to_text_messenger_chatroom`).
 static PENDING_TRANSITION2_HASH: AtomicU32 = AtomicU32::new(0);
+static PENDING_TRANSITION_RETRIES: AtomicU8 = AtomicU8::new(0);
 static PENDING_CHAT_REFRESH: AtomicBool = AtomicBool::new(false);
 static BOOTYCALL_INVITE_PENDING: AtomicBool = AtomicBool::new(false);
 static LOGGED_PHONE_EVENTS: AtomicU32 = AtomicU32::new(0);
@@ -661,6 +667,73 @@ fn restore_mandy_chat_identity() {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum DeferredStepOutcome {
+    Advanced {
+        next_hash: u32,
+        next_at_ms: u64,
+        next_retries: u8,
+    },
+    Retry {
+        retry_at_ms: u64,
+        retries_left: u8,
+    },
+    TimedOut,
+}
+
+fn resolve_deferred_transition_step(
+    ok: bool,
+    now_ms: u64,
+    retries_left: u8,
+    next_step: u32,
+) -> DeferredStepOutcome {
+    if ok {
+        if next_step != 0 {
+            DeferredStepOutcome::Advanced {
+                next_hash: next_step,
+                next_at_ms: now_ms.saturating_add(DEFERRED_TRANSITION_STEP_MS),
+                next_retries: MAX_DEFERRED_TRANSITION_RETRIES,
+            }
+        } else {
+            DeferredStepOutcome::Advanced {
+                next_hash: 0,
+                next_at_ms: 0,
+                next_retries: 0,
+            }
+        }
+    } else if retries_left > 0 {
+        DeferredStepOutcome::Retry {
+            retry_at_ms: now_ms.saturating_add(DEFERRED_TRANSITION_RETRY_MS),
+            retries_left: retries_left - 1,
+        }
+    } else {
+        DeferredStepOutcome::TimedOut
+    }
+}
+
+fn queue_deferred_transition(first: u32, second: u32, delay_ms: u64) {
+    PENDING_TRANSITION2_HASH.store(second, Ordering::Release);
+    PENDING_TRANSITION_RETRIES.store(MAX_DEFERRED_TRANSITION_RETRIES, Ordering::Release);
+    PENDING_TRANSITION_AT_MS.store(crate::now_ms().saturating_add(delay_ms), Ordering::Release);
+    PENDING_TRANSITION_HASH.store(first, Ordering::Release);
+}
+
+fn clear_deferred_transitions() {
+    PENDING_TRANSITION_HASH.store(0, Ordering::Release);
+    PENDING_TRANSITION2_HASH.store(0, Ordering::Release);
+    PENDING_TRANSITION_RETRIES.store(0, Ordering::Release);
+}
+
+fn is_suppressed_during_pending_transition(event_hash: u32, hash_param: u32) -> bool {
+    matches!(
+        event_hash,
+        EV_LAUNCH_FOCUSED_CI | EV_LAUNCH_FOCUSED_CS | EV_ACCEPT_CI | EV_ACCEPT_CS
+    ) || matches!(
+        hash_param,
+        EV_LAUNCH_FOCUSED_CI | EV_LAUNCH_FOCUSED_CS | EV_ACCEPT_CI | EV_ACCEPT_CS
+    )
+}
+
 /// Opens a live native WhatUp! chatroom for a Fappages stripper (`ad_idx`) so Jason can book her
 /// via classic Backpage "Text to Book" flow (reusing VISF's live-verified WhatUp! chatroom engine).
 pub fn open_escort_booking_chat(ad_idx: usize) {
@@ -704,9 +777,11 @@ pub fn open_escort_booking_chat(ad_idx: usize) {
     // Verified in `phone_launcher` (`9645f8a2a96c09f2.zmt`): `app_news` only links `exit_app` back
     // to `app_homescreen_view`, so hop cleanly: `exit_app` -> `to_app_text_messenger` -> `to_text_messenger_chatroom`!
     let ok = request_cellphone_transition(TRANS_EXIT_APP);
-    PENDING_TRANSITION_AT_MS.store(crate::now_ms().saturating_add(220), Ordering::Release);
-    PENDING_TRANSITION_HASH.store(TRANS_TO_APP_TEXT_MESSENGER, Ordering::Release);
-    PENDING_TRANSITION2_HASH.store(TRANS_TO_TEXT_MESSENGER_CHATROOM, Ordering::Release);
+    queue_deferred_transition(
+        TRANS_TO_APP_TEXT_MESSENGER,
+        TRANS_TO_TEXT_MESSENGER_CHATROOM,
+        DEFERRED_TRANSITION_STEP_MS,
+    );
     tracing::info!(
         "intimacy/phone: opened Fappages WhatUp! booking chat for '{}' (idx={idx}, near_crib={near_crib}, exit_news_ok={ok})",
         ad.display_name
@@ -756,9 +831,11 @@ pub fn open_pester_match_chat(profile_idx: usize) {
     // Verified in `phone_launcher` (`9645f8a2a96c09f2.zmt`): `app_dating` links `exit_app` back
     // to `app_homescreen_view`, so hop cleanly: `exit_app` -> `to_app_text_messenger` -> `to_text_messenger_chatroom`!
     let ok = request_cellphone_transition(TRANS_EXIT_APP);
-    PENDING_TRANSITION_AT_MS.store(crate::now_ms().saturating_add(220), Ordering::Release);
-    PENDING_TRANSITION_HASH.store(TRANS_TO_APP_TEXT_MESSENGER, Ordering::Release);
-    PENDING_TRANSITION2_HASH.store(TRANS_TO_TEXT_MESSENGER_CHATROOM, Ordering::Release);
+    queue_deferred_transition(
+        TRANS_TO_APP_TEXT_MESSENGER,
+        TRANS_TO_TEXT_MESSENGER_CHATROOM,
+        DEFERRED_TRANSITION_STEP_MS,
+    );
     tracing::info!(
         "intimacy/phone: opened Pester WhatUp! chat for '{}' (idx={idx}, near_crib={near_crib}, exit_dating_ok={ok})",
         p.display_name
@@ -808,8 +885,7 @@ fn open_story_male_chat(story_idx: usize, from_contacts: bool) {
     sync_chat_header_props(false, true);
     if from_contacts {
         let ok = request_cellphone_transition(TRANS_TO_APP_TEXT_MESSENGER);
-        PENDING_TRANSITION_AT_MS.store(crate::now_ms().saturating_add(160), Ordering::Release);
-        PENDING_TRANSITION_HASH.store(TRANS_TO_TEXT_MESSENGER_CHATROOM, Ordering::Release);
+        queue_deferred_transition(TRANS_TO_TEXT_MESSENGER_CHATROOM, 0, 160);
         tracing::info!(
             "intimacy/phone: Lucia selected story contact '{}' in Contacts -> transitioning to WhatUp! chatroom (step1_ok={ok})",
             sm.display_name
@@ -2962,6 +3038,12 @@ pub unsafe extern "win64" fn hook_ui_script_event_push(
         return;
     };
 
+    if PENDING_TRANSITION_HASH.load(Ordering::Acquire) != 0
+        && is_suppressed_during_pending_transition(ev.event_hash, ev.hash_param)
+    {
+        return;
+    }
+
     // Route home screen Fappages & Pester tile + app events cleanly before Mandy's classifier.
     let chat_open = MANDY_CHAT_OPEN.load(Ordering::Acquire);
     if !chat_open || crate::fappages::is_open() || crate::pester::is_open() {
@@ -3007,8 +3089,7 @@ pub unsafe extern "win64" fn hook_ui_script_event_push(
         PhoneEventAction::ExitMandyChatPassThrough => {
             MANDY_CHAT_OPEN.store(false, Ordering::Release);
             PENDING_CHAT_REFRESH.store(false, Ordering::Release);
-            PENDING_TRANSITION_HASH.store(0, Ordering::Release);
-            PENDING_TRANSITION2_HASH.store(0, Ordering::Release);
+            clear_deferred_transitions();
             LAST_FOCUSED_OBJ_ID.store(0, Ordering::Release);
             let was_escort = ACTIVE_ESCORT_IDX.swap(-1, Ordering::AcqRel) >= 0;
             if was_escort {
@@ -3044,8 +3125,7 @@ pub unsafe extern "win64" fn hook_ui_script_event_push(
             sync_chat_header_props(state == ChatState::MandyTyping, state != ChatState::MandyTyping);
             if from_contacts {
                 let ok = request_cellphone_transition(TRANS_TO_APP_TEXT_MESSENGER);
-                PENDING_TRANSITION_AT_MS.store(crate::now_ms().saturating_add(160), Ordering::Release);
-                PENDING_TRANSITION_HASH.store(TRANS_TO_TEXT_MESSENGER_CHATROOM, Ordering::Release);
+                queue_deferred_transition(TRANS_TO_TEXT_MESSENGER_CHATROOM, 0, 160);
                 tracing::info!(
                     "intimacy/phone: Mandy selected in Contacts -> transitioning to WhatUp! chatroom (step1_ok={ok})"
                 );
@@ -3186,7 +3266,7 @@ pub fn tick() {
             }
             ENTERED_CHAT_FROM_CONTACTS.store(false, Ordering::Release);
             LAST_FOCUSED_OBJ_ID.store(0, Ordering::Release);
-            PENDING_TRANSITION_HASH.store(0, Ordering::Release);
+            clear_deferred_transitions();
             PENDING_CHAT_REFRESH.store(false, Ordering::Release);
             TYPING_ESCORT_IDX.store(-1, Ordering::Release);
             TYPING_DONE_AT_MS.store(0, Ordering::Release);
@@ -3206,30 +3286,67 @@ pub fn tick() {
         }
         ENTERED_CHAT_FROM_CONTACTS.store(false, Ordering::Release);
         LAST_FOCUSED_OBJ_ID.store(0, Ordering::Release);
-        PENDING_TRANSITION_HASH.store(0, Ordering::Release);
-        PENDING_TRANSITION2_HASH.store(0, Ordering::Release);
+        clear_deferred_transitions();
         PENDING_CHAT_REFRESH.store(false, Ordering::Release);
     }
 
-    // 3. Fire any queued multi-step cellphone transitions (Contacts -> WhatUp! -> Chatroom, or Fappages -> Home -> WhatUp! -> Chatroom)
+    // 3. Fire any queued multi-step cellphone transitions (Contacts -> WhatUp! -> Chatroom, or Fappages/Pester -> Home -> WhatUp! -> Chatroom)
     let pending_trans = PENDING_TRANSITION_HASH.load(Ordering::Acquire);
     if pending_trans != 0 && now >= PENDING_TRANSITION_AT_MS.load(Ordering::Acquire) {
-        if PENDING_TRANSITION_HASH
-            .compare_exchange(pending_trans, 0, Ordering::AcqRel, Ordering::Relaxed)
-            .is_ok()
-        {
-            if pending_trans == TRANS_TO_TEXT_MESSENGER_CHATROOM {
-                LAST_FOCUSED_OBJ_ID.store(MANDY_RESP_INVITE_UID, Ordering::Release);
+        if pending_trans == TRANS_TO_TEXT_MESSENGER_CHATROOM {
+            LAST_FOCUSED_OBJ_ID.store(MANDY_RESP_INVITE_UID, Ordering::Release);
+        }
+        let retries_left = PENDING_TRANSITION_RETRIES.load(Ordering::Acquire);
+        let ok = request_cellphone_transition(pending_trans);
+        // Only advance/retry if nothing cancelled or replaced `pending_trans` concurrently.
+        if PENDING_TRANSITION_HASH.load(Ordering::Acquire) == pending_trans {
+            let next_step = PENDING_TRANSITION2_HASH.load(Ordering::Acquire);
+            match resolve_deferred_transition_step(ok, now, retries_left, next_step) {
+                DeferredStepOutcome::Advanced {
+                    next_hash,
+                    next_at_ms,
+                    next_retries,
+                } => {
+                    if next_hash != 0 {
+                        // Store `next_hash` into `PENDING_TRANSITION_HASH` BEFORE clearing
+                        // `PENDING_TRANSITION2_HASH` so `OnFullRefresh` never sees a zero window.
+                        PENDING_TRANSITION_AT_MS.store(next_at_ms, Ordering::Release);
+                        PENDING_TRANSITION_RETRIES.store(next_retries, Ordering::Release);
+                        PENDING_TRANSITION_HASH.store(next_hash, Ordering::Release);
+                        PENDING_TRANSITION2_HASH.store(0, Ordering::Release);
+                    } else {
+                        clear_deferred_transitions();
+                    }
+                    let retries_used = MAX_DEFERRED_TRANSITION_RETRIES.saturating_sub(retries_left);
+                    tracing::info!(
+                        "intimacy/phone: fired deferred cellphone transition {pending_trans:#010x} (ok=true, next={next_hash:#010x}, retries_used={retries_used})"
+                    );
+                }
+                DeferredStepOutcome::Retry {
+                    retry_at_ms,
+                    retries_left: next_retries,
+                } => {
+                    PENDING_TRANSITION_RETRIES.store(next_retries, Ordering::Release);
+                    PENDING_TRANSITION_AT_MS.store(retry_at_ms, Ordering::Release);
+                    if retries_left == MAX_DEFERRED_TRANSITION_RETRIES {
+                        tracing::info!(
+                            "intimacy/phone: deferred cellphone transition {pending_trans:#010x} not ready yet (ok=false), retrying every {DEFERRED_TRANSITION_RETRY_MS}ms (max {MAX_DEFERRED_TRANSITION_RETRIES})"
+                        );
+                    }
+                }
+                DeferredStepOutcome::TimedOut => {
+                    clear_deferred_transitions();
+                    if pending_trans == TRANS_TO_TEXT_MESSENGER_CHATROOM {
+                        MANDY_CHAT_OPEN.store(false, Ordering::Release);
+                        if ACTIVE_ESCORT_IDX.swap(-1, Ordering::AcqRel) >= 0 {
+                            restore_mandy_chat_identity();
+                        }
+                    }
+                    tracing::warn!(
+                        "intimacy/phone: deferred cellphone transition {pending_trans:#010x} timed out after {MAX_DEFERRED_TRANSITION_RETRIES} retries"
+                    );
+                }
             }
-            let ok = request_cellphone_transition(pending_trans);
-            let next_step = PENDING_TRANSITION2_HASH.swap(0, Ordering::AcqRel);
-            if next_step != 0 {
-                PENDING_TRANSITION_AT_MS.store(now.saturating_add(220), Ordering::Release);
-                PENDING_TRANSITION_HASH.store(next_step, Ordering::Release);
-            }
-            tracing::info!(
-                "intimacy/phone: fired deferred cellphone transition {pending_trans:#010x} (ok={ok}, next={next_step:#010x})"
-            );
         }
     }
 
@@ -3480,5 +3597,70 @@ mod tests {
             classify_cellphone_event(EV_TYPE_HOTKEY, EV_ACCEPT_CI, JASON_LUCIA_OBJ_ID, false, true),
             (PhoneEventAction::OpenJasonLuciaChat, None)
         );
+    }
+
+    #[test]
+    fn deferred_phone_transitions_retry_until_mounted_and_swallow_stray_launch() {
+        assert_eq!(
+            resolve_deferred_transition_step(false, 1000, MAX_DEFERRED_TRANSITION_RETRIES, 0),
+            DeferredStepOutcome::Retry {
+                retry_at_ms: 1080,
+                retries_left: MAX_DEFERRED_TRANSITION_RETRIES - 1,
+            }
+        );
+        assert_eq!(
+            resolve_deferred_transition_step(false, 3000, 0, 0),
+            DeferredStepOutcome::TimedOut
+        );
+        assert_eq!(
+            resolve_deferred_transition_step(
+                true,
+                1000,
+                MAX_DEFERRED_TRANSITION_RETRIES,
+                TRANS_TO_TEXT_MESSENGER_CHATROOM
+            ),
+            DeferredStepOutcome::Advanced {
+                next_hash: TRANS_TO_TEXT_MESSENGER_CHATROOM,
+                next_at_ms: 1000 + DEFERRED_TRANSITION_STEP_MS,
+                next_retries: MAX_DEFERRED_TRANSITION_RETRIES,
+            }
+        );
+        assert_eq!(
+            resolve_deferred_transition_step(true, 1380, 23, 0),
+            DeferredStepOutcome::Advanced {
+                next_hash: 0,
+                next_at_ms: 0,
+                next_retries: 0,
+            }
+        );
+
+        assert!(is_suppressed_during_pending_transition(
+            EV_TYPE_ITEM_SELECTED,
+            EV_LAUNCH_FOCUSED_CI
+        ));
+        assert!(is_suppressed_during_pending_transition(
+            EV_TYPE_ITEM_SELECTED,
+            EV_LAUNCH_FOCUSED_CS
+        ));
+        assert!(is_suppressed_during_pending_transition(
+            EV_TYPE_HOTKEY,
+            EV_ACCEPT_CI
+        ));
+        assert!(is_suppressed_during_pending_transition(
+            EV_TYPE_HOTKEY,
+            EV_ACCEPT_CS
+        ));
+        assert!(!is_suppressed_during_pending_transition(
+            EV_TYPE_HOTKEY,
+            EV_EXIT_CI
+        ));
+        assert!(!is_suppressed_during_pending_transition(
+            EV_TYPE_HOTKEY,
+            EV_EXIT_CS
+        ));
+        assert!(!is_suppressed_during_pending_transition(
+            EV_TYPE_ITEM_FOCUSED,
+            MANDY_OBJ_ID
+        ));
     }
 }
