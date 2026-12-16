@@ -61,6 +61,9 @@ static IMAGE_BASE: AtomicUsize = AtomicUsize::new(0);
 static UI_GEN: AtomicU32 = AtomicU32::new(1);
 static SUPPRESS_TOGGLE_CALLBACK: AtomicBool = AtomicBool::new(false);
 static DIRTY: AtomicBool = AtomicBool::new(false);
+/// The open category's native row list changed size (the `.device_view` selector).
+/// Refilled from `hook_screen_update`, never from the slider callback that is running on one of those rows.
+static REFILL: AtomicBool = AtomicBool::new(false);
 
 /// The screen the next `tab filling` builds (set by `pause_menu` at the launch) and when.
 static PENDING_SCREEN: AtomicU32 = AtomicU32::new(SCREEN_NONE);
@@ -87,6 +90,7 @@ pub(crate) fn request_stock() {
     PENDING_MS.store(0, Ordering::Release);
     ACTIVE_SCREEN.store(SCREEN_NONE, Ordering::Release);
     ACTIVE_MENU.store(0, Ordering::Release);
+    REFILL.store(false, Ordering::Release);
 }
 
 fn take_pending() -> u32 {
@@ -180,7 +184,13 @@ fn push_choice_row(
     }
     let current = c.get().min(values.len() - 1);
     // The value now is shown in the label ("Lucia plays as: Vicki").
-    let label_slot = alloc_slot(next, &format!("{}: {}", c.label, values[current]));
+    // A device selector sits under its own "SHOW KEYBINDS" title, so the row is only the choice.
+    let label = if c.key.ends_with(".device_view") {
+        values[current].clone()
+    } else {
+        format!("{}: {}", c.label, values[current])
+    };
+    let label_slot = alloc_slot(next, &label);
     let desc_slot = alloc_slot(next, c.help);
     target_rows.push(screen.rows.len());
     screen.rows.push(Row {
@@ -217,6 +227,204 @@ fn push_switch_row(
     });
 }
 
+/// A `.device_view` choice is the Keyboard & Mouse | Controller selector. It is not a bind.
+fn is_device_view_key(key: &str) -> bool {
+    key.ends_with(".device_view")
+}
+
+fn is_pad_key(key: &str) -> bool {
+    !is_device_view_key(key) && (key.contains(".pad_") || key.ends_with(".controller_swap"))
+}
+
+fn is_kbm_key(key: &str) -> bool {
+    !is_device_view_key(key) && key.contains(".key_")
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum KeybindSectionKind {
+    Features,
+    Controller,
+    Keyboard,
+    /// Title above the Keyboard & Mouse | Controller row.
+    ShowKeybinds,
+    /// Title above the binds for the device selected in Show Keybinds.
+    Keybinds,
+}
+
+/// One text-slot step while a keybind tab is built. Choice rows take a label slot and a help slot.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SlotStep<'a> {
+    Choice(&'a str),
+    Switches,
+    Title(KeybindSectionKind),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct VisibleSection<'a> {
+    kind: KeybindSectionKind,
+    /// Choice keys in push order. The first key is shown first. Switches are appended by the caller.
+    choice_keys: Vec<&'a str>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct KeybindLayout<'a> {
+    /// Slot steps. When a `.device_view` choice exists these do not depend on its index, so a
+    /// later tab's category id stays put when the selector changes.
+    steps: Vec<SlotStep<'a>>,
+    /// Native sections in push order. `hook_fill_rows` gives the last section the highest sort,
+    /// and the game draws the highest sort at the top.
+    visible: Vec<VisibleSection<'a>>,
+}
+
+fn keybind_section_title(kind: KeybindSectionKind, group: &str) -> String {
+    match kind {
+        KeybindSectionKind::Features => group.to_uppercase(),
+        KeybindSectionKind::Controller => "CONTROLLER KEYBINDS".to_owned(),
+        KeybindSectionKind::Keyboard => "KEYBOARD & MOUSE KEYBINDS".to_owned(),
+        KeybindSectionKind::ShowKeybinds => "SHOW KEYBINDS".to_owned(),
+        KeybindSectionKind::Keybinds => "KEYBINDS".to_owned(),
+    }
+}
+
+/// Splits a keybind tab. `device_index` `0` shows keyboard binds and `1` shows controller binds,
+/// and only when a `.device_view` key is present. Otherwise both device sections are shown.
+fn keybind_layout<'a>(choice_keys: &[&'a str], switch_count: usize, device_index: usize) -> KeybindLayout<'a> {
+    let mut main = Vec::new();
+    let mut pad = Vec::new();
+    let mut kbm = Vec::new();
+    let mut device_view = None;
+    for key in choice_keys.iter().copied() {
+        if is_device_view_key(key) {
+            if device_view.is_none() {
+                device_view = Some(key);
+            }
+            continue;
+        }
+        if is_pad_key(key) {
+            pad.push(key);
+        } else if is_kbm_key(key) {
+            kbm.push(key);
+        } else {
+            main.push(key);
+        }
+    }
+
+    let mut steps = Vec::new();
+    for key in &main {
+        steps.push(SlotStep::Choice(*key));
+    }
+    if switch_count > 0 {
+        steps.push(SlotStep::Switches);
+    }
+    if !main.is_empty() || switch_count > 0 {
+        steps.push(SlotStep::Title(KeybindSectionKind::Features));
+    }
+    for key in &pad {
+        steps.push(SlotStep::Choice(*key));
+    }
+    // Both device lists are reserved whenever the selector exists, including the hidden one,
+    // so the two indices consume the same number of slots. One KEYBINDS title covers whichever
+    // list is on screen.
+    if device_view.is_some() {
+        if !pad.is_empty() || !kbm.is_empty() {
+            steps.push(SlotStep::Title(KeybindSectionKind::Keybinds));
+        }
+    } else if !pad.is_empty() {
+        steps.push(SlotStep::Title(KeybindSectionKind::Controller));
+    }
+    for key in &kbm {
+        steps.push(SlotStep::Choice(*key));
+    }
+    if device_view.is_none() && !kbm.is_empty() {
+        steps.push(SlotStep::Title(KeybindSectionKind::Keyboard));
+    }
+    if let Some(view) = device_view {
+        steps.push(SlotStep::Title(KeybindSectionKind::ShowKeybinds));
+        steps.push(SlotStep::Choice(view));
+    }
+
+    let mut visible = Vec::new();
+    if !main.is_empty() || switch_count > 0 {
+        visible.push(VisibleSection { kind: KeybindSectionKind::Features, choice_keys: main });
+    }
+    match device_view {
+        Some(view) => {
+            let keys = if device_index == 1 { pad } else { kbm };
+            if !keys.is_empty() {
+                visible.push(VisibleSection { kind: KeybindSectionKind::Keybinds, choice_keys: keys });
+            }
+            // Pushed last so this title sorts to the top of the tab.
+            visible.push(VisibleSection {
+                kind: KeybindSectionKind::ShowKeybinds,
+                choice_keys: vec![view],
+            });
+        }
+        None => {
+            if !pad.is_empty() {
+                visible.push(VisibleSection { kind: KeybindSectionKind::Controller, choice_keys: pad });
+            }
+            if !kbm.is_empty() {
+                visible.push(VisibleSection { kind: KeybindSectionKind::Keyboard, choice_keys: kbm });
+            }
+        }
+    }
+    KeybindLayout { steps, visible }
+}
+
+fn apply_keybind_layout(
+    next: &mut u32,
+    screen: &mut Screen,
+    group: &str,
+    choices: &[switches::ChoiceEntry],
+    mut switches: Vec<switches::SwitchEntry>,
+    layout: &KeybindLayout<'_>,
+) -> Vec<ScreenSection> {
+    let mut choice_rows: Vec<(&str, usize)> = Vec::new();
+    let mut switch_rows = Vec::new();
+    let mut titles: Vec<(KeybindSectionKind, u32)> = Vec::new();
+    for step in &layout.steps {
+        match *step {
+            SlotStep::Choice(key) => {
+                let Some(choice) = choices.iter().copied().find(|c| c.key == key) else { continue };
+                let mut tmp = Vec::new();
+                push_choice_row(next, choice, &mut tmp, screen);
+                if let Some(ix) = tmp.first().copied() {
+                    choice_rows.push((key, ix));
+                }
+            }
+            SlotStep::Switches => {
+                for toggle in switches.drain(..) {
+                    push_switch_row(next, toggle, &mut switch_rows, screen);
+                }
+            }
+            SlotStep::Title(kind) => {
+                titles.push((kind, alloc_slot(next, &keybind_section_title(kind, group))));
+            }
+        }
+    }
+
+    let mut sections = Vec::new();
+    for section in &layout.visible {
+        let mut rows = Vec::new();
+        for key in &section.choice_keys {
+            if let Some((_, ix)) = choice_rows.iter().find(|(k, _)| k == key) {
+                rows.push(*ix);
+            }
+        }
+        if section.kind == KeybindSectionKind::Features {
+            rows.extend(switch_rows.iter().copied());
+        }
+        if rows.is_empty() {
+            continue;
+        }
+        let Some((_, title_slot)) = titles.iter().copied().find(|(kind, _)| *kind == section.kind) else {
+            continue;
+        };
+        sections.push(ScreenSection { title_slot, rows });
+    }
+    sections
+}
+
 /// Builds the screen's tabs and rows and writes every text into the text table. Slots are given
 /// in order, so a rebuild of the same screen keeps them.
 fn build(kind: u32) -> Screen {
@@ -225,42 +433,18 @@ fn build(kind: u32) -> Screen {
     if kind == SCREEN_MODS {
         for (group, list, choices) in switches::tabs() {
             let title = alloc_slot(&mut next, group);
-            let is_pad_key = |k: &str| k.contains(".pad_") || k.ends_with(".controller_swap");
-            let is_kbm_key = |k: &str| k.contains(".key_");
             let has_keybind_sections = choices.iter().any(|c| is_pad_key(c.key) || is_kbm_key(c.key));
-
             if has_keybind_sections {
-                let mut sections = Vec::new();
-                let mut main_rows = Vec::new();
-                for c in choices.iter().copied().filter(|c| !is_pad_key(c.key) && !is_kbm_key(c.key)) {
-                    push_choice_row(&mut next, c, &mut main_rows, &mut screen);
-                }
-                for t in list {
-                    push_switch_row(&mut next, t, &mut main_rows, &mut screen);
-                }
-                if !main_rows.is_empty() {
-                    let title_slot = alloc_slot(&mut next, &group.to_uppercase());
-                    sections.push(ScreenSection { title_slot, rows: main_rows });
-                }
-
-                let mut pad_rows = Vec::new();
-                for c in choices.iter().copied().filter(|c| is_pad_key(c.key)) {
-                    push_choice_row(&mut next, c, &mut pad_rows, &mut screen);
-                }
-                if !pad_rows.is_empty() {
-                    let title_slot = alloc_slot(&mut next, "CONTROLLER KEYBINDS");
-                    sections.push(ScreenSection { title_slot, rows: pad_rows });
-                }
-
-                let mut kbm_rows = Vec::new();
-                for c in choices.iter().copied().filter(|c| is_kbm_key(c.key)) {
-                    push_choice_row(&mut next, c, &mut kbm_rows, &mut screen);
-                }
-                if !kbm_rows.is_empty() {
-                    let title_slot = alloc_slot(&mut next, "KEYBOARD & MOUSE KEYBINDS");
-                    sections.push(ScreenSection { title_slot, rows: kbm_rows });
-                }
-
+                let choice_keys: Vec<&str> = choices.iter().map(|c| c.key).collect();
+                let device_index = choices
+                    .iter()
+                    .find(|c| is_device_view_key(c.key))
+                    .map(|c| c.get().min(1))
+                    .unwrap_or(0);
+                let layout = keybind_layout(&choice_keys, list.len(), device_index);
+                // Hidden device rows stay in `screen.rows` (they were allocated) but are absent
+                // from `sections`, so the native list is only the selected device plus features.
+                let sections = apply_keybind_layout(&mut next, &mut screen, group, &choices, list, &layout);
                 screen.tabs.push(ScreenTab { cat_id: HASH_PREFIX | title, sections });
             } else {
                 let title_slot = alloc_slot(&mut next, &group.to_uppercase());
@@ -309,6 +493,7 @@ fn row_set(ix: usize, to: i32) {
         }
         (r.source.clone(), s.kind, to)
     };
+    let structural = matches!(&source, Source::ModChoice(key) if key.ends_with(".device_view"));
     match source {
         Source::Mod(key) => {
             let _ = switches::set(key, to != 0);
@@ -319,8 +504,14 @@ fn row_set(ix: usize, to: i32) {
     }
     let fresh = build(kind);
     *screen_lock() = Some(fresh);
-    UI_GEN.fetch_add(1, Ordering::Release);
-    DIRTY.store(true, Ordering::Release);
+    if structural {
+        // The native row count changed. This callback is still inside the slider that would be
+        // freed, so the in-place text refresh must not run. `hook_screen_update` refills instead.
+        REFILL.store(true, Ordering::Release);
+    } else {
+        UI_GEN.fetch_add(1, Ordering::Release);
+        DIRTY.store(true, Ordering::Release);
+    }
 }
 
 fn is_our_category(cat_id: u32) -> bool {
@@ -1190,6 +1381,7 @@ pub(crate) unsafe extern "system" fn hook_fill_tabs(this: *mut c_void) {
     if kind == SCREEN_NONE {
         ACTIVE_SCREEN.store(SCREEN_NONE, Ordering::Release);
         ACTIVE_MENU.store(0, Ordering::Release);
+        REFILL.store(false, Ordering::Release);
         unsafe { orig(this) };
         return;
     }
@@ -1308,8 +1500,28 @@ pub(crate) unsafe extern "system" fn hook_fill_rows(page_model: *mut c_void, cat
 
 /// `the screen update`: after a change, the screen fetches its texts and values again.
 pub(crate) unsafe extern "system" fn hook_screen_update(this: *mut c_void) {
+    // A device-view change replaces the row list. Do that before the stock update walks items,
+    // and do not description-refresh afterwards: `hook_fill_rows` frees the previous rows via
+    // the `cat == 0` path, and those pointers must not be used again this frame.
+    let refill = REFILL.swap(false, Ordering::AcqRel);
+    if refill {
+        DIRTY.store(false, Ordering::Release);
+        let menu = ACTIVE_MENU.load(Ordering::Acquire);
+        if !this.is_null()
+            && menu != 0
+            && this as usize == menu
+            && ACTIVE_SCREEN.load(Ordering::Acquire) == SCREEN_MODS
+        {
+            let page_model = this as usize + 0x1008;
+            let current_cat = unsafe { *((page_model + 0x22C) as *const u32) };
+            if is_our_category(current_cat) {
+                unsafe { hook_fill_rows(page_model as *mut c_void, &current_cat) };
+            }
+        }
+    }
+
     let mut refresh_desc = false;
-    if !this.is_null() && DIRTY.swap(false, Ordering::AcqRel) {
+    if !refill && !this.is_null() && DIRTY.swap(false, Ordering::AcqRel) {
         let page_model = this as usize + 0x1008;
         let current_cat = unsafe { *((page_model + 0x22C) as *const u32) };
         if is_our_category(current_cat) {
@@ -1340,6 +1552,7 @@ pub(crate) unsafe extern "system" fn hook_screen_update(this: *mut c_void) {
 pub(crate) unsafe extern "system" fn hook_settings_app_exit(app: *mut c_void, a1: usize, a2: usize, a3: usize) -> usize {
     ACTIVE_SCREEN.store(SCREEN_NONE, Ordering::Release);
     ACTIVE_MENU.store(0, Ordering::Release);
+    REFILL.store(false, Ordering::Release);
     type Orig = unsafe extern "system" fn(*mut c_void, usize, usize, usize) -> usize;
     let orig: Orig = unsafe { std::mem::transmute(ORIG_SETTINGS_APP_EXIT.load(Ordering::Acquire)) };
     unsafe { orig(app, a1, a2, a3) }
@@ -1350,4 +1563,136 @@ pub(crate) fn init(base: usize) {
     IMAGE_BASE.store(base, Ordering::Release);
     let _ = VTABLES.set(build_vtables(base));
     let _ = CLOCK.set(std::time::Instant::now());
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        KeybindSectionKind, SlotStep, is_device_view_key, is_kbm_key, is_pad_key, keybind_layout,
+    };
+
+    fn native_rows(layout: &super::KeybindLayout<'_>, switches: usize) -> usize {
+        layout
+            .visible
+            .iter()
+            .map(|section| {
+                section.choice_keys.len() + if section.kind == KeybindSectionKind::Features { switches } else { 0 }
+            })
+            .sum()
+    }
+
+    /// Registration order of the Intimacy choices, including the session-only selector.
+    fn intimacy_choice_keys() -> Vec<&'static str> {
+        vec![
+            "intimacy.pack",
+            "intimacy.device_view",
+            "intimacy.key_preset",
+            "intimacy.controller_swap",
+            "intimacy.pad_spend_time",
+            "intimacy.pad_send_home",
+            "intimacy.pad_quick_start",
+            "intimacy.pad_end_scene",
+            "intimacy.pad_open_modal",
+            "intimacy.pad_next_stage",
+            "intimacy.pad_prev_stage",
+            "intimacy.pad_speed_up",
+            "intimacy.pad_speed_down",
+            "intimacy.pad_cycle_camera",
+            "intimacy.pad_cycle_outfit",
+            "intimacy.pad_next_pack",
+            "intimacy.pad_move_mod",
+            "intimacy.key_spend_time",
+            "intimacy.key_send_home",
+            "intimacy.key_quick_start",
+            "intimacy.key_end_scene",
+            "intimacy.key_open_modal",
+            "intimacy.key_next_stage",
+            "intimacy.key_prev_stage",
+            "intimacy.key_speed_up",
+            "intimacy.key_speed_down",
+            "intimacy.key_cycle_camera",
+            "intimacy.key_cycle_outfit",
+            "intimacy.key_next_pack",
+            "intimacy.key_move_mod",
+            "intimacy.key_nudge_reset",
+            "intimacy.key_erect_up",
+            "intimacy.key_erect_down",
+        ]
+    }
+
+    #[test]
+    fn device_view_is_not_a_pad_or_keyboard_bind() {
+        assert!(is_device_view_key("intimacy.device_view"));
+        assert!(!is_pad_key("intimacy.device_view"));
+        assert!(!is_kbm_key("intimacy.device_view"));
+        // A selector key is excluded even if the rest of the name looks like a bind.
+        assert!(is_device_view_key("intimacy.key_binds.device_view"));
+        assert!(!is_kbm_key("intimacy.key_binds.device_view"));
+        assert!(is_device_view_key("intimacy.pad_binds.device_view"));
+        assert!(!is_pad_key("intimacy.pad_binds.device_view"));
+        assert!(is_kbm_key("intimacy.key_preset"));
+        assert!(is_pad_key("intimacy.controller_swap"));
+        assert!(is_pad_key("intimacy.pad_spend_time"));
+        assert!(!is_pad_key("intimacy.pack"));
+        assert!(!is_kbm_key("intimacy.pack"));
+    }
+
+    #[test]
+    fn intimacy_device_view_shows_one_keybind_block() {
+        let keys = intimacy_choice_keys();
+        let switches = 9;
+        let keyboard = keybind_layout(&keys, switches, 0);
+        let controller = keybind_layout(&keys, switches, 1);
+
+        // Same slots either way, so tabs registered after Intimacy keep their category ids.
+        assert_eq!(keyboard.steps, controller.steps);
+        assert!(keyboard.steps.iter().any(|step| matches!(step, SlotStep::Choice("intimacy.device_view"))));
+        assert_eq!(
+            keyboard.steps.iter().filter(|step| matches!(step, SlotStep::Choice("intimacy.device_view"))).count(),
+            1
+        );
+
+        assert_eq!(keyboard.visible.len(), 3);
+        assert_eq!(keyboard.visible[0].kind, KeybindSectionKind::Features);
+        assert_eq!(keyboard.visible[0].choice_keys, vec!["intimacy.pack"]);
+        assert_eq!(keyboard.visible[1].kind, KeybindSectionKind::Keybinds);
+        assert_eq!(keyboard.visible[1].choice_keys[0], "intimacy.key_preset");
+        assert_eq!(keyboard.visible[1].choice_keys.len(), 17);
+        assert!(keyboard.visible[1].choice_keys.iter().all(|key| is_kbm_key(key)));
+        // Last section sorts to the top: the selector, then KEYBINDS, then features.
+        assert_eq!(keyboard.visible[2].kind, KeybindSectionKind::ShowKeybinds);
+        assert_eq!(keyboard.visible[2].choice_keys, vec!["intimacy.device_view"]);
+        assert!(keyboard.steps.iter().any(|step| matches!(step, SlotStep::Title(KeybindSectionKind::ShowKeybinds))));
+        assert!(keyboard.steps.iter().any(|step| matches!(step, SlotStep::Title(KeybindSectionKind::Keybinds))));
+        // 1 selector + 17 keyboard + 10 features.
+        assert_eq!(native_rows(&keyboard, switches), 28);
+
+        assert_eq!(controller.visible.len(), 3);
+        assert_eq!(controller.visible[0].kind, KeybindSectionKind::Features);
+        assert_eq!(controller.visible[1].kind, KeybindSectionKind::Keybinds);
+        assert_eq!(controller.visible[1].choice_keys[0], "intimacy.controller_swap");
+        assert_eq!(controller.visible[1].choice_keys.len(), 14);
+        assert!(controller.visible[1].choice_keys.iter().all(|key| is_pad_key(key)));
+        assert_eq!(controller.visible[2].kind, KeybindSectionKind::ShowKeybinds);
+        assert_eq!(controller.visible[2].choice_keys, vec!["intimacy.device_view"]);
+        // 1 selector + 14 controller + 10 features.
+        assert_eq!(native_rows(&controller, switches), 25);
+    }
+
+    #[test]
+    fn without_device_view_both_keybind_sections_stay() {
+        let keys: Vec<&str> = intimacy_choice_keys()
+            .into_iter()
+            .filter(|key| !is_device_view_key(key))
+            .collect();
+        let layout = keybind_layout(&keys, 9, 0);
+        assert_eq!(layout.visible.len(), 3);
+        assert_eq!(layout.visible[0].kind, KeybindSectionKind::Features);
+        assert_eq!(layout.visible[1].kind, KeybindSectionKind::Controller);
+        assert_eq!(layout.visible[2].kind, KeybindSectionKind::Keyboard);
+        assert_eq!(layout.visible[1].choice_keys.len(), 14);
+        assert_eq!(layout.visible[2].choice_keys.len(), 17);
+        assert_eq!(native_rows(&layout, 9), 41);
+        assert!(layout.visible.iter().all(|section| section.choice_keys.iter().all(|key| !is_device_view_key(key))));
+    }
 }

@@ -88,6 +88,17 @@ static SCENE_TOASTS: AtomicBool = AtomicBool::new(true);
 static PACKS: OnceLock<Mutex<Vec<AnimPack>>> = OnceLock::new();
 static SELECTED_PACK: AtomicUsize = AtomicUsize::new(0);
 static SELECTED_STAGE: AtomicUsize = AtomicUsize::new(0);
+/// Which keybind block the Intimacy pause menu is showing.
+/// `0` = Keyboard & Mouse, `1` = Controller. Session-only: not written to mods.ini or intimacy-keys.ini.
+static DEVICE_VIEW: AtomicUsize = AtomicUsize::new(0);
+
+fn device_view_get() -> usize {
+    DEVICE_VIEW.load(Ordering::Relaxed).min(1)
+}
+
+fn device_view_set(index: usize) {
+    DEVICE_VIEW.store(index.min(1), Ordering::Relaxed);
+}
 static LAST_TICK_MS: AtomicU64 = AtomicU64::new(0);
 static LAST_REFRESH_MS: AtomicU64 = AtomicU64::new(0);
 static DIAG_FOLLOWUP_AT_MS: AtomicU64 = AtomicU64::new(0);
@@ -1968,6 +1979,15 @@ fn register_switches() {
     });
     register_choice(Choice {
         group: "Intimacy",
+        key: "intimacy.device_view",
+        label: "Show Keybinds",
+        help: "Shows only keyboard & mouse binds or only controller binds. Does not change presets or intimacy-keys.ini.",
+        values: || vec!["Keyboard & Mouse".to_owned(), "Controller".to_owned()],
+        get: device_view_get,
+        set: device_view_set,
+    });
+    register_choice(Choice {
+        group: "Intimacy",
         key: "intimacy.key_preset",
         label: "KB+M Preset",
         help: "Switch all VISF keyboard & mouse binds at once (Default Full KB, TKL/60% without Numpad, VODKA-Safe without F7/F10, or Custom in intimacy-keys.ini / BBC Mod Manager).",
@@ -2768,6 +2788,24 @@ mod anchor_filter_tests {
         assert_eq!(step_stage_across_packs(&multi, 0, 0, None, -1), Some((3, 11, 3, 3)));
         // Single matching couch pack wraps within itself
         assert_eq!(step_stage_across_packs(&multi, 2, 9, Some("couch"), 1), Some((2, 0, 1, 1)));
+    }
+}
+
+#[cfg(test)]
+mod device_view_tests {
+    use super::{device_view_get, device_view_set, DEVICE_VIEW};
+    use std::sync::atomic::Ordering;
+
+    #[test]
+    fn device_view_clamps_to_keyboard_or_controller() {
+        DEVICE_VIEW.store(0, Ordering::Relaxed);
+        assert_eq!(device_view_get(), 0);
+        device_view_set(1);
+        assert_eq!(device_view_get(), 1);
+        device_view_set(4);
+        assert_eq!(device_view_get(), 1);
+        device_view_set(0);
+        assert_eq!(device_view_get(), 0);
     }
 }
 
