@@ -25,7 +25,12 @@ const REACH: usize = 0x6000_0000;
 struct InstalledDetour {
     target: usize,
     orig_bytes: Vec<u8>,
-    relay: usize,
+    /// Address of the 8-byte absolute hook pointer cell in the active jump stub
+    /// (`relay + 6` for near `FF 25` relays, `target + 6` for in-place `FF 25`,
+    /// or `target + 2` for in-place `48 B8 <imm64> FF E0`).
+    hook_ptr_addr: usize,
+    flush_addr: usize,
+    flush_len: usize,
     current_hook: usize,
 }
 
@@ -57,45 +62,64 @@ fn is_committed_exec(addr: usize, len: usize) -> bool {
     mbi.State == MEM_COMMIT && (mbi.Protect & EXEC_MASK) != 0 && region_end >= end
 }
 
-/// Checks whether `target` already begins with an external `E9 rel32` detour placed by the host
-/// runner (such as LarpCity v1.4+'s `larp_loader::detour` on `0x0375_D280`):
-/// - `target[0] == 0xE9`, targeting committed executable `prev_relay`,
-/// - `prev_relay[0..6] == FF 25 00 00 00 00` with an executable 64-bit target at `+6..+14`,
-/// - `prev_relay[14..19]` matches the non-RIP-relative prefix of `displaced[..5]`.
+enum ExternalDetour {
+    /// 5-byte `E9 rel32` at `target` jumping to committed executable `prev_dest`
+    /// (covers `larp_loader::detour` relays, already-chained `FF 25` stubs, MinHook/Retours
+    /// trampolines, and `larp_loader::callhook` entry thunks).
+    Rel32 { prev_dest: usize },
+    /// 14-byte `FF 25 00 00 00 00 <u64>` absolute indirect jump at `target`.
+    AbsFf25 { prev_dest: usize },
+    /// 12-byte `48 B8 <u64> FF E0` (`mov rax, imm64; jmp rax`) at `target`.
+    AbsMovRaxJmp { prev_dest: usize },
+}
+
+/// Detects an already-installed external detour at `target` so `bbc_mods.dll` can chain cleanly
+/// ahead of it without mutating the host's own trampoline/relay page.
 ///
-/// Returns `Some(prev_relay)` when verified so we can chain cleanly ahead of the host hook
-/// without mutating the host's own relay page.
-unsafe fn verify_external_e9_relay(
-    target: usize,
-    displaced: &[u8],
-    rip_relative: &[usize],
-) -> Option<usize> {
-    let cur = unsafe { std::slice::from_raw_parts(target as *const u8, 5) };
-    if cur[0] != 0xE9 {
+/// Only called AFTER verifying `target` does not start with the unhooked `displaced` prologue.
+unsafe fn detect_external_detour(target: usize) -> Option<ExternalDetour> {
+    if !is_committed_exec(target, 5) {
         return None;
     }
-    let old_rel = i32::from_le_bytes([cur[1], cur[2], cur[3], cur[4]]);
-    let prev_relay = (target + 5).wrapping_add_signed(old_rel as isize);
-    if !is_committed_exec(prev_relay, JUMP_LEN + 5) {
-        return None;
-    }
-    let hdr = unsafe { std::slice::from_raw_parts(prev_relay as *const u8, JUMP_LEN + 5) };
-    if hdr[0..JUMP.len()] != JUMP {
-        return None;
-    }
-    let host_hook = u64::from_le_bytes(hdr[JUMP.len()..JUMP_LEN].try_into().ok()?) as usize;
-    if !is_committed_exec(host_hook, 1) {
-        return None;
-    }
-    for i in 0..5 {
-        if rip_relative.iter().any(|&at| i >= at && i < at + 4) {
-            continue;
-        }
-        if hdr[JUMP_LEN + i] != displaced[i] {
+    let cur5 = unsafe { std::slice::from_raw_parts(target as *const u8, 5) };
+    if cur5[0] == 0xE9 {
+        let old_rel = i32::from_le_bytes([cur5[1], cur5[2], cur5[3], cur5[4]]);
+        let prev_dest = (target + 5).wrapping_add_signed(old_rel as isize);
+        if prev_dest == target || !is_committed_exec(prev_dest, 1) {
             return None;
         }
+        // Extra sanity check when `prev_dest` is itself a `FF 25 00 00 00 00 <u64>` relay:
+        // make sure the indirect target inside the relay is also committed executable.
+        if is_committed_exec(prev_dest, JUMP_LEN) {
+            let hdr = unsafe { std::slice::from_raw_parts(prev_dest as *const u8, JUMP_LEN) };
+            if hdr[0..JUMP.len()] == JUMP {
+                let inner = u64::from_le_bytes(hdr[JUMP.len()..JUMP_LEN].try_into().ok()?) as usize;
+                if inner == prev_dest || !is_committed_exec(inner, 1) {
+                    return None;
+                }
+            }
+        }
+        return Some(ExternalDetour::Rel32 { prev_dest });
     }
-    Some(prev_relay)
+    if cur5[0] == 0xFF && cur5[1] == 0x25 && is_committed_exec(target, JUMP_LEN) {
+        let cur14 = unsafe { std::slice::from_raw_parts(target as *const u8, JUMP_LEN) };
+        if cur14[0..JUMP.len()] == JUMP {
+            let prev_dest = u64::from_le_bytes(cur14[JUMP.len()..JUMP_LEN].try_into().ok()?) as usize;
+            if prev_dest != target && is_committed_exec(prev_dest, 1) {
+                return Some(ExternalDetour::AbsFf25 { prev_dest });
+            }
+        }
+    }
+    if cur5[0] == 0x48 && cur5[1] == 0xB8 && is_committed_exec(target, 12) {
+        let cur12 = unsafe { std::slice::from_raw_parts(target as *const u8, 12) };
+        if cur12[10] == 0xFF && cur12[11] == 0xE0 {
+            let prev_dest = u64::from_le_bytes(cur12[2..10].try_into().ok()?) as usize;
+            if prev_dest != target && is_committed_exec(prev_dest, 1) {
+                return Some(ExternalDetour::AbsMovRaxJmp { prev_dest });
+            }
+        }
+    }
+    None
 }
 
 fn alloc_near(target: usize) -> Result<usize, String> {
@@ -144,8 +168,8 @@ pub unsafe fn detour(
     }
 
     // Support chaining multiple mods / plugins on the same target address: if another mod already
-    // detoured `target` with matching original bytes, redirect the existing relay's jump target
-    // (`relay + 6`) to the new `hook` and hand the previous hook back in `original`.
+    // detoured `target` with matching original bytes, redirect the existing stub's hook pointer
+    // (`hook_ptr_addr`) to the new `hook` and hand the previous hook back in `original`.
     let mut detours = DETOURS.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(existing) = detours.iter_mut().find(|d| d.target == target) {
         let min_len = existing.orig_bytes.len().min(len);
@@ -153,7 +177,7 @@ pub unsafe fn detour(
             return Err(format!("chained detour bytes differ at {target:#x}"));
         }
         let prev_hook = existing.current_hook;
-        let ptr_addr = existing.relay + JUMP.len();
+        let ptr_addr = existing.hook_ptr_addr;
         unsafe {
             let mut old = 0u32;
             if VirtualProtect(ptr_addr as *const _, 8, PAGE_EXECUTE_READWRITE, &mut old) == 0 {
@@ -161,68 +185,115 @@ pub unsafe fn detour(
             }
             std::ptr::copy_nonoverlapping((hook as u64).to_le_bytes().as_ptr(), ptr_addr as *mut u8, 8);
             VirtualProtect(ptr_addr as *const _, 8, old, &mut old);
-            FlushInstructionCache(GetCurrentProcess(), existing.relay as *const _, JUMP_LEN);
+            FlushInstructionCache(GetCurrentProcess(), existing.flush_addr as *const _, existing.flush_len);
         }
         existing.current_hook = hook;
         original.store(prev_hook, Ordering::Release);
         return Ok(());
     }
 
-    // Support chaining cleanly onto an external host detour already placed at `target` (e.g.,
-    // LarpCity v1.4+'s `larp_loader::detour` on `0x0375_D280` for its native "Settings PC" label):
-    // allocate our own near `FF 25` relay, hand the host's relay back in `original`, retarget
-    // `target`'s 4-byte `E9` displacement to our relay, and register `target` in `DETOURS` so
-    // further plugins (`bbc_sdk_detour` / `vi_body`) chain cleanly on top too.
-    if let Some(prev_relay) = unsafe { verify_external_e9_relay(target, displaced, rip_relative) } {
-        let mut pages = PAGES.lock().unwrap_or_else(|e| e.into_inner());
-        let serves = |&(page, used): &(usize, usize)| page.abs_diff(target) <= REACH && used + SLOT <= PAGE;
-        let index = match pages.iter().position(serves) {
-            Some(i) => i,
-            None => {
-                let page = alloc_near(target)?;
-                pages.push((page, 0));
-                pages.len() - 1
-            }
-        };
-        let (page, used) = pages[index];
-        let relay = page + used;
-        let new_rel = i32::try_from(relay as i64 - (target + 5) as i64)
-            .map_err(|_| format!("chained relay {relay:#x} out of rel32 reach"))?;
-
-        let mut stub = [0u8; JUMP_LEN];
-        stub[0..JUMP.len()].copy_from_slice(&JUMP);
-        stub[JUMP.len()..JUMP_LEN].copy_from_slice(&(hook as u64).to_le_bytes());
-
-        unsafe {
-            let mut old = 0u32;
-            if VirtualProtect(page as *const _, PAGE, PAGE_EXECUTE_READWRITE, &mut old) == 0 {
-                return Err(format!("VirtualProtect(chain relay {page:#x}) failed"));
-            }
-            std::ptr::copy_nonoverlapping(stub.as_ptr(), relay as *mut u8, stub.len());
-            VirtualProtect(page as *const _, PAGE, PAGE_EXECUTE_READ, &mut old);
-            FlushInstructionCache(GetCurrentProcess(), relay as *const _, stub.len());
-            pages[index].1 = used + SLOT;
-
-            original.store(prev_relay, Ordering::Release);
-
-            if VirtualProtect(target as *const _, 5, PAGE_EXECUTE_READWRITE, &mut old) == 0 {
-                return Err(format!("VirtualProtect(chain E9 target {target:#x}) failed"));
-            }
-            std::ptr::copy_nonoverlapping(new_rel.to_le_bytes().as_ptr(), (target + 1) as *mut u8, 4);
-            VirtualProtect(target as *const _, 5, old, &mut old);
-            FlushInstructionCache(GetCurrentProcess(), target as *const _, 5);
-        }
-        detours.push(InstalledDetour {
-            target,
-            orig_bytes: displaced.to_vec(),
-            relay,
-            current_hook: hook,
-        });
-        return Ok(());
-    }
-
+    // If `target` no longer holds the unhooked `displaced` bytes, check whether an external host
+    // or earlier loader already installed a standard detour (`E9 rel32`, `FF 25 00 00 00 00 <u64>`,
+    // or `48 B8 <u64> FF E0`) and chain cleanly ahead of it without touching its own trampoline.
     if unsafe { std::slice::from_raw_parts(target as *const u8, len) } != displaced {
-        return Err(format!("entry bytes differ at {target:#x}"));
+        match unsafe { detect_external_detour(target) } {
+            Some(ExternalDetour::Rel32 { prev_dest }) => {
+                let mut pages = PAGES.lock().unwrap_or_else(|e| e.into_inner());
+                let serves = |&(page, used): &(usize, usize)| {
+                    page.abs_diff(target) <= REACH && used + SLOT <= PAGE
+                };
+                let index = match pages.iter().position(serves) {
+                    Some(i) => i,
+                    None => {
+                        let page = alloc_near(target)?;
+                        pages.push((page, 0));
+                        pages.len() - 1
+                    }
+                };
+                let (page, used) = pages[index];
+                let relay = page + used;
+                let new_rel = i32::try_from(relay as i64 - (target + 5) as i64)
+                    .map_err(|_| format!("chained relay {relay:#x} out of rel32 reach"))?;
+
+                let mut stub = [0u8; JUMP_LEN];
+                stub[0..JUMP.len()].copy_from_slice(&JUMP);
+                stub[JUMP.len()..JUMP_LEN].copy_from_slice(&(hook as u64).to_le_bytes());
+
+                unsafe {
+                    let mut old = 0u32;
+                    if VirtualProtect(page as *const _, PAGE, PAGE_EXECUTE_READWRITE, &mut old) == 0 {
+                        return Err(format!("VirtualProtect(chain relay {page:#x}) failed"));
+                    }
+                    std::ptr::copy_nonoverlapping(stub.as_ptr(), relay as *mut u8, stub.len());
+                    VirtualProtect(page as *const _, PAGE, PAGE_EXECUTE_READ, &mut old);
+                    FlushInstructionCache(GetCurrentProcess(), relay as *const _, stub.len());
+                    pages[index].1 = used + SLOT;
+
+                    original.store(prev_dest, Ordering::Release);
+
+                    if VirtualProtect(target as *const _, 5, PAGE_EXECUTE_READWRITE, &mut old) == 0 {
+                        return Err(format!("VirtualProtect(chain E9 target {target:#x}) failed"));
+                    }
+                    std::ptr::copy_nonoverlapping(new_rel.to_le_bytes().as_ptr(), (target + 1) as *mut u8, 4);
+                    VirtualProtect(target as *const _, 5, old, &mut old);
+                    FlushInstructionCache(GetCurrentProcess(), target as *const _, 5);
+                }
+                detours.push(InstalledDetour {
+                    target,
+                    orig_bytes: displaced.to_vec(),
+                    hook_ptr_addr: relay + JUMP.len(),
+                    flush_addr: relay,
+                    flush_len: JUMP_LEN,
+                    current_hook: hook,
+                });
+                return Ok(());
+            }
+            Some(ExternalDetour::AbsFf25 { prev_dest }) => {
+                let ptr_addr = target + JUMP.len();
+                unsafe {
+                    original.store(prev_dest, Ordering::Release);
+                    let mut old = 0u32;
+                    if VirtualProtect(ptr_addr as *const _, 8, PAGE_EXECUTE_READWRITE, &mut old) == 0 {
+                        return Err(format!("VirtualProtect(chain FF25 target {ptr_addr:#x}) failed"));
+                    }
+                    std::ptr::copy_nonoverlapping((hook as u64).to_le_bytes().as_ptr(), ptr_addr as *mut u8, 8);
+                    VirtualProtect(ptr_addr as *const _, 8, old, &mut old);
+                    FlushInstructionCache(GetCurrentProcess(), target as *const _, JUMP_LEN);
+                }
+                detours.push(InstalledDetour {
+                    target,
+                    orig_bytes: displaced.to_vec(),
+                    hook_ptr_addr: ptr_addr,
+                    flush_addr: target,
+                    flush_len: JUMP_LEN,
+                    current_hook: hook,
+                });
+                return Ok(());
+            }
+            Some(ExternalDetour::AbsMovRaxJmp { prev_dest }) => {
+                let ptr_addr = target + 2;
+                unsafe {
+                    original.store(prev_dest, Ordering::Release);
+                    let mut old = 0u32;
+                    if VirtualProtect(ptr_addr as *const _, 8, PAGE_EXECUTE_READWRITE, &mut old) == 0 {
+                        return Err(format!("VirtualProtect(chain MOVRAX target {ptr_addr:#x}) failed"));
+                    }
+                    std::ptr::copy_nonoverlapping((hook as u64).to_le_bytes().as_ptr(), ptr_addr as *mut u8, 8);
+                    VirtualProtect(ptr_addr as *const _, 8, old, &mut old);
+                    FlushInstructionCache(GetCurrentProcess(), target as *const _, 12);
+                }
+                detours.push(InstalledDetour {
+                    target,
+                    orig_bytes: displaced.to_vec(),
+                    hook_ptr_addr: ptr_addr,
+                    flush_addr: target,
+                    flush_len: 12,
+                    current_hook: hook,
+                });
+                return Ok(());
+            }
+            None => return Err(format!("entry bytes differ at {target:#x}")),
+        }
     }
 
     let mut pages = PAGES.lock().unwrap_or_else(|e| e.into_inner());
@@ -280,7 +351,9 @@ pub unsafe fn detour(
     detours.push(InstalledDetour {
         target,
         orig_bytes: displaced.to_vec(),
-        relay,
+        hook_ptr_addr: relay + JUMP.len(),
+        flush_addr: relay,
+        flush_len: JUMP_LEN,
         current_hook: hook,
     });
     Ok(())
@@ -470,6 +543,86 @@ mod tests {
             assert_eq!(f(2), 23);
         }
         assert_eq!(EXT_TRACE.load(Ordering::Relaxed), 321);
+    }
+
+    static FF25_HOST_ORIG: AtomicUsize = AtomicUsize::new(0);
+    static FF25_MOD_A_ORIG: AtomicUsize = AtomicUsize::new(0);
+    static FF25_MOD_B_ORIG: AtomicUsize = AtomicUsize::new(0);
+
+    unsafe extern "win64" fn ff25_host_hook(x: i32) -> i32 {
+        let orig: unsafe extern "win64" fn(i32) -> i32 =
+            unsafe { std::mem::transmute(FF25_HOST_ORIG.load(Ordering::Acquire)) };
+        unsafe { orig(x + 10) }
+    }
+
+    unsafe extern "win64" fn ff25_mod_a_hook(x: i32) -> i32 {
+        let orig: unsafe extern "win64" fn(i32) -> i32 =
+            unsafe { std::mem::transmute(FF25_MOD_A_ORIG.load(Ordering::Acquire)) };
+        unsafe { orig(x + 2) }
+    }
+
+    unsafe extern "win64" fn ff25_mod_b_hook(x: i32) -> i32 {
+        let orig: unsafe extern "win64" fn(i32) -> i32 =
+            unsafe { std::mem::transmute(FF25_MOD_B_ORIG.load(Ordering::Acquire)) };
+        unsafe { orig(x * 3) }
+    }
+
+    #[test]
+    fn chains_cleanly_onto_external_ff25_and_movrax_detours() {
+        // Original function: `lea eax, [rcx + 5]; 11x nop; ret` (15 bytes).
+        let orig_code: [u8; 15] = [
+            0x8D, 0x41, 0x05, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0xC3,
+        ];
+        let page = unsafe {
+            VirtualAlloc(std::ptr::null(), PAGE, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE)
+        };
+        assert!(!page.is_null());
+        unsafe {
+            // Host trampoline for original code at +0x300.
+            let orig_tramp = page as usize + 0x300;
+            std::ptr::copy_nonoverlapping(orig_code.as_ptr(), orig_tramp as *mut u8, orig_code.len());
+            FF25_HOST_ORIG.store(orig_tramp, Ordering::Release);
+
+            // 1) Direct 14-byte `FF 25 00 00 00 00 <u64>` at +0x000.
+            let t_ff25 = page as usize;
+            let mut stub14 = [0u8; 14];
+            stub14[0..6].copy_from_slice(&JUMP);
+            stub14[6..14].copy_from_slice(&(ff25_host_hook as *const () as u64).to_le_bytes());
+            std::ptr::copy_nonoverlapping(stub14.as_ptr(), t_ff25 as *mut u8, stub14.len());
+            FlushInstructionCache(GetCurrentProcess(), page, PAGE);
+
+            detour(t_ff25, &orig_code[..12], &[], ff25_mod_a_hook as *const () as usize, &FF25_MOD_A_ORIG)
+                .expect("should chain onto external 14-byte FF25 jump");
+            detour(t_ff25, &orig_code[..12], &[], ff25_mod_b_hook as *const () as usize, &FF25_MOD_B_ORIG)
+                .expect("should chain second mod onto external FF25 jump");
+            let f1: unsafe extern "win64" fn(i32) -> i32 = std::mem::transmute(t_ff25);
+            // f1(2): mod_b(2)->6 -> mod_a(6)->8 -> host(8)->18 -> orig(18)=23
+            assert_eq!(f1(2), 23);
+
+            // 2) Direct 12-byte `48 B8 <u64> FF E0` at +0x100.
+            let t_mov = page as usize + 0x100;
+            let mut stub12 = [0u8; 12];
+            stub12[0] = 0x48;
+            stub12[1] = 0xB8;
+            stub12[2..10].copy_from_slice(&(ff25_host_hook as *const () as u64).to_le_bytes());
+            stub12[10] = 0xFF;
+            stub12[11] = 0xE0;
+            std::ptr::copy_nonoverlapping(stub12.as_ptr(), t_mov as *mut u8, stub12.len());
+            FlushInstructionCache(GetCurrentProcess(), page, PAGE);
+
+            detour(t_mov, &orig_code[..12], &[], ff25_mod_a_hook as *const () as usize, &FF25_MOD_A_ORIG)
+                .expect("should chain onto external 12-byte mov rax; jmp rax");
+            detour(t_mov, &orig_code[..12], &[], ff25_mod_b_hook as *const () as usize, &FF25_MOD_B_ORIG)
+                .expect("should chain second mod onto external mov rax; jmp rax");
+            let f2: unsafe extern "win64" fn(i32) -> i32 = std::mem::transmute(t_mov);
+            assert_eq!(f2(4), 29); // ((4*3)+2)+10+5 = 29
+
+            // 3) Garbage non-detour bytes at +0x200 must still be rejected.
+            let t_bad = page as usize + 0x200;
+            let bad = [0x55u8; 12];
+            std::ptr::copy_nonoverlapping(bad.as_ptr(), t_bad as *mut u8, bad.len());
+            assert!(detour(t_bad, &orig_code[..12], &[], ff25_mod_a_hook as *const () as usize, &FF25_MOD_A_ORIG).is_err());
+        }
     }
 
     #[test]

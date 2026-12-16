@@ -37,13 +37,15 @@ const RVA_BIND_CATEGORIES: usize = 0x0038_AB60;
 const HASH_SETTINGS_SCREEN_TITLE: u32 = 0x7021_D371;
 const BINDING_CATEGORIES_KEY: u32 = 0xB565_DA65;
 
-// Our text hashes: `0xBEBE_0000 | slot` (slot = hash & 0x7FF; bit 0x800 flips to make the
+// Our text hashes: `0xBEBD_0000 | slot` (slot = hash & 0x7FF; bit 0x800 flips to make the
 // screen fetch a changed text again). Slot 0x07 is the sidebar label (`pause_entries`).
+// Kept disjoint from `0xBEBE_xxxx` so hosts using `0xBEBE_xxxx` for native PC Settings tabs
+// never collide with Mod Settings.
 const HASH_PREFIX_MASK: u32 = 0xFFFF_F000;
-const HASH_PREFIX: u32 = 0xBEBE_0000;
+const HASH_PREFIX: u32 = 0xBEBD_0000;
 const HASH_GEN_BIT: u32 = 0x0800;
 const HASH_SLOT_MASK: u32 = 0x07FF;
-const HASH_TITLE_MODS: u32 = 0xBEBE_0009;
+const HASH_TITLE_MODS: u32 = 0xBEBD_0009;
 const FIRST_DYNAMIC_SLOT: u32 = 0x0010;
 
 /// Our row items (trailing metadata `kind`).
@@ -99,7 +101,7 @@ fn take_pending() -> u32 {
     if screen != SCREEN_NONE && now_ms().saturating_sub(at) <= 3_000 { screen } else { SCREEN_NONE }
 }
 
-/// Our labels for `the text lookup` (called by `pause_entries`'s hook): every `0xBEBE_0xxx` hash
+/// Our labels for `the text lookup` (called by `pause_entries`'s hook): every `0xBEBD_0xxx` hash
 /// but the sidebar label, and the Settings screen's title while ours is shown.
 pub(crate) fn text_for(hash: u32) -> Option<*const c_char> {
     if (hash & HASH_PREFIX_MASK) == HASH_PREFIX {
@@ -572,7 +574,7 @@ const HASH_SLIDER_MAX: u32 = 0x2463_6400; // (+0x70)
 const HASH_SLIDER_VAL_MINUS_MIN: u32 = 0x3DBC_F2F4; // (+0x78)
 const HASH_SLIDER_MAX_MINUS_MIN: u32 = 0x3790_F4F2; // (+0x7C)
 
-// Custom GXT hash namespace (`0xBEBE_0000..=0xBEBE_0FFF`).
+// Custom GXT hash namespace (`0xBEBD_0000..=0xBEBD_0FFF`).
 // Bit 11 (`0x0800`) is the generation toggle bit: flipping it forces the UI renderer to re-fetch the
 // freshly updated string for the same underlying slot (`hash & 0x07FF`).
 const TEXT_SLOTS: usize = 2048;

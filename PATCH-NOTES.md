@@ -1,3 +1,18 @@
+## BBC Mods v0.7.37 + BBC Mod Manager v0.3.37 — Patch Notes
+
+### Mod Settings v0.2.3 (`xinput1_4.dll` + `bbc_mods.dll`) — **LARP v1.4+ & Native PC Settings Pause Menu Coexistence Fix**
+- **Full Pause Menu & Settings Screen Coexistence (`Settings`, `Settings PC`, and `Mod Settings`):**
+  - Generalized external detour chaining in `bbc_mods.dll` so BBC cleanly chains ahead of **any** committed-executable host or plugin detour (`E9 rel32` relays/trampolines/`callhook` thunks, 14-byte `FF 25 00 00 00 00 <u64>`, and 12-byte `48 B8 <u64> FF E0`) across **all 4** pause/settings detours (`CText::Get` `0x0375_D280`, `PopulateCategories` `0x023A_5590`, `PopulateCategorySettings` `0x0239_D470`, `OnUpdate` `0x023A_5BF0`) and **all 4** pause/settings vtable slots (`0x062F_6DA8`, `0x062F_6DB0`, `0x0658_E8D0`, `0x061B_3240`).
+  - Tightened the legacy compiled-in mod guard in `xinput1_4.dll` and `self_bootstrap.rs` to require all 4 legacy BBC markers simultaneously (`0x023A_5590` + the 3 BBC vtable slots), so LARP builds that hook `0x023A_5590` for native PC Settings tabs no longer false-skip BBC Mods.
+  - Moved BBC Mods' native Settings GXT hash namespace from `0xBEBE_xxxx` to **`0xBEBD_xxxx`** to guarantee zero hash collision with hosts using `0xBEBE_xxxx` for native PC Settings tabs.
+  - Detects LarpCity v1.4+'s native **`Settings PC`** (`0x5386_0577`) sidebar entry and places **`Mod Settings`** cleanly right below it (`Settings` → `Settings PC` → `Mod Settings`).
+  - Verified live onscreen on **LarpCity `v1.4-rc.1` (`5bbbfdb6`)** with all Mod Settings tabs opening cleanly alongside `Settings` and `Settings PC`.
+
+### BBC Mod Manager v0.3.37
+- Updated built-in catalog for **Mod Settings v0.2.3** (`v0.7.37`).
+
+---
+
 ## BBC Mods v0.7.36 + BBC Mod Manager v0.3.36 — Patch Notes
 
 ### Chainsaw Weapon (WIP) v0.1.5 (`mods/chainsaw.dll` — DualSense Support, Adaptive Triggers & USB HD Haptics, PR #38 by @Bd105)

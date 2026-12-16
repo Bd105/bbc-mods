@@ -1,5 +1,5 @@
 {
-  "version": "0.7.36",
+  "version": "0.7.37",
   "base": "LARP & VODKA (Universal)",
   "package": null,
   "previous": [],
@@ -7,7 +7,7 @@
     {
       "id": "mod-settings",
       "name": "Mod Settings",
-      "version": "0.2.2",
+      "version": "0.2.3",
       "tag": "MENU",
       "always_on": true,
       "description": "A Mod Settings entry in the pause menu (ESC), directly below Settings. Every mod below gets its own tab there, so you can switch mods on and off while you play, with no restart. Whatever you pick here or in game is saved to mods.ini.",

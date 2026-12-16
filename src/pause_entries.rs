@@ -20,6 +20,15 @@ use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering}
 
 use crate::switches;
 
+// GTA 6 build 1.0.2.1 `mainCRTStartup` signature (verified before accepting chained host hooks).
+const TITLE_ENTRY_RVA: usize = 0x056A_1EC8;
+const TITLE_ENTRY_BYTES: [u8; 14] = [
+    0x48, 0x83, 0xEC, 0x28,
+    0xE8, 0x0B, 0x00, 0x00, 0x00,
+    0x48, 0x83, 0xC4, 0x28,
+    0xE9,
+];
+
 // `the text lookup` (labels of our entries). First 12 bytes, 0 RIP-relative.
 const RVA_TEXT_LOOKUP: usize = 0x0375_D280;
 const PROLOGUE_TEXT_LOOKUP: &[u8] = &[0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x40, 0x45, 0x31, 0xC9, 0x31, 0xF6];
@@ -63,12 +72,15 @@ const VT_BUTTON_ACTION_BEH: usize = 0x061B_ED90;
 const PAUSE_LANDING_PAGE_KEY: u32 = 0xEC21_20BE;
 const SIDEBAR_STACK_PANEL_ID: u32 = 0x2482_E34C;
 const HASH_SETTINGS_LABEL: u32 = 0x2226_FB22;
+/// LarpCity v1.4+ native `"Settings PC"` pause-menu entry (`LARP_PAUSE_SETTINGS`).
+const HASH_LARP_SETTINGS_LABEL: u32 = 0x5386_0577;
 const APP_HASH_SETTINGS_MENU: u32 = 0x7241_7E17;
 
 // Our label (served by `the text lookup` hook) and our launch id (stamped into the clone's own
-// launch data; never a real app's id).
-const HASH_MODS: u32 = 0xBEBE_0007;
-const APP_MODS: u32 = 0xBEBE_00A2;
+// launch data; never a real app's id). Uses `0xBEBD_xxxx` so it never collides with hosts that
+// use `0xBEBE_xxxx` for native PC Settings tabs.
+const HASH_MODS: u32 = 0xBEBD_0007;
+const APP_MODS: u32 = 0xBEBD_00A2;
 
 /// The entries, top to bottom, directly below Settings: (label, launch id).
 const ENTRIES: [(u32, u32); 1] = [(HASH_MODS, APP_MODS)];
@@ -797,6 +809,19 @@ unsafe fn inject_entries(base: usize) -> bool {
     store_behaviours(&SETTINGS_BEHS, &settings_behs);
     BUTTONS[0].store(0, Ordering::Release);
     let mut slot = settings_idx + 1;
+    // If LarpCity v1.4+ inserted its native "Settings PC" entry directly below stock Settings,
+    // place "Mod Settings" cleanly right after "Settings PC" (`Settings` -> `Settings PC` -> `Mod Settings`).
+    if (slot as usize) < (count as usize) {
+        let next_child = unsafe { *children.add(slot as usize) };
+        if !next_child.is_null() && unsafe { *(next_child as *const usize) } == base + VT_SIDEBAR_BUTTON {
+            let next_text = unsafe { find_button_uitext(base, next_child, 0) };
+            if !next_text.is_null()
+                && unsafe { *((next_text as usize + 0x198) as *const u32) } == HASH_LARP_SETTINGS_LABEL
+            {
+                slot += 1;
+            }
+        }
+    }
     let mut added = 0u32;
     let mut counts = [0usize; 1];
     for (k, (hash, app)) in ENTRIES.iter().enumerate() {
@@ -1097,54 +1122,73 @@ unsafe extern "system" fn hook_launch_node_exec(node: *mut c_void, a1: usize, a2
     unsafe { orig(node, a1, a2, a3) }
 }
 
-/// Returns `true` if `target` already begins with a 5-byte `E9 rel32` detour pointing to a
-/// committed executable `FF 25 00 00 00 00 <exec_hook>` relay whose saved displaced prologue at
-/// `relay + 14` matches `PROLOGUE_TEXT_LOOKUP[..5]` (as installed by LarpCity v1.4+ for its
-/// native "Settings PC" pause menu label).
-fn is_verified_e9_text_lookup_relay(target: usize) -> bool {
+fn is_committed_exec(addr: usize, len: usize) -> bool {
     use windows_sys::Win32::System::Memory::{
         MEM_COMMIT, MEMORY_BASIC_INFORMATION, PAGE_EXECUTE, PAGE_EXECUTE_READ,
         PAGE_EXECUTE_READWRITE, PAGE_EXECUTE_WRITECOPY, VirtualQuery,
     };
     const EXEC_MASK: u32 =
         PAGE_EXECUTE | PAGE_EXECUTE_READ | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY;
-    let is_exec = |addr: usize, len: usize| -> bool {
-        let Some(end) = addr.checked_add(len) else {
-            return false;
-        };
-        if addr < 0x10000 {
-            return false;
-        }
-        let mut mbi = std::mem::MaybeUninit::<MEMORY_BASIC_INFORMATION>::zeroed();
-        let got = unsafe {
-            VirtualQuery(
-                addr as *const c_void,
-                mbi.as_mut_ptr(),
-                std::mem::size_of::<MEMORY_BASIC_INFORMATION>(),
-            )
-        };
-        if got == 0 {
-            return false;
-        }
-        let mbi = unsafe { mbi.assume_init() };
-        let region_end = (mbi.BaseAddress as usize).saturating_add(mbi.RegionSize);
-        mbi.State == MEM_COMMIT && (mbi.Protect & EXEC_MASK) != 0 && region_end >= end
+    let Some(end) = addr.checked_add(len) else {
+        return false;
     };
-    let cur = unsafe { std::slice::from_raw_parts(target as *const u8, 5) };
-    if cur[0] != 0xE9 {
+    if addr < 0x10000 {
         return false;
     }
-    let rel = i32::from_le_bytes([cur[1], cur[2], cur[3], cur[4]]);
-    let relay = (target + 5).wrapping_add_signed(rel as isize);
-    if !is_exec(relay, 14 + 5) {
+    let mut mbi = std::mem::MaybeUninit::<MEMORY_BASIC_INFORMATION>::zeroed();
+    let got = unsafe {
+        VirtualQuery(
+            addr as *const c_void,
+            mbi.as_mut_ptr(),
+            std::mem::size_of::<MEMORY_BASIC_INFORMATION>(),
+        )
+    };
+    if got == 0 {
         return false;
     }
-    let hdr = unsafe { std::slice::from_raw_parts(relay as *const u8, 14 + 5) };
-    if hdr[0..6] != [0xFF, 0x25, 0, 0, 0, 0] {
+    let mbi = unsafe { mbi.assume_init() };
+    let region_end = (mbi.BaseAddress as usize).saturating_add(mbi.RegionSize);
+    mbi.State == MEM_COMMIT && (mbi.Protect & EXEC_MASK) != 0 && region_end >= end
+}
+
+/// Returns `true` if `target` already begins with a verified external detour placed by a host
+/// runner or earlier mod (`E9 rel32` to committed executable code, 14-byte `FF 25 00 00 00 00 <u64>`,
+/// or 12-byte `48 B8 <u64> FF E0`), so `larp_loader::detour` can chain cleanly ahead of it.
+fn has_verified_external_detour(target: usize) -> bool {
+    if !is_committed_exec(target, 5) {
         return false;
     }
-    let host_hook = u64::from_le_bytes(hdr[6..14].try_into().unwrap()) as usize;
-    is_exec(host_hook, 1) && hdr[14..19] == PROLOGUE_TEXT_LOOKUP[..5]
+    let cur5 = unsafe { std::slice::from_raw_parts(target as *const u8, 5) };
+    if cur5[0] == 0xE9 {
+        let rel = i32::from_le_bytes([cur5[1], cur5[2], cur5[3], cur5[4]]);
+        let dest = (target + 5).wrapping_add_signed(rel as isize);
+        if dest == target || !is_committed_exec(dest, 1) {
+            return false;
+        }
+        if is_committed_exec(dest, 14) {
+            let hdr = unsafe { std::slice::from_raw_parts(dest as *const u8, 14) };
+            if hdr[0..6] == [0xFF, 0x25, 0, 0, 0, 0] {
+                let inner = u64::from_le_bytes(hdr[6..14].try_into().unwrap()) as usize;
+                return inner != dest && is_committed_exec(inner, 1);
+            }
+        }
+        return true;
+    }
+    if cur5[0] == 0xFF && cur5[1] == 0x25 && is_committed_exec(target, 14) {
+        let cur14 = unsafe { std::slice::from_raw_parts(target as *const u8, 14) };
+        if cur14[0..6] == [0xFF, 0x25, 0, 0, 0, 0] {
+            let dest = u64::from_le_bytes(cur14[6..14].try_into().unwrap()) as usize;
+            return dest != target && is_committed_exec(dest, 1);
+        }
+    }
+    if cur5[0] == 0x48 && cur5[1] == 0xB8 && is_committed_exec(target, 12) {
+        let cur12 = unsafe { std::slice::from_raw_parts(target as *const u8, 12) };
+        if cur12[10] == 0xFF && cur12[11] == 0xE0 {
+            let dest = u64::from_le_bytes(cur12[2..10].try_into().unwrap()) as usize;
+            return dest != target && is_committed_exec(dest, 1);
+        }
+    }
+    false
 }
 
 /// Installs the pause-menu entries for the executable mapped at `base` (call once, after the
@@ -1154,74 +1198,106 @@ pub fn install(base: usize) {
     if std::env::var_os("BBC_PAUSE_ENTRIES").is_some_and(|v| v == "0") {
         return;
     }
+    // Verify we are mapped onto supported GTA 6 build 1.0.2.1 before accepting chained host hooks.
+    // SAFETY: `base` is the mapped title image; `TITLE_ENTRY_RVA` is restored before `bbc_mod_init`.
+    let title_entry = unsafe { std::slice::from_raw_parts((base + TITLE_ENTRY_RVA) as *const u8, TITLE_ENTRY_BYTES.len()) };
+    if title_entry != TITLE_ENTRY_BYTES {
+        tracing::warn!("pause entries: title entry bytes differ (unsupported executable); nothing installed");
+        return;
+    }
+
     // SAFETY: the executable is mapped at `base`; reading its code bytes.
-    let actual = unsafe { std::slice::from_raw_parts((base + RVA_TEXT_LOOKUP) as *const u8, PROLOGUE_TEXT_LOOKUP.len()) };
-    let text_chained = if actual == PROLOGUE_TEXT_LOOKUP {
+    let actual_text = unsafe { std::slice::from_raw_parts((base + RVA_TEXT_LOOKUP) as *const u8, PROLOGUE_TEXT_LOOKUP.len()) };
+    let text_chained = if actual_text == PROLOGUE_TEXT_LOOKUP {
         false
-    } else if is_verified_e9_text_lookup_relay(base + RVA_TEXT_LOOKUP) {
+    } else if has_verified_external_detour(base + RVA_TEXT_LOOKUP) {
         true
     } else {
-        tracing::warn!("pause entries: text lookup entry bytes differ (unsupported executable); nothing installed");
+        tracing::warn!(
+            bytes = format_args!("{:02x?}", &actual_text[..6]),
+            "pause entries: text lookup entry bytes differ (unsupported executable); nothing installed"
+        );
         return;
     };
+
     let slots: [(&str, u32, usize, usize, &AtomicUsize); 3] = [
         ("page enter", SLOT_PAGE_HOST_ENTER, EXP_PAGE_HOST_ENTER, hook_page_enter as *const () as usize, &ORIG_PAGE_HOST_ENTER),
         ("page exit", SLOT_PAGE_HOST_EXIT, EXP_PAGE_HOST_EXIT, hook_page_exit as *const () as usize, &ORIG_PAGE_HOST_EXIT),
         ("app launch", SLOT_LAUNCH_NODE_EXEC, EXP_LAUNCH_NODE_EXEC, hook_launch_node_exec as *const () as usize, &ORIG_LAUNCH_NODE_EXEC),
     ];
-    for (name, slot, expected, _, _) in slots {
+    let mut slot_prevs = [0usize; 3];
+    for (idx, &(name, slot, expected, _, _)) in slots.iter().enumerate() {
         // SAFETY: the slot lies inside the mapped executable.
         let v = unsafe { crate::host::read_slot(base + slot as usize) };
-        if v != base + expected {
-            tracing::warn!("pause entries: {name} slot holds {v:#x}, not the expected function; nothing installed");
+        if v != base + expected && !is_committed_exec(v, 1) {
+            tracing::warn!("pause entries: {name} slot holds non-executable {v:#x}; nothing installed");
             return;
         }
+        slot_prevs[idx] = v;
     }
+
     use crate::native_screen as ns;
     let screen_detours: [(&str, usize, &[u8], usize, &AtomicUsize); 3] = [
         ("settings tabs", ns::RVA_FILL_TABS, ns::PROLOGUE_FILL_TABS, ns::hook_fill_tabs as *const () as usize, &ns::ORIG_FILL_TABS),
         ("settings rows", ns::RVA_FILL_ROWS, ns::PROLOGUE_FILL_ROWS, ns::hook_fill_rows as *const () as usize, &ns::ORIG_FILL_ROWS),
         ("settings update", ns::RVA_SCREEN_UPDATE, ns::PROLOGUE_SCREEN_UPDATE, ns::hook_screen_update as *const () as usize, &ns::ORIG_SCREEN_UPDATE),
     ];
-    for (name, rva, expected, _, _) in screen_detours {
+    let mut screen_chained = [false; 3];
+    for (idx, &(name, rva, expected, _, _)) in screen_detours.iter().enumerate() {
         // SAFETY: the executable is mapped at `base`; reading its code bytes.
         let actual = unsafe { std::slice::from_raw_parts((base + rva) as *const u8, expected.len()) };
-        if actual != expected {
-            tracing::warn!("pause entries: {name} entry bytes differ; nothing installed");
+        if actual == expected {
+            screen_chained[idx] = false;
+        } else if has_verified_external_detour(base + rva) {
+            screen_chained[idx] = true;
+        } else {
+            tracing::warn!(
+                bytes = format_args!("{:02x?}", &actual[..6.min(actual.len())]),
+                "pause entries: {name} entry bytes differ; nothing installed"
+            );
             return;
         }
     }
+
     // SAFETY: the slot lies inside the mapped executable.
-    let exit_slot = unsafe { crate::host::read_slot(base + ns::SLOT_SETTINGS_APP_EXIT as usize) };
-    if exit_slot != base + ns::EXP_SETTINGS_APP_EXIT {
-        tracing::warn!("pause entries: settings-app exit slot holds {exit_slot:#x}; nothing installed");
+    let exit_slot_prev = unsafe { crate::host::read_slot(base + ns::SLOT_SETTINGS_APP_EXIT as usize) };
+    if exit_slot_prev != base + ns::EXP_SETTINGS_APP_EXIT && !is_committed_exec(exit_slot_prev, 1) {
+        tracing::warn!("pause entries: settings-app exit slot holds non-executable {exit_slot_prev:#x}; nothing installed");
         return;
     }
+
     IMAGE_BASE.store(base, Ordering::Release);
     ns::init(base);
-    for (name, rva, entry, hook, orig) in screen_detours {
+    for (idx, &(name, rva, entry, hook, orig)) in screen_detours.iter().enumerate() {
         if let Err(e) = crate::host::detour(base + rva, entry, hook, orig) {
             tracing::warn!("pause entries: failed to hook {name}: {e}");
             return;
         }
+        if screen_chained[idx] {
+            tracing::info!("pause entries: chained {name} hook cleanly ahead of existing host detour");
+        }
     }
-    ns::ORIG_SETTINGS_APP_EXIT.store(base + ns::EXP_SETTINGS_APP_EXIT, Ordering::Release);
+    ns::ORIG_SETTINGS_APP_EXIT.store(exit_slot_prev, Ordering::Release);
     // SAFETY: verified slot above; no executable threads run yet.
     if let Err(e) = unsafe { crate::host::write_slot(base + ns::SLOT_SETTINGS_APP_EXIT as usize, ns::hook_settings_app_exit as *const () as usize) } {
         tracing::warn!("pause entries: failed to hook the settings-app exit: {e}");
         return;
+    }
+    if exit_slot_prev != base + ns::EXP_SETTINGS_APP_EXIT {
+        tracing::info!(prev = format_args!("{exit_slot_prev:#x}"), "pause entries: chained settings-app exit slot cleanly ahead of existing hook");
     }
     if let Err(e) = crate::host::detour(base + RVA_TEXT_LOOKUP, PROLOGUE_TEXT_LOOKUP, hook_text_lookup as *const () as usize, &ORIG_TEXT_LOOKUP) {
         tracing::warn!("pause entries: failed to hook the text lookup: {e}");
         return;
     }
     if text_chained {
-        tracing::info!("pause entries: chained text lookup hook cleanly ahead of existing host detour (LarpCity v1.4+)");
+        tracing::info!("pause entries: chained text lookup hook cleanly ahead of existing host detour (LarpCity v1.4+ / native PC Settings)");
     }
     let mut placed = 5;
     let mut swapped: Vec<(u32, usize)> = Vec::new();
-    for (name, slot, expected, hook, orig) in slots {
-        orig.store(base + expected, Ordering::Release);
+    for (idx, &(name, slot, expected, hook, orig)) in slots.iter().enumerate() {
+        let prev = slot_prevs[idx];
+        orig.store(prev, Ordering::Release);
         // SAFETY: verified slot above; no executable threads run yet.
         if let Err(e) = unsafe { crate::host::write_slot(base + slot as usize, hook) } {
             tracing::warn!("pause entries: failed to hook {name}: {e}");
@@ -1230,7 +1306,10 @@ pub fn install(base: usize) {
             }
             return;
         }
-        swapped.push((slot, base + expected));
+        if prev != base + expected {
+            tracing::info!(prev = format_args!("{prev:#x}"), "pause entries: chained {name} slot cleanly ahead of existing hook");
+        }
+        swapped.push((slot, prev));
         placed += 1;
     }
     tracing::info!(mod_tabs = switches::groups().len(), "pause entries: {placed}/8 hooks placed");
