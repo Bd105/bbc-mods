@@ -1,3 +1,20 @@
+## BBC Mods v0.7.39 + BBC Mod Manager v0.3.39 — Patch Notes
+
+### VI CBBE v1.3.1 (`mods/vi_body.dll` — Lucia Steroid Bodybuilder Lv4/Lv5 Normals, Full Female Muscle Sliders & Buff Starter Presets)
+- **Native Tier 4 & Tier 5 Bodybuilder Sculpted Normal/Cavity Maps (`0x31266ed5`):**
+  - Added **`Ripped / Shredded (Lv4)`** (`0x0B4D_677A`, retail Lucia kit `0x4eec8703`) and **`Bodybuilder / Steroid (Lv5)`** (`0x88B3_7D85`, retail Lucia Chapter 4 *Making Gainz* steroid kit `0x60b2aa8f` with deep muscle cuts & vascularity) to `Skin Normals` in Wardrobe `BODY STUDIO`, Pause Menu → `Mod Settings`, and `NormalTier::Auto`.
+  - Works natively on **Lucia** via `LookupFlex31266` tag remap AND on **Mandy & Vicky** via verified static `FlexTex31266` structs while preserving diffuse & areolas 100% (Jason gracefully caps at `SixPackAbs` `0xB81F_A1E0`).
+- **Complete Female `BODY STUDIO` Upper-Body Muscle & Mass Sliders (`51` female rows):**
+  - Replaced the dead 0-bone `gcmusclebiceps` female row with the active `LOD0_Body_Shapes_Female` channels: **Obliques Muscle**, **Shoulders Muscle**, **Shoulder Width**, **Back / Lats Muscle**, **Back Fullness**, **Neck / Traps**, **Upper Arm Muscle**, **Upper Arm Fullness**, **Forearms Muscle**, and **Forearm Fullness**.
+- **2 New Built-In Female Bodybuilder Starter Presets** (`starter-presets/`, usable immediately on Lucia, Mandy, Vicky, and via VI OBody):
+  - **`Lucia Steroid Bodybuilder (Lv5)`** — exact retail Chapter 4 *Making Gainz* Level 5 steroid morphs (`0x60b2aa8f`) + `Bodybuilder` (`0x88B3_7D85`) vascular normals.
+  - **`Female Jacked Bodybuilder`** (Uncapped) — extreme muscular female physique with massive cut quads, broad delts & lats, thick muscular arms, razor-sharp six-pack abs, natural athletic bust, and Lv5 vascularity.
+
+### BBC Mod Manager v0.3.39
+- Updated built-in catalog and bundled `vi_body.dll` / `VI-Body-Preset-Installer.exe` for **VI CBBE v1.3.1** (`v0.7.39`).
+
+---
+
 ## BBC Mods v0.7.38 + BBC Mod Manager v0.3.38 — Patch Notes
 
 ### VI CBBE v1.3.0 (WIP) (`mods/vi_body.dll` — Calf Bone, Native Skin Details & 3D Body Hair + VI OBody)

@@ -91,25 +91,31 @@ impl BodyGender {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum NormalTier {
-    /// Automatically chooses Smooth / Athletic / Six-Pack Abs / Heavy from the preset's muscle & fat sliders.
+    /// Automatically chooses Smooth / Athletic / Six-Pack Abs / Ripped / Bodybuilder / Heavy from sliders.
     #[default]
     Auto,
     /// Vanilla smooth skin normals (`0x0edc2fe7`).
     Smooth,
     /// Toned / athletic definition (`0xad22b2c5`).
     Athletic,
-    /// Shredded six-pack abs & deep muscle cuts (`0xb81fa1e0`).
+    /// Shredded six-pack abs & deep muscle cuts (`0xb81fa1e0`, Lucia Tier 3 / Jason Max).
     SixPackAbs,
+    /// Lucia-exclusive Tier 4 Ripped / Shredded Max (`0x0b4d677a`, kit `0x4eec8703`).
+    Ripped,
+    /// Lucia-exclusive Tier 5 Bodybuilder / Steroid (*Making Gainz*, `0x88b37d85`, kit `0x60b2aa8f`).
+    Bodybuilder,
     /// Soft / heavy curvy body folds (`0x452795e0`).
     Heavy,
 }
 
 impl NormalTier {
-    pub const ALL: [NormalTier; 5] = [
+    pub const ALL: [NormalTier; 7] = [
         NormalTier::Auto,
         NormalTier::Smooth,
         NormalTier::Athletic,
         NormalTier::SixPackAbs,
+        NormalTier::Ripped,
+        NormalTier::Bodybuilder,
         NormalTier::Heavy,
     ];
 
@@ -119,6 +125,8 @@ impl NormalTier {
             Self::Smooth => "Smooth / Vanilla",
             Self::Athletic => "Athletic / Toned",
             Self::SixPackAbs => "Shredded Six-Pack Abs",
+            Self::Ripped => "Ripped / Shredded (Lv4)",
+            Self::Bodybuilder => "Bodybuilder / Steroid (Lv5)",
             Self::Heavy => "Soft / Heavy Curves",
         }
     }
@@ -1364,6 +1372,10 @@ impl BodyPreset {
                     / 3.0;
                 if fat >= 0.65 && abs < 0.65 {
                     NormalTier::Heavy
+                } else if avg_muscle >= 0.95 {
+                    NormalTier::Bodybuilder
+                } else if avg_muscle >= 0.80 {
+                    NormalTier::Ripped
                 } else if abs >= 0.70 || avg_muscle >= 0.65 {
                     NormalTier::SixPackAbs
                 } else if abs >= 0.35 || avg_muscle >= 0.35 {
@@ -1540,6 +1552,66 @@ pub fn builtin_starter_presets() -> Vec<(String, BodyPreset)> {
         p.set_morph("gcmuscleshoulder", 0.55);
         p.set_morph("gcmuscleback", 0.65);
         out.push(("fit_athletic_sixpack".into(), p));
+    }
+
+    // 2b. Lucia Steroid Bodybuilder (Lv5 — exact retail Chapter 4 "Making Gainz" kit 0x60b2aa8f / 0x71d41a06)
+    {
+        let mut p = BodyPreset::stock("Lucia Steroid Bodybuilder (Lv5)", BodyGender::Female);
+        p.author = "Rockstar GTA 6 (Lv5 Steroid Kit)".into();
+        p.description = "Exact retail GTA 6 Chapter 4 'Making Gainz' Muscle Level 5 steroid physique (kit 0x60b2aa8f) + native 0x88b37d85 Bodybuilder vascular normal maps.".into();
+        p.normal_tier = NormalTier::Bodybuilder;
+        p.set_morph("gcbreasts", -0.30);
+        p.set_morph("gcbreastheight", 0.40);
+        p.set_morph("gcweightbutt", 0.08);
+        p.set_morph("gcweighthip", 0.20);
+        p.set_morph("gcweightthigh", 0.10);
+        p.set_morph("gcweightupperarm", -0.40);
+        p.set_morph("gcmuscleback", 1.00);
+        p.set_morph("gcmusclebelly", 1.00);
+        p.set_morph("gcmusclemuffin", 1.00);
+        p.set_morph("gcmusclecalf", 1.00);
+        p.set_morph("gcmusclethigh", 0.70);
+        p.set_morph("gcmusclebutt", 0.60);
+        p.set_morph("gcmuscleneck", 0.60);
+        p.set_morph("gcmuscleupperarm", 0.60);
+        p.set_morph("gcmuscleshoulder", 0.50);
+        p.set_morph("gcmuscleforearm", 0.50);
+        p.set_morph("gcmusclechest", 0.25);
+        out.push(("lucia_steroid_bodybuilder_lv5".into(), p));
+    }
+
+    // 2c. Female Jacked Bodybuilder (Uncapped — massive cut quads, broad delts/arms/lats + Lv5 vascularity)
+    {
+        let mut p = BodyPreset::stock("Female Jacked Bodybuilder", BodyGender::Female);
+        p.description = "Extreme buff female bodybuilder silhouette: massive cut quads, wide delts & lats, thick muscular arms, razor-sharp six-pack abs & Lv5 vascularity.".into();
+        p.uncapped = true;
+        p.normal_tier = NormalTier::Bodybuilder;
+        p.set_morph("gcbreasts", 0.35);
+        p.set_morph("gcbreastheight", 0.30);
+        p.set_morph("gcmusclechest", 0.85);
+        p.set_morph("gcmuscleshoulder", 1.25);
+        p.set_morph("gcweightshoulder", 0.60);
+        p.set_morph("gcmuscleback", 1.25);
+        p.set_morph("gcweightback", 0.35);
+        p.set_morph("gcmuscleneck", 0.90);
+        p.set_morph("gcweightneck", 0.25);
+        p.set_morph("gcmuscleupperarm", 1.30);
+        p.set_morph("gcweightupperarm", 0.30);
+        p.set_morph("gcmuscletriceps", 1.00);
+        p.set_morph("gcmuscleforearm", 1.05);
+        p.set_morph("gcweightforearm", 0.25);
+        p.set_morph("gcmusclebelly", 1.15);
+        p.set_morph("gcmusclemuffin", 1.10);
+        p.set_morph("gcweightbelly", -0.30);
+        p.set_morph("gcweightmuffin", -0.30);
+        p.set_morph("gcmusclebutt", 1.05);
+        p.set_morph("gcweightbutt", 0.30);
+        p.set_morph("gchipwidth", 0.40);
+        p.set_morph("gcmusclethigh", 1.35);
+        p.set_morph("gcweightthigh", 0.55);
+        p.set_morph("gcmusclecalf", 1.10);
+        p.set_morph("gcweightcalf", 0.30);
+        out.push(("female_jacked_bodybuilder".into(), p));
     }
 
     // 3. Bombshell Voluptuous (Female — Uncapped)
@@ -2167,6 +2239,28 @@ mod tests {
         auto_heavy.set_morph("gcweightmuffin", 0.8);
         auto_heavy.set_morph("gcweightchest", 0.8);
         assert_eq!(auto_heavy.resolved_normal_tier(), NormalTier::Heavy);
+
+        let mut auto_ripped = BodyPreset::stock("Ripped Test", BodyGender::Female);
+        for id in ["gcmusclebelly", "gcmusclechest", "gcmuscleback", "gcmuscleupperarm"] {
+            auto_ripped.set_morph(id, 0.85);
+        }
+        assert_eq!(auto_ripped.resolved_normal_tier(), NormalTier::Ripped);
+
+        let mut auto_bb = BodyPreset::stock("Bodybuilder Test", BodyGender::Female);
+        for id in ["gcmusclebelly", "gcmusclechest", "gcmuscleback", "gcmuscleupperarm"] {
+            auto_bb.set_morph(id, 1.0);
+        }
+        assert_eq!(auto_bb.resolved_normal_tier(), NormalTier::Bodybuilder);
+
+        assert!(presets.iter().any(|(s, p)| s == "lucia_steroid_bodybuilder_lv5"
+            && p.normal_tier == NormalTier::Bodybuilder
+            && p.is_compatible_with(CharacterSlot::Lucia)
+            && !p.is_compatible_with(CharacterSlot::Jason)));
+        assert!(presets.iter().any(|(s, p)| s == "female_jacked_bodybuilder"
+            && p.normal_tier == NormalTier::Bodybuilder
+            && p.uncapped
+            && p.is_compatible_with(CharacterSlot::Lucia)
+            && !p.is_compatible_with(CharacterSlot::Jason)));
 
         // Strict male/female preset isolation
         let fem = presets.iter().find(|(_, p)| p.gender == BodyGender::Female).unwrap();

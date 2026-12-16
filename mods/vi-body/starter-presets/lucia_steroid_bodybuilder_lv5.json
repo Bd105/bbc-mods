@@ -1,0 +1,39 @@
+{
+  "schema_version": 1,
+  "name": "Lucia Steroid Bodybuilder (Lv5)",
+  "author": "Rockstar GTA 6 (Lv5 Steroid Kit)",
+  "gender": "female",
+  "description": "Exact retail GTA 6 Chapter 4 'Making Gainz' Muscle Level 5 steroid physique (kit 0x60b2aa8f) + native 0x88b37d85 Bodybuilder vascular normal maps.",
+  "uncapped": false,
+  "normal_tier": "bodybuilder",
+  "morphs": {
+    "gcbreastheight": 0.4,
+    "gcbreasts": -0.3,
+    "gcmuscleback": 1.0,
+    "gcmusclebelly": 1.0,
+    "gcmusclebutt": 0.6,
+    "gcmusclecalf": 1.0,
+    "gcmusclechest": 0.25,
+    "gcmuscleforearm": 0.5,
+    "gcmusclemuffin": 1.0,
+    "gcmuscleneck": 0.6,
+    "gcmuscleshoulder": 0.5,
+    "gcmusclethigh": 0.7,
+    "gcmuscleupperarm": 0.6,
+    "gcweightbutt": 0.08,
+    "gcweighthip": 0.2,
+    "gcweightthigh": 0.1,
+    "gcweightupperarm": -0.4
+  },
+  "bones": {
+    "penis_length": 1.0,
+    "penis_girth": 1.0,
+    "penis_head": 1.0,
+    "scrotum_size": 1.0,
+    "breast_bone_scale": 1.0,
+    "butt_bone_scale": 1.0,
+    "waist_bone_scale": 1.0,
+    "thigh_bone_scale": 1.0,
+    "calf_bone_scale": 1.0
+  }
+}

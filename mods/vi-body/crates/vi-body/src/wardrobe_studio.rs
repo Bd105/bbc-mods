@@ -211,12 +211,20 @@ const FEMALE_ROWS: &[WardrobeRowKind] = &[
     WardrobeRowKind::Morph("gcweightbutt", "Butt Softness"),
     WardrobeRowKind::Morph("gcweightchest", "Chest Fullness"),
     WardrobeRowKind::Morph("gcmusclebelly", "Abs Muscle"),
+    WardrobeRowKind::Morph("gcmusclemuffin", "Obliques Muscle"),
     WardrobeRowKind::Morph("gcmusclebutt", "Glutes Muscle"),
-    WardrobeRowKind::Morph("gcmusclethigh", "Thigh Muscle"),
+    WardrobeRowKind::Morph("gcmusclethigh", "Thigh / Quad Muscle"),
     WardrobeRowKind::Morph("gcmusclecalf", "Calf Muscle"),
     WardrobeRowKind::Morph("gcmusclechest", "Chest Muscle"),
-    WardrobeRowKind::Morph("gcmusclebiceps", "Biceps Muscle"),
-    WardrobeRowKind::Morph("gcmuscleshoulder", "Shoulders"),
+    WardrobeRowKind::Morph("gcmuscleshoulder", "Shoulders Muscle"),
+    WardrobeRowKind::Morph("gcweightshoulder", "Shoulder Width"),
+    WardrobeRowKind::Morph("gcmuscleback", "Back / Lats Muscle"),
+    WardrobeRowKind::Morph("gcweightback", "Back Fullness"),
+    WardrobeRowKind::Morph("gcmuscleneck", "Neck / Traps"),
+    WardrobeRowKind::Morph("gcmuscleupperarm", "Upper Arm Muscle"),
+    WardrobeRowKind::Morph("gcweightupperarm", "Upper Arm Fullness"),
+    WardrobeRowKind::Morph("gcmuscleforearm", "Forearms Muscle"),
+    WardrobeRowKind::Morph("gcweightforearm", "Forearm Fullness"),
     WardrobeRowKind::BreastBone,
     WardrobeRowKind::ButtBone,
     WardrobeRowKind::WaistBone,
@@ -362,11 +370,12 @@ static TREE: Mutex<TreeState> = Mutex::new(TreeState {
 static LAST_CATLIST_SIG: AtomicU64 = AtomicU64::new(u64::MAX);
 
 // Live `shop_item` object tracking + ping-pong hash state for instant 60 FPS row label updates!
-const MAX_ROWS: usize = 45;
+const MAX_ROWS: usize = 51;
 const LABEL_TEXT_WORD_MASK: u64 = 1u64 << 10; // +0x28: Scaleform `shop_item.LabelText` hash field
-const _: () = assert!(FEMALE_ROWS.len() <= MAX_ROWS);
-const _: () = assert!(MALE_ROWS.len() == MAX_ROWS);
+const _: () = assert!(FEMALE_ROWS.len() == MAX_ROWS);
+const _: () = assert!(MALE_ROWS.len() <= MAX_ROWS);
 const _: () = assert!(TXT_ROW_BASE_A + (MAX_ROWS as u32) <= TXT_ROW_BASE_B);
+const _: () = assert!(TXT_ROW_BASE_B + (MAX_ROWS as u32) <= 0xBEBE_60A0);
 
 #[derive(Clone, Copy)]
 struct LiveShopItem {
@@ -3926,7 +3935,25 @@ mod tests {
             if let WardrobeRowKind::Morph(id, _) = row {
                 let ch = body_core::find_morph_channel(id).expect("valid morph channel");
                 assert!(ch.female, "female morph {id} must support female rig");
+                assert_ne!(
+                    id, "gcmusclebiceps",
+                    "gcmusclebiceps moves 0 bones in LOD0_Body_Shapes_Female; use gcmuscleupperarm instead"
+                );
             }
+        }
+        for req in [
+            "gcmuscleupperarm",
+            "gcmuscleback",
+            "gcmuscleforearm",
+            "gcmuscleneck",
+            "gcmuscleshoulder",
+            "gcweightshoulder",
+            "gcmusclemuffin",
+        ] {
+            assert!(
+                FEMALE_ROWS.iter().any(|r| matches!(r, WardrobeRowKind::Morph(id, _) if *id == req)),
+                "female wardrobe must expose active buff channel {req}"
+            );
         }
 
         // Male rows must NEVER include female breast morphs/bones, MUST include Jason anatomy, and every morph must be male-valid.

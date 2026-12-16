@@ -26,10 +26,12 @@ use crate::state;
 
 const NS_BODY_EXPR: u64 = 0x8332_88FB;
 
-// Native GTA 6 `0x31266ed5` bodytype tags verified from Lucia (`packs.rpf@63b7010`) & Jason (`packs.rpf@63fe010`).
+// Native GTA 6 `0x31266ed5` bodytype tags verified from Lucia (`packs.rpf@0x11ccb2000`, `0x492eee75`/`0x07d27af3`) & Jason.
 const TAG_SMOOTH: u32 = 0x0EDC_2FE7;
 const TAG_ATHLETIC: u32 = 0xAD22_B2C5;
 const TAG_MAX_MUSCLE: u32 = 0xB81F_A1E0;
+const TAG_RIPPED: u32 = 0x0B4D_677A;      // Lucia-exclusive Tier 4 Ripped (`0x4eec8703`)
+const TAG_BODYBUILDER: u32 = 0x88B3_7D85; // Lucia-exclusive Tier 5 Steroid Bodybuilder (`0x60b2aa8f`)
 const TAG_HEAVY: u32 = 0x4527_95E0;
 
 #[repr(C)]
@@ -56,6 +58,20 @@ static FEM_UPPER_MAX_MUSCLE: FlexTex31266 = FlexTex31266 {
     d5d6bb54: 0x5135_FFD9_A126_C9A8,
     d677df1b8: 0x9D6B_09AC_E2D8_6289,
 };
+static FEM_UPPER_RIPPED: FlexTex31266 = FlexTex31266 {
+    vtable: 0,
+    b4932687: 0x3639_210E_AB79_1B13,
+    cca891ec: 0xAC63_3D56_D218_8403,
+    d5d6bb54: 0xFC3D_E588_EEBD_29E9,
+    d677df1b8: 0x9D6B_09AC_E2D8_6289,
+};
+static FEM_UPPER_BODYBUILDER: FlexTex31266 = FlexTex31266 {
+    vtable: 0,
+    b4932687: 0x3639_210E_AB79_1B13,
+    cca891ec: 0x4F9F_6B2C_FD78_8560,
+    d5d6bb54: 0xC263_298E_F1DF_0854,
+    d677df1b8: 0x9D6B_09AC_E2D8_6289,
+};
 static FEM_UPPER_HEAVY: FlexTex31266 = FlexTex31266 {
     vtable: 0,
     b4932687: 0x3639_210E_AB79_1B13,
@@ -77,6 +93,20 @@ static FEM_LOWER_MAX_MUSCLE: FlexTex31266 = FlexTex31266 {
     d5d6bb54: 0x1F70_802F_69D9_CDB3,
     d677df1b8: 0xB7A8_92D9_4937_FDF0,
 };
+static FEM_LOWER_RIPPED: FlexTex31266 = FlexTex31266 {
+    vtable: 0,
+    b4932687: 0x36B1_9C78_29A1_5CFD,
+    cca891ec: 0xD779_4FA6_43D9_C79E,
+    d5d6bb54: 0xE839_FAA9_9FBA_B170,
+    d677df1b8: 0xB7A8_92D9_4937_FDF0,
+};
+static FEM_LOWER_BODYBUILDER: FlexTex31266 = FlexTex31266 {
+    vtable: 0,
+    b4932687: 0x36B1_9C78_29A1_5CFD,
+    cca891ec: 0x1313_A9FE_EFA7_C765,
+    d5d6bb54: 0x64D0_C188_5FB7_32C8,
+    d677df1b8: 0xB7A8_92D9_4937_FDF0,
+};
 static FEM_LOWER_HEAVY: FlexTex31266 = FlexTex31266 {
     vtable: 0,
     b4932687: 0x36B1_9C78_29A1_5CFD,
@@ -91,12 +121,15 @@ static LOG_BUDGET: AtomicU32 = AtomicU32::new(60);
 static FLEX_LOG_BUDGET: AtomicU32 = AtomicU32::new(60);
 
 /// Desired concrete normal-map tier per character slot:
-/// `0 = Passthrough (vanilla), 1 = Athletic, 2 = SixPackAbs, 3 = Heavy, 4 = Explicit Smooth`.
+/// `0 = Passthrough (vanilla), 1 = Athletic, 2 = SixPackAbs, 3 = Heavy, 4 = Explicit Smooth,
+///  5 = Ripped (Lv4 0x0B4D677A), 6 = Bodybuilder / Steroid (Lv5 0x88B37D85)`.
 pub const TIER_PASSTHROUGH: u32 = 0;
 pub const TIER_ATHLETIC: u32 = 1;
 pub const TIER_MAX_MUSCLE: u32 = 2;
 pub const TIER_HEAVY: u32 = 3;
 pub const TIER_SMOOTH: u32 = 4;
+pub const TIER_RIPPED: u32 = 5;
+pub const TIER_BODYBUILDER: u32 = 6;
 
 static DESIRED_TIER: [AtomicU32; 4] = [
     AtomicU32::new(TIER_PASSTHROUGH),
@@ -121,6 +154,8 @@ fn tier_to_u32(tier: NormalTier) -> u32 {
         NormalTier::Auto | NormalTier::Smooth => TIER_SMOOTH,
         NormalTier::Athletic => TIER_ATHLETIC,
         NormalTier::SixPackAbs => TIER_MAX_MUSCLE,
+        NormalTier::Ripped => TIER_RIPPED,
+        NormalTier::Bodybuilder => TIER_BODYBUILDER,
         NormalTier::Heavy => TIER_HEAVY,
     }
 }
@@ -370,11 +405,15 @@ unsafe extern "system" fn hook_lookup_flex31266(
 
     if let Some(slot) = native_slot {
         let tier = DESIRED_TIER[slot_idx(slot)].load(Ordering::Acquire);
-        let new_tag = match tier {
-            TIER_ATHLETIC => TAG_ATHLETIC,
-            TIER_MAX_MUSCLE => TAG_MAX_MUSCLE,
-            TIER_HEAVY => TAG_HEAVY,
-            TIER_SMOOTH => TAG_SMOOTH,
+        let new_tag = match (slot, tier) {
+            (_, TIER_ATHLETIC) => TAG_ATHLETIC,
+            (_, TIER_MAX_MUSCLE) => TAG_MAX_MUSCLE,
+            (CharacterSlot::Lucia, TIER_RIPPED) => TAG_RIPPED,
+            (CharacterSlot::Lucia, TIER_BODYBUILDER) => TAG_BODYBUILDER,
+            // Jason's retail catalogue tops out at `0xB81F_A1E0` (Tier 3/Max Muscle).
+            (CharacterSlot::Jason, TIER_RIPPED | TIER_BODYBUILDER) => TAG_MAX_MUSCLE,
+            (_, TIER_HEAVY) => TAG_HEAVY,
+            (_, TIER_SMOOTH) => TAG_SMOOTH,
             _ => bodytype_tag,
         };
         let res = unsafe { orig(variant, piece_id, new_tag, store) };
@@ -390,6 +429,13 @@ unsafe extern "system" fn hook_lookup_flex31266(
                 );
             }
             return res;
+        }
+        // If an alternate cutout piece lacks Lv4/Lv5 tag, gracefully fall back to SixPackAbs before vanilla.
+        if matches!(new_tag, TAG_RIPPED | TAG_BODYBUILDER) {
+            let fb = unsafe { orig(variant, piece_id, TAG_MAX_MUSCLE, store) };
+            if fb != 0 {
+                return fb;
+            }
         }
         return unsafe { orig(variant, piece_id, bodytype_tag, store) };
     }
@@ -416,9 +462,13 @@ unsafe extern "system" fn hook_lookup_flex31266(
     let out: *const FlexTex31266 = match (is_upper, tier) {
         (true, TIER_ATHLETIC) => &FEM_UPPER_ATHLETIC,
         (true, TIER_MAX_MUSCLE) => &FEM_UPPER_MAX_MUSCLE,
+        (true, TIER_RIPPED) => &FEM_UPPER_RIPPED,
+        (true, TIER_BODYBUILDER) => &FEM_UPPER_BODYBUILDER,
         (true, TIER_HEAVY) => &FEM_UPPER_HEAVY,
         (false, TIER_ATHLETIC) => &FEM_LOWER_ATHLETIC,
         (false, TIER_MAX_MUSCLE) => &FEM_LOWER_MAX_MUSCLE,
+        (false, TIER_RIPPED) => &FEM_LOWER_RIPPED,
+        (false, TIER_BODYBUILDER) => &FEM_LOWER_BODYBUILDER,
         (false, TIER_HEAVY) => &FEM_LOWER_HEAVY,
         _ => return res,
     };
