@@ -94,6 +94,19 @@ pub const RVA_PACK_MODE4_OVERLAYS: usize = 0x00AD_13A0;
 pub const ENTRY_PACK_MODE4_OVERLAYS: &[u8] = &[
     0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53, 0x48, 0x83, 0xEC, 0x38,
 ];
+/// Verified 1.0.2.1 Mode 7 GPU skin-roughness overlay packer (`0x140AD1D90`, called from
+/// `0x140AD0C10`, writes 48-byte roughness overlay record at `out_buf + (offset_packed >> 16)`).
+pub const RVA_PACK_MODE7_OVERLAYS: usize = 0x00AD_1D90;
+pub const ENTRY_PACK_MODE7_OVERLAYS: &[u8] = &[
+    0x41, 0x57, 0x41, 0x56, 0x41, 0x54, 0x56, 0x57, 0x53, 0x48, 0x81, 0xEC, 0xC8, 0x00, 0x00, 0x00,
+];
+/// Verified 1.0.2.1 per-frame ped shader instance updater (`0x1450B59F0`, updates `3b316b01` at
+/// `owner + 0x20`, including native sweat at `owner + 0x8C`) + dirty-flag helper (`0x1450B6BD0`).
+pub const RVA_UPDATE_PED_SHADER_INSTANCE: usize = 0x050B_59F0;
+pub const ENTRY_UPDATE_PED_SHADER_INSTANCE: &[u8] = &[
+    0x41, 0x57, 0x41, 0x56, 0x56, 0x57, 0x55, 0x53, 0x48, 0x81, 0xEC, 0x08, 0x01, 0x00, 0x00,
+];
+pub const RVA_MARK_INSTANCE_BUF_DIRTY: usize = 0x050B_6BD0;
 pub const RVA_LOOKUP_SKIN_TONE_RECORD: usize = 0x027B_E5E0;
 pub const RVA_LOOKUP_SKIN_BASE_RECORD: usize = 0x027B_E570;
 

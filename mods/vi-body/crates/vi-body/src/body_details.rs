@@ -44,6 +44,15 @@ const OV_TAN_BIKINI_LO: u32 = 0x033A_DABF;
 const OV_TAN_SHORTS_LO: u32 = 0xB450_62AE;
 const OV_TAN_SUNBURN_LO: u32 = 0x0858_D3DA;
 
+// Body Oil (mode=7 native skin-roughness overlay in `ped_standard_skin` / `ped_standard_head`).
+// `0x9E0C_FF2E` (zone=1 upper) and `0x33C3_BE42` (zone=0 head) use material `0xAFE5_8A31` with
+// retail `peds_loose.ttpf` mirror-gloss roughness map `0x37A5_9AD2_8D73_8CAD` (mean 0.028).
+// `0x8542_9D5C` (zone=2 lower) uses `0x2CD2_D134_1598_A63E` (mean 0.180), which `hook_pack_mode7_overlays`
+// upgrades to the live cached `0x37A5_9AD2_8D73_8CAD` handle for a seamless full-body sheen.
+const OV_OIL_HEAD: u32 = 0x33C3_BE42;
+const OV_OIL_UPPER: u32 = 0x9E0C_FF2E;
+const OV_OIL_LOWER: u32 = 0x8542_9D5C;
+
 // --- Verified native 3D strand body-hair wardrobe slots, items & shave-length presets ---
 pub const SLOT_GENITALHAIR: u32 = 0x8C8F_5410;
 pub const SLOT_BODYHAIR: u32 = 0xA228_CC57;
@@ -85,7 +94,7 @@ const SKIN_TONE_MANDY: u32 = 0xC957_5610;   // [0.115, 0.000, 0.130]
 const SKIN_TONE_VICKY: u32 = 0xEFA5_445E;   // [0.169, 1.000, 0.002]
 const SKIN_TONE_DEFAULT: u32 = 0xAC23_15DA; // [0.080, 0.000, 0.130] (engine fallback)
 
-// Per-character packed `BodyDetails` (43-bit lock-free atomic snapshot, index 0..3 = Mandy/Vicky/Lucia/Jason).
+// Per-character packed `BodyDetails` (57-bit lock-free atomic snapshot, index 0..3 = Mandy/Vicky/Lucia/Jason).
 static DESIRED_PACKED: [AtomicU64; 4] = [
     AtomicU64::new(0),
     AtomicU64::new(0),
@@ -118,6 +127,8 @@ static ORIG_BUILD_SKIN_OVERLAYS: AtomicUsize = AtomicUsize::new(0);
 static ORIG_COLLECT_SKIN_OVERLAYS_ALT: AtomicUsize = AtomicUsize::new(0);
 static ORIG_BUILD_SKIN_OVERLAYS_ALT: AtomicUsize = AtomicUsize::new(0);
 static ORIG_PACK_MODE4_OVERLAYS: AtomicUsize = AtomicUsize::new(0);
+static ORIG_PACK_MODE7_OVERLAYS: AtomicUsize = AtomicUsize::new(0);
+static ORIG_UPDATE_PED_SHADER_INSTANCE: AtomicUsize = AtomicUsize::new(0);
 static ORIG_RESOLVE_STRAND_HAIR: AtomicUsize = AtomicUsize::new(0);
 
 static LOG_SKINOV_STREAM_BUDGET: AtomicU32 = AtomicU32::new(12);
@@ -134,6 +145,18 @@ static LOG_SKINOV_TAN_BUDGET: [AtomicU32; 4] = [
     AtomicU32::new(6),
     AtomicU32::new(6),
 ];
+static LOG_SKINOV_OIL_BUDGET: [AtomicU32; 4] = [
+    AtomicU32::new(6),
+    AtomicU32::new(6),
+    AtomicU32::new(6),
+    AtomicU32::new(6),
+];
+static LOG_SWEAT_BUDGET: [AtomicU32; 4] = [
+    AtomicU32::new(4),
+    AtomicU32::new(4),
+    AtomicU32::new(4),
+    AtomicU32::new(4),
+];
 static LOG_PUBIC_BUDGET: AtomicU32 = AtomicU32::new(24);
 static LOG_ARMPIT_BUDGET: AtomicU32 = AtomicU32::new(24);
 
@@ -141,6 +164,11 @@ thread_local! {
     /// Active `CharacterSlot` index (`0..=3`, or `u8::MAX` if untracked) while inside
     /// `CollectSkinOverlays` -> `BuildSkinOverlays`.
     static CURRENT_SKINOV_SLOT: Cell<u8> = const { Cell::new(u8::MAX) };
+    /// Per-build live bindless handle of the retail mirror-gloss roughness map
+    /// `0x37A5_9AD2_8D73_8CAD` (mean 0.028). Reset on every `CollectSkinOverlays` /
+    /// `CollectSkinOverlaysAlt` entry so Zone 2 (`OV_OIL_LOWER`) shares Zone 0/1's
+    /// guaranteed-resident handle without ever caching a stale handle across builds.
+    static CURRENT_GLOSS_OIL_HANDLE: Cell<u32> = const { Cell::new(0) };
 }
 
 #[repr(C)]
@@ -497,7 +525,7 @@ fn identify_slot_from_ped_var(ped_var: usize) -> Option<CharacterSlot> {
 
 /// Collects active `(preset_hash, opacity_0_to_100)` skin overlays for `details`.
 /// `zone_filter`: `0` = all zones (for GPU builder), `1` = Zone 1 upper only, `2` = Zone 2 lower only.
-fn collect_active_overlays(details: BodyDetails, zone_filter: u8, out: &mut [(u32, i32); 8]) -> usize {
+fn collect_active_overlays(details: BodyDetails, zone_filter: u8, out: &mut [(u32, i32); 12]) -> usize {
     let mut n = 0usize;
     let mut push = |hash: u32, pct: i32| {
         if pct > 0 && n < out.len() {
@@ -561,6 +589,20 @@ fn collect_active_overlays(details: BodyDetails, zone_filter: u8, out: &mut [(u3
         }
     }
 
+    // 4. Body Oil (Mode 7 glossy skin-roughness film: Upper + Lower full strength, Head/Neck 55%
+    //    for a seamless neck transition without an overly shiny face).
+    let oil_pct = (details.body_oil.clamp(0.0, 1.0) * 100.0).round() as i32;
+    if oil_pct > 0 {
+        let head_oil_pct = ((oil_pct * 55) / 100).max(1);
+        if zone_filter == 0 || zone_filter == 1 {
+            push(OV_OIL_UPPER, oil_pct);
+            push(OV_OIL_HEAD, head_oil_pct);
+        }
+        if zone_filter == 0 || zone_filter == 2 {
+            push(OV_OIL_LOWER, oil_pct);
+        }
+    }
+
     n
 }
 
@@ -590,7 +632,7 @@ unsafe extern "system" fn hook_stream_skin_ov_batch(
 
     if let Some((slot, zone)) = classify_body_item(item_hash) {
         let details = desired_details(slot);
-        let mut extra = [(0u32, 0i32); 8];
+        let mut extra = [(0u32, 0i32); 12];
         let extra_n = collect_active_overlays(details, zone, &mut extra);
         if extra_n > 0 {
             let mut buf = [0u32; 144];
@@ -648,7 +690,13 @@ unsafe extern "system" fn hook_collect_skin_overlays(out_ped_data: usize, rdx: u
         c.set(next_slot);
         p
     });
+    let prev_gloss = CURRENT_GLOSS_OIL_HANDLE.with(|c| {
+        let p = c.get();
+        c.set(0);
+        p
+    });
     unsafe { orig(out_ped_data, rdx, ped_var) };
+    CURRENT_GLOSS_OIL_HANDLE.with(|c| c.set(prev_gloss));
     CURRENT_SKINOV_SLOT.with(|c| c.set(prev));
 }
 
@@ -670,6 +718,11 @@ unsafe extern "system" fn hook_collect_skin_overlays_alt(out_obj: usize, ped_var
     let prev = CURRENT_SKINOV_SLOT.with(|c| {
         let p = c.get();
         c.set(next_slot);
+        p
+    });
+    let prev_gloss = CURRENT_GLOSS_OIL_HANDLE.with(|c| {
+        let p = c.get();
+        c.set(0);
         p
     });
     unsafe { orig(out_obj, ped_var) };
@@ -701,6 +754,7 @@ unsafe extern "system" fn hook_collect_skin_overlays_alt(out_obj: usize, ped_var
         }
     }
 
+    CURRENT_GLOSS_OIL_HANDLE.with(|c| c.set(prev_gloss));
     CURRENT_SKINOV_SLOT.with(|c| c.set(prev));
 }
 
@@ -777,7 +831,7 @@ unsafe extern "system" fn hook_build_skin_overlays(
     let cur_idx = CURRENT_SKINOV_SLOT.with(|c| c.get());
     if let Some(slot) = slot_from_idx(cur_idx) {
         let details = desired_details(slot);
-        let mut extra = [(0u32, 0i32); 8];
+        let mut extra = [(0u32, 0i32); 12];
         let extra_n = collect_active_overlays(details, 0, &mut extra);
         if extra_n > 0 {
             let mut p_buf = [0u32; 144];
@@ -837,7 +891,7 @@ unsafe extern "system" fn hook_build_skin_overlays_alt(
     let cur_idx = CURRENT_SKINOV_SLOT.with(|c| c.get());
     if let Some(slot) = slot_from_idx(cur_idx) {
         let details = desired_details(slot);
-        let mut extra = [(0u32, 0i32); 8];
+        let mut extra = [(0u32, 0i32); 12];
         let extra_n = collect_active_overlays(details, 0, &mut extra);
         if extra_n > 0 {
             let mut p_buf = [0u32; 144];
@@ -978,6 +1032,194 @@ unsafe extern "system" fn hook_pack_mode4_overlays(
             }
         }
     }
+}
+
+// --- Hook 8: PackMode7Overlays (`0x00AD_1D90`) ---
+// Verified against `0x140AD1D90..0x140AD2185` and `PS_DeferredPedTexturedNC` (lines 3987..4045):
+// Mode 7 writes one 48-byte (`0x30`) skin-roughness overlay record at `out_buf + (offset_packed >> 16)`:
+//   +0x00 u32 mask_handle  (0 -> uniform 1.0 full-skin coverage)
+//   +0x04 u32 tile_handle  (0 -> uniform 1.0 continuous oil film, no blotches)
+//   +0x08 u32 rough_handle (`5b750db6` target roughness map, e.g. `0x37A5_9AD2_8D73_8CAD` mean 0.028)
+//   +0x0C f32 opacity      (`0.0..=1.0` lerp weight toward target roughness)
+//   +0x28 f32 tile_scale   (`1.0`)
+//   +0x2C f32 mask_scale   (`1.0`)
+// Affects ONLY `ped_standard_skin` / `ped_standard_head` (never clothes, hair, or skin albedo).
+unsafe extern "system" fn hook_pack_mode7_overlays(
+    builder: usize,
+    out_buf: *mut u8,
+    offset_packed: u32,
+    tex_table: usize,
+) {
+    let orig_addr = ORIG_PACK_MODE7_OVERLAYS.load(Ordering::Acquire);
+    if orig_addr == 0 {
+        return;
+    }
+    let orig: unsafe extern "system" fn(usize, *mut u8, u32, usize) =
+        unsafe { std::mem::transmute(orig_addr) };
+
+    unsafe { orig(builder, out_buf, offset_packed, tex_table) };
+
+    let cur_idx = CURRENT_SKINOV_SLOT.with(|c| c.get());
+    let Some(slot) = slot_from_idx(cur_idx) else {
+        return;
+    };
+    let details = desired_details(slot);
+    if details.body_oil < 0.005 {
+        return;
+    }
+    if !is_valid_ptr(builder) || out_buf.is_null() {
+        return;
+    }
+    let count = unsafe { rd::<i32>(builder + 0xC70) }.unwrap_or(0);
+    // `builder + 0xBF0 .. builder + 0xC70` holds 1 Mode 7 slot (`0x80` bytes).
+    if count <= 0 || count > 1 {
+        return;
+    }
+
+    // Walk Mode 7 layer slots (`builder + 0xBF0`, stride `0x80`) using the exact validity predicate
+    // at `0x140AD1EC7..0x140AD1EE5` to read the winning (last) layer's exact opacity (`+0x6C`).
+    let mut last_valid_op: Option<f32> = None;
+    for i in 0..(count as usize) {
+        let layer = builder + 0xBF0 + i * 0x80;
+        let enabled = unsafe { rd::<u8>(layer + 0x75) }.unwrap_or(0);
+        if enabled != 1 {
+            continue;
+        }
+        let Some(mat_ref) = (unsafe { rd::<usize>(layer + 0x60) }) else {
+            continue;
+        };
+        if !is_valid_ptr(mat_ref) {
+            continue;
+        }
+        let Some(tile_mat) = (unsafe { rd::<usize>(mat_ref + 0x40) }) else {
+            continue;
+        };
+        if !is_valid_ptr(tile_mat) {
+            continue;
+        }
+        if let Some(op) = unsafe { rd::<f32>(layer + 0x6C) } {
+            if op.is_finite() {
+                last_valid_op = Some(op.clamp(0.0, 1.0));
+            }
+        }
+    }
+    let Some(layer_op) = last_valid_op else {
+        return;
+    };
+
+    let byte_off = (offset_packed >> 16) as usize;
+    let entry = unsafe { out_buf.add(byte_off) };
+    let orig_tile_h = unsafe { (entry.add(0x04) as *const u32).read_unaligned() };
+    let orig_rough_h = unsafe { (entry.add(0x08) as *const u32).read_unaligned() };
+
+    // `OV_OIL_UPPER` (`0x9E0C_FF2E`) and `OV_OIL_HEAD` (`0x33C3_BE42`) carry `tile_h != 0` and
+    // resolve the retail `0x37A5_9AD2_8D73_8CAD` (mean 0.028) mirror-gloss roughness texture.
+    // Capture its live bindless handle for the current build so `OV_OIL_LOWER` (`tile_h == 0`)
+    // gets the identical finish without ever caching a stale handle across builds!
+    if orig_tile_h != 0 && orig_rough_h != 0 {
+        CURRENT_GLOSS_OIL_HANDLE.with(|c| c.set(orig_rough_h));
+    }
+    let cached_gloss = CURRENT_GLOSS_OIL_HANDLE.with(|c| c.get());
+    let final_rough_h = if cached_gloss != 0 {
+        cached_gloss
+    } else {
+        orig_rough_h
+    };
+    if final_rough_h == 0 {
+        return;
+    }
+
+    let op = if layer_op > 0.0 {
+        layer_op
+    } else {
+        details.body_oil.clamp(0.0, 1.0)
+    };
+    unsafe {
+        (entry.add(0x00) as *mut u32).write_unaligned(0);
+        (entry.add(0x04) as *mut u32).write_unaligned(0);
+        (entry.add(0x08) as *mut u32).write_unaligned(final_rough_h);
+        (entry.add(0x0C) as *mut f32).write_unaligned(op);
+        if orig_tile_h == 0 && cached_gloss != 0 {
+            // Match `OV_OIL_UPPER`/`OV_OIL_HEAD` UV tiling (`[12.0, 12.0]`) so `0x37A5_9AD2_8D73_8CAD`
+            // has identical micro-gloss density across both Upper and Lower Body.
+            (entry.add(0x10) as *mut f32).write_unaligned(12.0f32);
+            (entry.add(0x14) as *mut f32).write_unaligned(12.0f32);
+        }
+        (entry.add(0x28) as *mut f32).write_unaligned(1.0f32);
+        (entry.add(0x2C) as *mut f32).write_unaligned(1.0f32);
+    }
+
+    let si = slot_idx(slot);
+    if LOG_SKINOV_OIL_BUDGET[si]
+        .try_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_sub(1))
+        .is_ok()
+    {
+        tracing::info!(
+            "vi_body [skinov-oil]: slot={} count={count} off={byte_off:#x} rough={orig_rough_h:#x}->{final_rough_h:#x} tile={orig_tile_h:#x}->0 op={op:.2}",
+            slot.display_name()
+        );
+    }
+}
+
+// --- Hook 9: UpdatePedShaderInstance (`0x050B_59F0`) ---
+// Per-frame updater of GTA 6's `3b316b01` GPU ped shader instance record (`owner + 0x20`).
+// `owner + 0x8C` (`buf + 0x6C`) holds native ped sweat (`0.0..=1.0`), which drives:
+// - `MS_PedTransformPreSkinD` vertex-masked sweat (`attr0.z`) & global sweat (`attr0.w`)
+// - `PS_DeferredPedTexturedNC` Mode 9 anatomical sweat zones (`cb_243ebef2`, automatically bound
+//   per zone by `0x144E2FE72`: Head `0x12344CC7`, Upper `0xB1120E8A`, Lower `0xF2A28DAC`),
+//   pore-smoothing (`1 - min(0.8, v34)`), and `mrt2.w` glistening sweat clearcoat sheen.
+// At `body_sweat == 0%` we touch nothing, so natural gameplay sweat & drying resume immediately.
+unsafe extern "system" fn hook_update_ped_shader_instance(owner: usize, ped: usize) -> usize {
+    let orig_addr = ORIG_UPDATE_PED_SHADER_INSTANCE.load(Ordering::Acquire);
+    if orig_addr == 0 {
+        return 0;
+    }
+    let orig: unsafe extern "system" fn(usize, usize) -> usize =
+        unsafe { std::mem::transmute(orig_addr) };
+
+    let ret = unsafe { orig(owner, ped) };
+
+    if !is_valid_ptr(owner) || !is_valid_ptr(ped) {
+        return ret;
+    }
+    let Some(slot) = rva::identify_ped(ped) else {
+        return ret;
+    };
+    let is_player = rva::local_player_ped() == Some(ped);
+    if !is_player && !state::apply_to_npcs() {
+        return ret;
+    }
+
+    let sweat = desired_details(slot).body_sweat.clamp(0.0, 1.0);
+    if sweat < 0.005 {
+        return ret;
+    }
+
+    let Some(cur) = (unsafe { rd::<f32>(owner + 0x8C) }) else {
+        return ret;
+    };
+    let want = if cur.is_finite() { cur.max(sweat) } else { sweat };
+    if (want - cur).abs() > 1e-4 {
+        unsafe { ((owner + 0x8C) as *mut f32).write_unaligned(want) };
+        let b = base();
+        if b != 0 {
+            let mark_dirty: unsafe extern "system" fn(usize) =
+                unsafe { std::mem::transmute(b + rva::RVA_MARK_INSTANCE_BUF_DIRTY) };
+            unsafe { mark_dirty(owner) };
+        }
+        let si = slot_idx(slot);
+        if LOG_SWEAT_BUDGET[si]
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_sub(1))
+            .is_ok()
+        {
+            tracing::info!(
+                "vi_body [sweat]: slot={} player={is_player} owner={owner:#x} sweat={cur:.2}->{want:.2}",
+                slot.display_name()
+            );
+        }
+    }
+
+    ret
 }
 
 // --- Hook 7: ResolveStrandHair (`0x053F_FD00`) ---
@@ -1133,7 +1375,7 @@ unsafe extern "system" fn hook_resolve_strand_hair(
     }
 }
 
-/// Installs all 7 verified Stage 2 skin-overlay & strand-hair hooks.
+/// Installs all 9 verified Stage 2 skin-overlay, sweat, & strand-hair hooks.
 pub fn install(base: usize) {
     let hooks: &[(usize, &[u8], usize, &AtomicUsize, &str)] = &[
         (
@@ -1177,6 +1419,20 @@ pub fn install(base: usize) {
             hook_pack_mode4_overlays as *const () as usize,
             &ORIG_PACK_MODE4_OVERLAYS,
             "PackMode4Overlays",
+        ),
+        (
+            rva::RVA_PACK_MODE7_OVERLAYS,
+            rva::ENTRY_PACK_MODE7_OVERLAYS,
+            hook_pack_mode7_overlays as *const () as usize,
+            &ORIG_PACK_MODE7_OVERLAYS,
+            "PackMode7Overlays",
+        ),
+        (
+            rva::RVA_UPDATE_PED_SHADER_INSTANCE,
+            rva::ENTRY_UPDATE_PED_SHADER_INSTANCE,
+            hook_update_ped_shader_instance as *const () as usize,
+            &ORIG_UPDATE_PED_SHADER_INSTANCE,
+            "UpdatePedShaderInstance",
         ),
         (
             rva::RVA_RESOLVE_STRAND_HAIR,

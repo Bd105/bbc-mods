@@ -520,7 +520,8 @@ impl HairColorChoice {
     }
 }
 
-/// Native GTA 6 skin overlays (cellulite, stretchmarks, tanlines) & 3D body hair settings.
+/// Native GTA 6 skin overlays (cellulite, stretchmarks, tanlines, body oil), native ped sweat,
+/// & 3D body hair settings.
 #[derive(Clone, Copy, Debug, PartialEq, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct BodyDetails {
@@ -533,6 +534,10 @@ pub struct BodyDetails {
     pub pubic_hair_color: HairColorChoice,
     pub armpit_hair_style: ArmpitHairStyle,
     pub armpit_hair_color: HairColorChoice,
+    /// Native GTA 6 Skin Overlay Mode 7 glossy body oil film (`0.0..=1.0`, skin only).
+    pub body_oil: f32,
+    /// Native GTA 6 ped sweat & Mode 9 anatomical sweat sheen (`0.0..=1.0`).
+    pub body_sweat: f32,
 }
 
 impl BodyDetails {
@@ -545,6 +550,8 @@ impl BodyDetails {
             && matches!(self.pubic_hair_color, HairColorChoice::MatchHead)
             && matches!(self.armpit_hair_style, ArmpitHairStyle::Default)
             && matches!(self.armpit_hair_color, HairColorChoice::MatchHead)
+            && self.body_oil < 0.005
+            && self.body_sweat < 0.005
     }
 
     pub fn pack_u64(&self) -> u64 {
@@ -557,6 +564,8 @@ impl BodyDetails {
         let pub_col = self.pubic_hair_color.to_u8() as u64;
         let arm_style = self.armpit_hair_style.to_u8() as u64;
         let arm_col = self.armpit_hair_color.to_u8() as u64;
+        let oil_pct = (self.body_oil.clamp(0.0, 1.0) * 100.0).round() as u64;
+        let sweat_pct = (self.body_sweat.clamp(0.0, 1.0) * 100.0).round() as u64;
         (cell & 0x7F)
             | ((sm_style & 0x7) << 7)
             | ((sm_pct & 0x7F) << 10)
@@ -566,6 +575,8 @@ impl BodyDetails {
             | ((pub_col & 0x1F) << 30)
             | ((arm_style & 0x7) << 35)
             | ((arm_col & 0x1F) << 38)
+            | ((oil_pct & 0x7F) << 43)
+            | ((sweat_pct & 0x7F) << 50)
     }
 
     pub fn unpack_u64(bits: u64) -> Self {
@@ -578,6 +589,8 @@ impl BodyDetails {
         let pub_col = HairColorChoice::from_u8(((bits >> 30) & 0x1F) as u8);
         let arm_style = ArmpitHairStyle::from_u8(((bits >> 35) & 0x7) as u8);
         let arm_col = HairColorChoice::from_u8(((bits >> 38) & 0x1F) as u8);
+        let oil_pct = ((bits >> 43) & 0x7F).min(100) as f32 / 100.0;
+        let sweat_pct = ((bits >> 50) & 0x7F).min(100) as f32 / 100.0;
         Self {
             cellulite: cell,
             stretchmarks_style: sm_style,
@@ -588,12 +601,18 @@ impl BodyDetails {
             pubic_hair_color: pub_col,
             armpit_hair_style: arm_style,
             armpit_hair_color: arm_col,
+            body_oil: oil_pct,
+            body_sweat: sweat_pct,
         }
     }
 
+    /// Signature of GPU skin overlays requiring a ped composer rebuild (Cellulite, Stretchmarks,
+    /// Tanlines, and Mode 7 Body Oil). `body_sweat` is intentionally excluded because it updates
+    /// live every frame via `UpdatePedShaderInstance` with zero appearance reload.
     #[inline]
-    pub fn skin_overlay_sig(&self) -> u32 {
-        (self.pack_u64() & 0x07FF_FFFF) as u32
+    pub fn skin_overlay_sig(&self) -> u64 {
+        let bits = self.pack_u64();
+        (bits & 0x07FF_FFFF) | (((bits >> 43) & 0x7F) << 27)
     }
 
     #[inline]
@@ -2314,6 +2333,48 @@ mod tests {
         );
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn body_details_sweat_and_oil_pack_and_signatures() {
+        let mut d = BodyDetails::default();
+        assert!(d.is_default());
+        assert_eq!(d.pack_u64(), 0);
+        assert_eq!(d.skin_overlay_sig(), 0);
+
+        // Sweat is live per-frame (does NOT dirty skin_overlay_sig, does make is_default false).
+        d.body_sweat = 0.75;
+        assert!(!d.is_default());
+        assert_eq!(d.skin_overlay_sig(), 0);
+        let u1 = BodyDetails::unpack_u64(d.pack_u64());
+        assert!((u1.body_sweat - 0.75).abs() < 1e-4);
+        assert_eq!(u1.body_oil, 0.0);
+
+        // Oil IS a Mode 7 skin overlay (dirties skin_overlay_sig, preserves all other fields).
+        d.body_oil = 0.85;
+        d.cellulite = 0.40;
+        d.tanlines_style = TanlinesStyle::Bikini;
+        d.tanlines = 0.60;
+        d.pubic_hair_style = PubicHairStyle::Natural;
+        d.armpit_hair_color = HairColorChoice::Auburn;
+        let bits = d.pack_u64();
+        let u2 = BodyDetails::unpack_u64(bits);
+        assert!((u2.body_oil - 0.85).abs() < 1e-4);
+        assert!((u2.body_sweat - 0.75).abs() < 1e-4);
+        assert!((u2.cellulite - 0.40).abs() < 1e-4);
+        assert_eq!(u2.tanlines_style, TanlinesStyle::Bikini);
+        assert!((u2.tanlines - 0.60).abs() < 1e-4);
+        assert_eq!(u2.pubic_hair_style, PubicHairStyle::Natural);
+        assert_eq!(u2.armpit_hair_color, HairColorChoice::Auburn);
+        assert_ne!(d.skin_overlay_sig(), 0);
+
+        // Changing only sweat must NOT change skin_overlay_sig, while changing oil MUST.
+        let mut d_more_sweat = d;
+        d_more_sweat.body_sweat = 1.0;
+        assert_eq!(d.skin_overlay_sig(), d_more_sweat.skin_overlay_sig());
+        let mut d_more_oil = d;
+        d_more_oil.body_oil = 0.30;
+        assert_ne!(d.skin_overlay_sig(), d_more_oil.skin_overlay_sig());
     }
 
     #[test]

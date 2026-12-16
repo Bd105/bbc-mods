@@ -181,6 +181,8 @@ enum WardrobeRowKind {
     Stretchmarks,
     TanlinesStyle,
     Tanlines,
+    BodySweat,
+    BodyOil,
     PubicHairStyle,
     PubicHairColor,
     ArmpitHairStyle,
@@ -236,6 +238,8 @@ const FEMALE_ROWS: &[WardrobeRowKind] = &[
     WardrobeRowKind::Stretchmarks,
     WardrobeRowKind::TanlinesStyle,
     WardrobeRowKind::Tanlines,
+    WardrobeRowKind::BodySweat,
+    WardrobeRowKind::BodyOil,
     WardrobeRowKind::PubicHairStyle,
     WardrobeRowKind::PubicHairColor,
     WardrobeRowKind::ArmpitHairStyle,
@@ -285,6 +289,8 @@ const MALE_ROWS: &[WardrobeRowKind] = &[
     WardrobeRowKind::Stretchmarks,
     WardrobeRowKind::TanlinesStyle,
     WardrobeRowKind::Tanlines,
+    WardrobeRowKind::BodySweat,
+    WardrobeRowKind::BodyOil,
     WardrobeRowKind::PubicHairStyle,
     WardrobeRowKind::PubicHairColor,
     WardrobeRowKind::ArmpitHairStyle,
@@ -370,7 +376,7 @@ static TREE: Mutex<TreeState> = Mutex::new(TreeState {
 static LAST_CATLIST_SIG: AtomicU64 = AtomicU64::new(u64::MAX);
 
 // Live `shop_item` object tracking + ping-pong hash state for instant 60 FPS row label updates!
-const MAX_ROWS: usize = 51;
+const MAX_ROWS: usize = 53;
 const LABEL_TEXT_WORD_MASK: u64 = 1u64 << 10; // +0x28: Scaleform `shop_item.LabelText` hash field
 const _: () = assert!(FEMALE_ROWS.len() == MAX_ROWS);
 const _: () = assert!(MALE_ROWS.len() <= MAX_ROWS);
@@ -2113,6 +2119,14 @@ fn format_row_label(row: WardrobeRowKind, view: &LabelView, draft: &BodyPreset) 
             let v = draft.details.tanlines;
             format!("Tanlines: {} {:.0}%", slider_bar(v, 0.0, 1.0), v * 100.0)
         }
+        WardrobeRowKind::BodySweat => {
+            let v = draft.details.body_sweat;
+            format!("Body Sweat: {} {:.0}%", slider_bar(v, 0.0, 1.0), v * 100.0)
+        }
+        WardrobeRowKind::BodyOil => {
+            let v = draft.details.body_oil;
+            format!("Body Oil: {} {:.0}%", slider_bar(v, 0.0, 1.0), v * 100.0)
+        }
         WardrobeRowKind::PubicHairStyle => {
             format!("Pubic Hair: {} (L/R)", draft.details.pubic_hair_style.label())
         }
@@ -2713,6 +2727,24 @@ fn step_row(idx: usize, dir: f32, fine: bool, now_ms: u64) {
                 s.pending_delete_slug = None;
             }
         }
+        WardrobeRowKind::BodySweat => {
+            let d = if fine { 0.02 } else { 0.05 } * dir;
+            draft.details.body_sweat = ((draft.details.body_sweat + d).clamp(0.0, 1.0) * 100.0).round() / 100.0;
+            if let Ok(mut s) = SESSION.lock() {
+                s.modified_sliders = true;
+                s.dirty_session = true;
+                s.pending_delete_slug = None;
+            }
+        }
+        WardrobeRowKind::BodyOil => {
+            let d = if fine { 0.02 } else { 0.05 } * dir;
+            draft.details.body_oil = ((draft.details.body_oil + d).clamp(0.0, 1.0) * 100.0).round() / 100.0;
+            if let Ok(mut s) = SESSION.lock() {
+                s.modified_sliders = true;
+                s.dirty_session = true;
+                s.pending_delete_slug = None;
+            }
+        }
         WardrobeRowKind::PubicHairStyle => {
             let all = PubicHairStyle::ALL;
             let pos = all.iter().position(|&t| t == draft.details.pubic_hair_style).unwrap_or(0) as isize;
@@ -2805,6 +2837,8 @@ fn reset_single_row(idx: usize, now_ms: u64) {
             draft.details.tanlines = 0.0;
         }
         WardrobeRowKind::Tanlines => draft.details.tanlines = 0.0,
+        WardrobeRowKind::BodySweat => draft.details.body_sweat = 0.0,
+        WardrobeRowKind::BodyOil => draft.details.body_oil = 0.0,
         WardrobeRowKind::PubicHairStyle => draft.details.pubic_hair_style = PubicHairStyle::Default,
         WardrobeRowKind::PubicHairColor => draft.details.pubic_hair_color = HairColorChoice::MatchHead,
         WardrobeRowKind::ArmpitHairStyle => draft.details.armpit_hair_style = ArmpitHairStyle::Default,
