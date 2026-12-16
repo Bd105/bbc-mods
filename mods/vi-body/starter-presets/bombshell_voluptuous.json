@@ -5,7 +5,7 @@
   "gender": "female",
   "description": "Ultra-curvy bombshell preset pushing GTA 6's native rig cleanly without pelvis shelf distortion.",
   "uncapped": true,
-  "normal_tier": "smooth",
+  "normal_tier": "auto",
   "morphs": {
     "gcbreastheight": 0.25,
     "gcbreasts": 1.1,

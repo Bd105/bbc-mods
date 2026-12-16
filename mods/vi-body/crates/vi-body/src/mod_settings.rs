@@ -14,7 +14,10 @@
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicU8, Ordering};
 
-use body_core::{BodyGender, BodyPreset, CharacterSlot, NormalTier};
+use body_core::{
+    ArmpitHairStyle, BodyGender, BodyPreset, CharacterSlot, HairColorChoice, NormalTier,
+    PubicHairStyle, StretchmarksStyle, TanlinesStyle,
+};
 
 use crate::rva;
 use crate::sdk::{self, CValuesPush};
@@ -202,6 +205,130 @@ fn idx_to_bone(i: usize) -> f32 {
     (step as f32) * 0.05
 }
 
+// 0%..100% slider in 5% steps (21 ticks) for Cellulite / Stretchmarks / Tanlines
+extern "C" fn values_unit_pct(ctx: *mut c_void, push: CValuesPush) {
+    for step in 0i32..=20i32 {
+        let s = format!("{}%", step * 5);
+        push_str(ctx, push, &s);
+    }
+}
+fn unit_to_idx(v: f32) -> usize {
+    (v.clamp(0.0, 1.0) * 20.0).round() as usize
+}
+fn idx_to_unit(i: usize) -> f32 {
+    (i.min(20) as f32) * 0.05
+}
+
+extern "C" fn get_cellulite() -> usize { unit_to_idx(current_draft_for_sculpt().details.cellulite) }
+extern "C" fn set_cellulite(i: usize) {
+    let v = idx_to_unit(i);
+    update_sculpt_draft(|p| p.details.cellulite = v);
+}
+
+extern "C" fn values_stretch_style(ctx: *mut c_void, push: CValuesPush) {
+    for t in StretchmarksStyle::ALL { push_str(ctx, push, t.label()); }
+}
+extern "C" fn get_stretch_style() -> usize {
+    let cur = current_draft_for_sculpt().details.stretchmarks_style;
+    StretchmarksStyle::ALL.iter().position(|&x| x == cur).unwrap_or(0)
+}
+extern "C" fn set_stretch_style(i: usize) {
+    if let Some(&t) = StretchmarksStyle::ALL.get(i) {
+        update_sculpt_draft(|p| {
+            p.details.stretchmarks_style = t;
+            if t != StretchmarksStyle::Off && p.details.stretchmarks < 0.05 {
+                p.details.stretchmarks = 1.0;
+            }
+        });
+    }
+}
+extern "C" fn get_stretch_amt() -> usize { unit_to_idx(current_draft_for_sculpt().details.stretchmarks) }
+extern "C" fn set_stretch_amt(i: usize) {
+    let v = idx_to_unit(i);
+    update_sculpt_draft(|p| {
+        p.details.stretchmarks = v;
+        if v > 0.0 && p.details.stretchmarks_style == StretchmarksStyle::Off {
+            p.details.stretchmarks_style = StretchmarksStyle::HipsThighs;
+        }
+    });
+}
+
+extern "C" fn values_tan_style(ctx: *mut c_void, push: CValuesPush) {
+    for t in TanlinesStyle::ALL { push_str(ctx, push, t.label()); }
+}
+extern "C" fn get_tan_style() -> usize {
+    let cur = current_draft_for_sculpt().details.tanlines_style;
+    TanlinesStyle::ALL.iter().position(|&x| x == cur).unwrap_or(0)
+}
+extern "C" fn set_tan_style(i: usize) {
+    if let Some(&t) = TanlinesStyle::ALL.get(i) {
+        update_sculpt_draft(|p| {
+            p.details.tanlines_style = t;
+            if t != TanlinesStyle::Off && p.details.tanlines < 0.05 {
+                p.details.tanlines = 1.0;
+            }
+        });
+    }
+}
+extern "C" fn get_tan_amt() -> usize { unit_to_idx(current_draft_for_sculpt().details.tanlines) }
+extern "C" fn set_tan_amt(i: usize) {
+    let v = idx_to_unit(i);
+    update_sculpt_draft(|p| {
+        p.details.tanlines = v;
+        if v > 0.0 && p.details.tanlines_style == TanlinesStyle::Off {
+            p.details.tanlines_style = TanlinesStyle::Bikini;
+        }
+    });
+}
+
+extern "C" fn values_pubic_style(ctx: *mut c_void, push: CValuesPush) {
+    for t in PubicHairStyle::ALL { push_str(ctx, push, t.label()); }
+}
+extern "C" fn get_pubic_style() -> usize {
+    let cur = current_draft_for_sculpt().details.pubic_hair_style;
+    PubicHairStyle::ALL.iter().position(|&x| x == cur).unwrap_or(0)
+}
+extern "C" fn set_pubic_style(i: usize) {
+    if let Some(&t) = PubicHairStyle::ALL.get(i) {
+        update_sculpt_draft(|p| p.details.pubic_hair_style = t);
+    }
+}
+
+extern "C" fn values_armpit_style(ctx: *mut c_void, push: CValuesPush) {
+    for t in ArmpitHairStyle::ALL { push_str(ctx, push, t.label()); }
+}
+extern "C" fn get_armpit_style() -> usize {
+    let cur = current_draft_for_sculpt().details.armpit_hair_style;
+    ArmpitHairStyle::ALL.iter().position(|&x| x == cur).unwrap_or(0)
+}
+extern "C" fn set_armpit_style(i: usize) {
+    if let Some(&t) = ArmpitHairStyle::ALL.get(i) {
+        update_sculpt_draft(|p| p.details.armpit_hair_style = t);
+    }
+}
+
+extern "C" fn values_hair_color(ctx: *mut c_void, push: CValuesPush) {
+    for c in HairColorChoice::ALL { push_str(ctx, push, c.label()); }
+}
+extern "C" fn get_pubic_color() -> usize {
+    let cur = current_draft_for_sculpt().details.pubic_hair_color;
+    HairColorChoice::ALL.iter().position(|&x| x == cur).unwrap_or(0)
+}
+extern "C" fn set_pubic_color(i: usize) {
+    if let Some(&c) = HairColorChoice::ALL.get(i) {
+        update_sculpt_draft(|p| p.details.pubic_hair_color = c);
+    }
+}
+extern "C" fn get_armpit_color() -> usize {
+    let cur = current_draft_for_sculpt().details.armpit_hair_color;
+    HairColorChoice::ALL.iter().position(|&x| x == cur).unwrap_or(0)
+}
+extern "C" fn set_armpit_color(i: usize) {
+    if let Some(&c) = HairColorChoice::ALL.get(i) {
+        update_sculpt_draft(|p| p.details.armpit_hair_color = c);
+    }
+}
+
 macro_rules! def_morph_slider {
     ($get:ident, $set:ident, $id:literal) => {
         extern "C" fn $get() -> usize {
@@ -240,11 +367,13 @@ def_morph_slider!(get_wbelly, set_wbelly, "gcweightbelly");
 def_morph_slider!(get_wmuffin, set_wmuffin, "gcweightmuffin");
 def_morph_slider!(get_whip, set_whip, "gcweighthip");
 def_morph_slider!(get_wthigh, set_wthigh, "gcweightthigh");
+def_morph_slider!(get_wcalf, set_wcalf, "gcweightcalf");
 def_morph_slider!(get_wbutt, set_wbutt, "gcweightbutt");
 def_morph_slider!(get_wchest, set_wchest, "gcweightchest");
 def_morph_slider!(get_mabs, set_mabs, "gcmusclebelly");
 def_morph_slider!(get_mglutes, set_mglutes, "gcmusclebutt");
 def_morph_slider!(get_mquads, set_mquads, "gcmusclethigh");
+def_morph_slider!(get_mcalves, set_mcalves, "gcmusclecalf");
 def_morph_slider!(get_mchest, set_mchest, "gcmusclechest");
 def_morph_slider!(get_mbiceps, set_mbiceps, "gcmusclebiceps");
 def_morph_slider!(get_mshoulders, set_mshoulders, "gcmuscleshoulder");
@@ -257,6 +386,7 @@ def_bone_slider!(get_breast_bone, set_breast_bone, breast_bone_scale, 0.60, 1.90
 def_bone_slider!(get_butt_bone, set_butt_bone, butt_bone_scale, 0.60, 1.90);
 def_bone_slider!(get_waist_bone, set_waist_bone, waist_bone_scale, 0.65, 1.60);
 def_bone_slider!(get_thigh_bone, set_thigh_bone, thigh_bone_scale, 0.70, 1.75);
+def_bone_slider!(get_calf_bone, set_calf_bone, calf_bone_scale, 0.70, 1.75);
 
 // --- OBody NPC Switcher & World Auto-Distribution Mod Settings ---
 const KB_KEY_OPTIONS: &[(&str, i32, i32)] = &[
@@ -394,6 +524,7 @@ pub fn register_all() {
     sdk::register_choice(g3, "vi_body.mabs", "Abs / Abdomen Muscle", "Sculpted abs & core definition (gcmusclebelly).", values_morph_pct, get_mabs, set_mabs);
     sdk::register_choice(g3, "vi_body.mglutes", "Glutes Muscle", "Athletic lifted glute muscle (gcmusclebutt).", values_morph_pct, get_mglutes, set_mglutes);
     sdk::register_choice(g3, "vi_body.mquads", "Thigh / Quad Muscle", "Athletic thigh & quad definition (gcmusclethigh).", values_morph_pct, get_mquads, set_mquads);
+    sdk::register_choice(g3, "vi_body.mcalves", "Calf Muscle", "Athletic calf muscle definition (gcmusclecalf).", values_morph_pct, get_mcalves, set_mcalves);
     sdk::register_choice(g3, "vi_body.mchest", "Chest / Pec Muscle", "Upper chest / pec muscle volume (gcmusclechest).", values_morph_pct, get_mchest, set_mchest);
     sdk::register_choice(g3, "vi_body.mbiceps", "Biceps Muscle", "Upper arm biceps volume (gcmusclebiceps).", values_morph_pct, get_mbiceps, set_mbiceps);
     sdk::register_choice(g3, "vi_body.mshoulders", "Shoulders Muscle", "Deltoid & shoulder width (gcmuscleshoulder).", values_morph_pct, get_mshoulders, set_mshoulders);
@@ -401,10 +532,12 @@ pub fn register_all() {
     sdk::register_choice(g3, "vi_body.wmuffin", "Love Handles / Muffin", "Side waist fullness (negative = tighter hourglass).", values_morph_pct, get_wmuffin, set_wmuffin);
     sdk::register_choice(g3, "vi_body.whip", "Hip Fullness", "Soft hip curve fullness (gcweighthip).", values_morph_pct, get_whip, set_whip);
     sdk::register_choice(g3, "vi_body.wthigh", "Thigh Fullness", "Thick soft thighs (gcweightthigh).", values_morph_pct, get_wthigh, set_wthigh);
+    sdk::register_choice(g3, "vi_body.wcalf", "Calf Fullness", "Lower-leg calf fullness & thickness (gcweightcalf).", values_morph_pct, get_wcalf, set_wcalf);
     sdk::register_choice(g3, "vi_body.wbutt", "Butt Softness", "Plush glute volume (gcweightbutt).", values_morph_pct, get_wbutt, set_wbutt);
     sdk::register_choice(g3, "vi_body.wchest", "Chest Fullness", "Soft chest & bust weight (gcweightchest).", values_morph_pct, get_wchest, set_wchest);
     sdk::register_choice(g3, "vi_body.waistb", "Waist Hyper Bone", "Multiplicative BM_Stomach bone scale (100% = stock).", values_bone_pct, get_waist_bone, set_waist_bone);
     sdk::register_choice(g3, "vi_body.thighb", "Thigh Hyper Bone", "Multiplicative BM_L/R_Thigh bone scale (100% = stock).", values_bone_pct, get_thigh_bone, set_thigh_bone);
+    sdk::register_choice(g3, "vi_body.calfb", "Calf Hyper Bone", "Multiplicative BM_L/R_Calf radial bone scale (100% = stock).", values_bone_pct, get_calf_bone, set_calf_bone);
 
     // Tab 4: Jason Male Anatomy
     let g4 = "Body: Jason Anatomy";
@@ -413,15 +546,27 @@ pub fn register_all() {
     sdk::register_choice(g4, "vi_body.phead", "Jason Glans / Head Size", "Multiplicative MH_C_PenisHead scale.", values_bone_pct, get_penis_head, set_penis_head);
     sdk::register_choice(g4, "vi_body.scrot", "Jason Scrotum / Balls", "Multiplicative MH_C_Scrotum & testicles scale.", values_bone_pct, get_scrotum, set_scrotum);
 
-    // Tab 5: VI OBody (Real-Time NPC Switcher & Optional World Auto-Distribution)
-    let g5 = "OBody: NPC Switcher";
-    sdk::register_switch(g5, "vi_body.obody.on", "Enable OBody NPC Switcher", "Stare at any female NPC and press your keybind to open the native CBBE preset list window.", get_obody_enabled, set_obody_enabled);
-    sdk::register_choice(g5, "vi_body.obody.kb", "Keyboard Keybind", "Key to open the live OBody preset list while staring at an NPC (default: O).", values_obody_kb, get_obody_kb, set_obody_kb);
-    sdk::register_choice(g5, "vi_body.obody.pad", "Controller Combo", "Controller button combo to open OBody live (default: LB + D-Pad Down).", values_obody_pad, get_obody_pad, set_obody_pad);
-    sdk::register_switch(g5, "vi_body.obody.hold", "Hold Targeted NPC Still", "Pause the targeted NPC's walking while you browse CBBE presets so she stays in front of you.", get_obody_hold, set_obody_hold);
-    sdk::register_choice(g5, "vi_body.obody.range", "Max Stare Range", "Maximum distance in meters for staring at an NPC to target her.", values_obody_range, get_obody_range, set_obody_range);
-    sdk::register_switch(g5, "vi_body.obody.autodist", "World Auto-Distribution (Female NPCs)", "Optional OBody NG style random CBBE preset distribution across spawned female street & club NPCs.", get_obody_autodist, set_obody_autodist);
-    sdk::register_choice(g5, "vi_body.obody.clear", "Clear Saved NPC Models", "Step Right to clear all persistent 'Save Preset For This NPC Model' overrides.", values_obody_clear_models, get_obody_clear_models, set_obody_clear_models);
+    // Tab 5: Skin Details & Body Hair (Cellulite, Stretchmarks, Tanlines, Pubic & Armpit Hair)
+    let g5 = "Body: Skin & Hair";
+    sdk::register_choice(g5, "vi_body.cellulite", "Cellulite", "Native lower-body cellulite normal-map dimpling (0-100%).", values_unit_pct, get_cellulite, set_cellulite);
+    sdk::register_choice(g5, "vi_body.stretch_style", "Stretchmark Area", "Native pure-normal stretchmarks on hips/thighs, butt, or full body.", values_stretch_style, get_stretch_style, set_stretch_style);
+    sdk::register_choice(g5, "vi_body.stretch_amt", "Stretchmarks Strength", "Stretchmark normal-map intensity (0-100%).", values_unit_pct, get_stretch_amt, set_stretch_amt);
+    sdk::register_choice(g5, "vi_body.tan_style", "Tanlines Style", "Native chromophore tanline / sunburn silhouette (Bikini, Halter, Tank & Shorts, Crop, Sunburn).", values_tan_style, get_tan_style, set_tan_style);
+    sdk::register_choice(g5, "vi_body.tan_amt", "Tanlines Strength", "Tanline / sunburn intensity (0-100%).", values_unit_pct, get_tan_amt, set_tan_amt);
+    sdk::register_choice(g5, "vi_body.pubic_style", "Pubic Hair Style", "Native 3D strand pubic hair density (Default, Shaved, Light, Natural, Full Bush).", values_pubic_style, get_pubic_style, set_pubic_style);
+    sdk::register_choice(g5, "vi_body.pubic_color", "Pubic Hair Color", "Native GTA 6 hair colour set override for pubic hair.", values_hair_color, get_pubic_color, set_pubic_color);
+    sdk::register_choice(g5, "vi_body.armpit_style", "Armpit Hair Style", "Native 3D strand armpit hair density (Default, Shaved, Stubble, Light, Regular, Thick).", values_armpit_style, get_armpit_style, set_armpit_style);
+    sdk::register_choice(g5, "vi_body.armpit_color", "Armpit Hair Color", "Native GTA 6 hair colour set override for armpit hair.", values_hair_color, get_armpit_color, set_armpit_color);
 
-    tracing::info!("vi_body: registered 5 native Pause Menu > Mod Settings tabs (incl. OBody)");
+    // Tab 6: VI OBody (Real-Time NPC Switcher & Optional World Auto-Distribution)
+    let g6 = "OBody: NPC Switcher";
+    sdk::register_switch(g6, "vi_body.obody.on", "Enable OBody NPC Switcher", "Stare at any female NPC and press your keybind to open the native CBBE preset list window.", get_obody_enabled, set_obody_enabled);
+    sdk::register_choice(g6, "vi_body.obody.kb", "Keyboard Keybind", "Key to open the live OBody preset list while staring at an NPC (default: O).", values_obody_kb, get_obody_kb, set_obody_kb);
+    sdk::register_choice(g6, "vi_body.obody.pad", "Controller Combo", "Controller button combo to open OBody live (default: LB + D-Pad Down).", values_obody_pad, get_obody_pad, set_obody_pad);
+    sdk::register_switch(g6, "vi_body.obody.hold", "Hold Targeted NPC Still", "Pause the targeted NPC's walking while you browse CBBE presets so she stays in front of you.", get_obody_hold, set_obody_hold);
+    sdk::register_choice(g6, "vi_body.obody.range", "Max Stare Range", "Maximum distance in meters for staring at an NPC to target her.", values_obody_range, get_obody_range, set_obody_range);
+    sdk::register_switch(g6, "vi_body.obody.autodist", "World Auto-Distribution (Female NPCs)", "Optional OBody NG style random CBBE preset distribution across spawned female street & club NPCs.", get_obody_autodist, set_obody_autodist);
+    sdk::register_choice(g6, "vi_body.obody.clear", "Clear Saved NPC Models", "Step Right to clear all persistent 'Save Preset For This NPC Model' overrides.", values_obody_clear_models, get_obody_clear_models, set_obody_clear_models);
+
+    tracing::info!("vi_body: registered 6 native Pause Menu > Mod Settings tabs (incl. Skin & Hair + OBody)");
 }

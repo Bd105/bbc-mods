@@ -88,13 +88,21 @@ static FEM_LOWER_HEAVY: FlexTex31266 = FlexTex31266 {
 static ORIG_APPLY_BODYSHAPE: AtomicUsize = AtomicUsize::new(0);
 static ORIG_LOOKUP_FLEX31266: AtomicUsize = AtomicUsize::new(0);
 static LOG_BUDGET: AtomicU32 = AtomicU32::new(60);
+static FLEX_LOG_BUDGET: AtomicU32 = AtomicU32::new(60);
 
-/// Desired concrete normal-map tier per character slot (`0=Smooth, 1=Athletic, 2=SixPackAbs, 3=Heavy`).
+/// Desired concrete normal-map tier per character slot:
+/// `0 = Passthrough (vanilla), 1 = Athletic, 2 = SixPackAbs, 3 = Heavy, 4 = Explicit Smooth`.
+pub const TIER_PASSTHROUGH: u32 = 0;
+pub const TIER_ATHLETIC: u32 = 1;
+pub const TIER_MAX_MUSCLE: u32 = 2;
+pub const TIER_HEAVY: u32 = 3;
+pub const TIER_SMOOTH: u32 = 4;
+
 static DESIRED_TIER: [AtomicU32; 4] = [
-    AtomicU32::new(0),
-    AtomicU32::new(0),
-    AtomicU32::new(0),
-    AtomicU32::new(0),
+    AtomicU32::new(TIER_PASSTHROUGH),
+    AtomicU32::new(TIER_PASSTHROUGH),
+    AtomicU32::new(TIER_PASSTHROUGH),
+    AtomicU32::new(TIER_PASSTHROUGH),
 ];
 
 #[inline]
@@ -110,18 +118,24 @@ fn slot_idx(slot: CharacterSlot) -> usize {
 #[inline]
 fn tier_to_u32(tier: NormalTier) -> u32 {
     match tier {
-        NormalTier::Auto | NormalTier::Smooth => 0,
-        NormalTier::Athletic => 1,
-        NormalTier::SixPackAbs => 2,
-        NormalTier::Heavy => 3,
+        NormalTier::Auto | NormalTier::Smooth => TIER_SMOOTH,
+        NormalTier::Athletic => TIER_ATHLETIC,
+        NormalTier::SixPackAbs => TIER_MAX_MUSCLE,
+        NormalTier::Heavy => TIER_HEAVY,
     }
+}
+
+#[inline]
+pub fn desired_tier(slot: CharacterSlot) -> u32 {
+    DESIRED_TIER[slot_idx(slot)].load(Ordering::Acquire)
 }
 
 pub fn update_desired_tiers() {
     for slot in CharacterSlot::ALL {
         let t = state::effective_preset(slot)
+            .filter(|p| !p.is_vanilla_passthrough())
             .map(|p| tier_to_u32(p.resolved_normal_tier()))
-            .unwrap_or(0);
+            .unwrap_or(TIER_PASSTHROUGH);
         DESIRED_TIER[slot_idx(slot)].store(t, Ordering::Release);
     }
 }
@@ -357,13 +371,24 @@ unsafe extern "system" fn hook_lookup_flex31266(
     if let Some(slot) = native_slot {
         let tier = DESIRED_TIER[slot_idx(slot)].load(Ordering::Acquire);
         let new_tag = match tier {
-            1 => TAG_ATHLETIC,
-            2 => TAG_MAX_MUSCLE,
-            3 => TAG_HEAVY,
+            TIER_ATHLETIC => TAG_ATHLETIC,
+            TIER_MAX_MUSCLE => TAG_MAX_MUSCLE,
+            TIER_HEAVY => TAG_HEAVY,
+            TIER_SMOOTH => TAG_SMOOTH,
             _ => bodytype_tag,
         };
         let res = unsafe { orig(variant, piece_id, new_tag, store) };
         if res != 0 {
+            if new_tag != bodytype_tag
+                && FLEX_LOG_BUDGET
+                    .try_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_sub(1))
+                    .is_ok()
+            {
+                tracing::info!(
+                    "vi_body [flex31266]: slot={} piece={piece_id:#010x} tag={bodytype_tag:#010x} -> {new_tag:#010x} (tier={tier})",
+                    slot.display_name(),
+                );
+            }
             return res;
         }
         return unsafe { orig(variant, piece_id, bodytype_tag, store) };
@@ -389,15 +414,23 @@ unsafe extern "system" fn hook_lookup_flex31266(
 
     let tier = DESIRED_TIER[slot_idx(slot)].load(Ordering::Acquire);
     let out: *const FlexTex31266 = match (is_upper, tier) {
-        (true, 1) => &FEM_UPPER_ATHLETIC,
-        (true, 2) => &FEM_UPPER_MAX_MUSCLE,
-        (true, 3) => &FEM_UPPER_HEAVY,
-        (false, 1) => &FEM_LOWER_ATHLETIC,
-        (false, 2) => &FEM_LOWER_MAX_MUSCLE,
-        (false, 3) => &FEM_LOWER_HEAVY,
+        (true, TIER_ATHLETIC) => &FEM_UPPER_ATHLETIC,
+        (true, TIER_MAX_MUSCLE) => &FEM_UPPER_MAX_MUSCLE,
+        (true, TIER_HEAVY) => &FEM_UPPER_HEAVY,
+        (false, TIER_ATHLETIC) => &FEM_LOWER_ATHLETIC,
+        (false, TIER_MAX_MUSCLE) => &FEM_LOWER_MAX_MUSCLE,
+        (false, TIER_HEAVY) => &FEM_LOWER_HEAVY,
         _ => return res,
     };
-    let _ = TAG_SMOOTH;
+    if FLEX_LOG_BUDGET
+        .try_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_sub(1))
+        .is_ok()
+    {
+        tracing::info!(
+            "vi_body [flex31266]: slot={} piece={piece_id:#010x} upper={is_upper} -> tier={tier}",
+            slot.display_name(),
+        );
+    }
     out as usize
 }
 

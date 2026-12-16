@@ -5,7 +5,7 @@
   "gender": "female",
   "description": "Classic CBBE curvy silhouette: fuller bust, snatched waist, wide hips & lifted glutes.",
   "uncapped": false,
-  "normal_tier": "smooth",
+  "normal_tier": "auto",
   "morphs": {
     "gcbreastheight": 0.2,
     "gcbreasts": 0.85,

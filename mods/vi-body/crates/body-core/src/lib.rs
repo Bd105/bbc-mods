@@ -132,6 +132,468 @@ impl NormalTier {
     }
 }
 
+/// Native GTA 6 `skin_overlays.json` stretchmark placement style (`mode=6`, pure normal maps).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StretchmarksStyle {
+    #[default]
+    Off,
+    /// Outer thighs & hips (`0x4AEC_C0C7`).
+    HipsThighs,
+    /// Hips, outer thighs & upper glutes (`0x4AEC_C0C7` + `0x891E_BD2A`).
+    HipsButt,
+    /// Full body: hips/thighs/butt + upper belly/torso (`+ 0xAD9C_3CA0`).
+    FullBody,
+}
+
+impl StretchmarksStyle {
+    pub const ALL: [Self; 4] = [Self::Off, Self::HipsThighs, Self::HipsButt, Self::FullBody];
+
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Off => "Off",
+            Self::HipsThighs => "Hips & Thighs",
+            Self::HipsButt => "Hips & Butt",
+            Self::FullBody => "Full Body (Belly+Hips)",
+        }
+    }
+
+    pub const fn to_u8(self) -> u8 {
+        match self {
+            Self::Off => 0,
+            Self::HipsThighs => 1,
+            Self::HipsButt => 2,
+            Self::FullBody => 3,
+        }
+    }
+
+    pub const fn from_u8(v: u8) -> Self {
+        match v {
+            1 => Self::HipsThighs,
+            2 => Self::HipsButt,
+            3 => Self::FullBody,
+            _ => Self::Off,
+        }
+    }
+}
+
+/// Native GTA 6 `skin_overlays.json` `mode=4` chromophore tanline & sunburn presets.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TanlinesStyle {
+    #[default]
+    Off,
+    /// Triangle bikini top (`0x0C03_6957`) + bikini bottom (`0x033A_DABF`).
+    Bikini,
+    /// Halter bikini top (`0xE78D_A06C`) + bikini bottom (`0x033A_DABF`).
+    HalterBikini,
+    /// Tank top (`0x9FF7_9141`) + shorts (`0xB450_62AE`).
+    TankShorts,
+    /// Crop top (`0x232E_8B0E`) + bikini bottom (`0x033A_DABF`).
+    CropBikini,
+    /// Sunburn triangle bikini (`0x067A_92B8` + `0x0858_D3DA`, hemoglobin flush).
+    SunburnBikini,
+}
+
+impl TanlinesStyle {
+    pub const ALL: [Self; 6] = [
+        Self::Off,
+        Self::Bikini,
+        Self::HalterBikini,
+        Self::TankShorts,
+        Self::CropBikini,
+        Self::SunburnBikini,
+    ];
+
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Off => "Off",
+            Self::Bikini => "Bikini",
+            Self::HalterBikini => "Halter Bikini",
+            Self::TankShorts => "Tank & Shorts",
+            Self::CropBikini => "Crop & Bikini",
+            Self::SunburnBikini => "Sunburn Bikini",
+        }
+    }
+
+    pub const fn to_u8(self) -> u8 {
+        match self {
+            Self::Off => 0,
+            Self::Bikini => 1,
+            Self::HalterBikini => 2,
+            Self::TankShorts => 3,
+            Self::CropBikini => 4,
+            Self::SunburnBikini => 5,
+        }
+    }
+
+    pub const fn from_u8(v: u8) -> Self {
+        match v {
+            1 => Self::Bikini,
+            2 => Self::HalterBikini,
+            3 => Self::TankShorts,
+            4 => Self::CropBikini,
+            5 => Self::SunburnBikini,
+            _ => Self::Off,
+        }
+    }
+}
+
+/// Native GTA 6 3D strand pubic hair styles (`0x8C8F_5410` / `0xA228_CC57`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PubicHairStyle {
+    #[default]
+    Default,
+    Shaved,
+    Light,
+    Natural,
+    FullBush,
+}
+
+impl PubicHairStyle {
+    pub const ALL: [Self; 5] = [
+        Self::Default,
+        Self::Shaved,
+        Self::Light,
+        Self::Natural,
+        Self::FullBush,
+    ];
+
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Default => "Default (Stock)",
+            Self::Shaved => "Shaved / Bare",
+            Self::Light => "Light Trimmed",
+            Self::Natural => "Natural Bush",
+            Self::FullBush => "Full Thick Bush",
+        }
+    }
+
+    pub const fn to_u8(self) -> u8 {
+        match self {
+            Self::Default => 0,
+            Self::Shaved => 1,
+            Self::Light => 2,
+            Self::Natural => 3,
+            Self::FullBush => 4,
+        }
+    }
+
+    pub const fn from_u8(v: u8) -> Self {
+        match v {
+            1 => Self::Shaved,
+            2 => Self::Light,
+            3 => Self::Natural,
+            4 => Self::FullBush,
+            _ => Self::Default,
+        }
+    }
+}
+
+/// Native GTA 6 3D strand armpit hair styles (`0x13CF_4B00` + `Shave_Bodyhair_001..003`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ArmpitHairStyle {
+    #[default]
+    Default,
+    Shaved,
+    Stubble,
+    Light,
+    Regular,
+    Thick,
+}
+
+impl ArmpitHairStyle {
+    pub const ALL: [Self; 6] = [
+        Self::Default,
+        Self::Shaved,
+        Self::Stubble,
+        Self::Light,
+        Self::Regular,
+        Self::Thick,
+    ];
+
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Default => "Default (Stock)",
+            Self::Shaved => "Shaved / Smooth",
+            Self::Stubble => "Light Stubble",
+            Self::Light => "Light Hair",
+            Self::Regular => "Natural Hairy",
+            Self::Thick => "Full Thick Hair",
+        }
+    }
+
+    pub const fn to_u8(self) -> u8 {
+        match self {
+            Self::Default => 0,
+            Self::Shaved => 1,
+            Self::Stubble => 2,
+            Self::Light => 3,
+            Self::Regular => 4,
+            Self::Thick => 5,
+        }
+    }
+
+    pub const fn from_u8(v: u8) -> Self {
+        match v {
+            1 => Self::Shaved,
+            2 => Self::Stubble,
+            3 => Self::Light,
+            4 => Self::Regular,
+            5 => Self::Thick,
+            _ => Self::Default,
+        }
+    }
+}
+
+/// Verified native GTA 6 `hair_tables.json` `colour_sets` choices for body/pubic/armpit hair.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum HairColorChoice {
+    #[default]
+    MatchHead,
+    JetBlack,
+    NaturalBlack,
+    DarkBrown,
+    Chestnut,
+    AshBrown,
+    Copper,
+    Auburn,
+    Burgundy,
+    Ginger,
+    DarkBlonde,
+    GoldenBlonde,
+    BleachBlonde,
+    Platinum,
+    Silver,
+    White,
+    Pink,
+    RosePink,
+    NeonRed,
+    Blue,
+    Purple,
+    NeonGreen,
+}
+
+impl HairColorChoice {
+    pub const ALL: [Self; 22] = [
+        Self::MatchHead,
+        Self::JetBlack,
+        Self::NaturalBlack,
+        Self::DarkBrown,
+        Self::Chestnut,
+        Self::AshBrown,
+        Self::Copper,
+        Self::Auburn,
+        Self::Burgundy,
+        Self::Ginger,
+        Self::DarkBlonde,
+        Self::GoldenBlonde,
+        Self::BleachBlonde,
+        Self::Platinum,
+        Self::Silver,
+        Self::White,
+        Self::Pink,
+        Self::RosePink,
+        Self::NeonRed,
+        Self::Blue,
+        Self::Purple,
+        Self::NeonGreen,
+    ];
+
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::MatchHead => "Match Head Hair",
+            Self::JetBlack => "Jet Black",
+            Self::NaturalBlack => "Natural Black",
+            Self::DarkBrown => "Dark Brown",
+            Self::Chestnut => "Chestnut Brown",
+            Self::AshBrown => "Ash Brown",
+            Self::Copper => "Copper Brown",
+            Self::Auburn => "Auburn Red",
+            Self::Burgundy => "Burgundy Red",
+            Self::Ginger => "Ginger / Orange",
+            Self::DarkBlonde => "Dark Blonde",
+            Self::GoldenBlonde => "Golden Blonde",
+            Self::BleachBlonde => "Bleach Blonde",
+            Self::Platinum => "Platinum",
+            Self::Silver => "Silver / Gray",
+            Self::White => "White",
+            Self::Pink => "Hot Pink",
+            Self::RosePink => "Rose Pink",
+            Self::NeonRed => "Neon Red",
+            Self::Blue => "Electric Blue",
+            Self::Purple => "Purple",
+            Self::NeonGreen => "Neon Green",
+        }
+    }
+
+    pub const fn color_set_hash(self) -> u32 {
+        match self {
+            Self::MatchHead => 0,
+            Self::JetBlack => 0x2F94_D443,
+            Self::NaturalBlack => 0x3F54_FB32,
+            Self::DarkBrown => 0xCBD4_7BDB,
+            Self::Chestnut => 0xD08C_7B6F,
+            Self::AshBrown => 0xF74E_CC63,
+            Self::Copper => 0xC91D_C6D8,
+            Self::Auburn => 0x9827_5927,
+            Self::Burgundy => 0xB0F3_EB99,
+            Self::Ginger => 0xD202_974C,
+            Self::DarkBlonde => 0x4C5C_EDD0,
+            Self::GoldenBlonde => 0x882D_570B,
+            Self::BleachBlonde => 0xFDFF_39D6,
+            Self::Platinum => 0x2CEA_4222,
+            Self::Silver => 0xA5DF_4FB1,
+            Self::White => 0xC3D8_F03F,
+            Self::Pink => 0x700E_0A1D,
+            Self::RosePink => 0xC765_F108,
+            Self::NeonRed => 0x080F_4654,
+            Self::Blue => 0xF64E_B9E9,
+            Self::Purple => 0x82EF_241D,
+            Self::NeonGreen => 0xFC6D_6A23,
+        }
+    }
+
+    pub const fn to_u8(self) -> u8 {
+        match self {
+            Self::MatchHead => 0,
+            Self::JetBlack => 1,
+            Self::NaturalBlack => 2,
+            Self::DarkBrown => 3,
+            Self::Chestnut => 4,
+            Self::AshBrown => 5,
+            Self::Copper => 6,
+            Self::Auburn => 7,
+            Self::Burgundy => 8,
+            Self::Ginger => 9,
+            Self::DarkBlonde => 10,
+            Self::GoldenBlonde => 11,
+            Self::BleachBlonde => 12,
+            Self::Platinum => 13,
+            Self::Silver => 14,
+            Self::White => 15,
+            Self::Pink => 16,
+            Self::RosePink => 17,
+            Self::NeonRed => 18,
+            Self::Blue => 19,
+            Self::Purple => 20,
+            Self::NeonGreen => 21,
+        }
+    }
+
+    pub const fn from_u8(v: u8) -> Self {
+        match v {
+            1 => Self::JetBlack,
+            2 => Self::NaturalBlack,
+            3 => Self::DarkBrown,
+            4 => Self::Chestnut,
+            5 => Self::AshBrown,
+            6 => Self::Copper,
+            7 => Self::Auburn,
+            8 => Self::Burgundy,
+            9 => Self::Ginger,
+            10 => Self::DarkBlonde,
+            11 => Self::GoldenBlonde,
+            12 => Self::BleachBlonde,
+            13 => Self::Platinum,
+            14 => Self::Silver,
+            15 => Self::White,
+            16 => Self::Pink,
+            17 => Self::RosePink,
+            18 => Self::NeonRed,
+            19 => Self::Blue,
+            20 => Self::Purple,
+            21 => Self::NeonGreen,
+            _ => Self::MatchHead,
+        }
+    }
+}
+
+/// Native GTA 6 skin overlays (cellulite, stretchmarks, tanlines) & 3D body hair settings.
+#[derive(Clone, Copy, Debug, PartialEq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct BodyDetails {
+    pub cellulite: f32,
+    pub stretchmarks_style: StretchmarksStyle,
+    pub stretchmarks: f32,
+    pub tanlines_style: TanlinesStyle,
+    pub tanlines: f32,
+    pub pubic_hair_style: PubicHairStyle,
+    pub pubic_hair_color: HairColorChoice,
+    pub armpit_hair_style: ArmpitHairStyle,
+    pub armpit_hair_color: HairColorChoice,
+}
+
+impl BodyDetails {
+    #[inline]
+    pub fn is_default(&self) -> bool {
+        self.cellulite < 0.005
+            && (matches!(self.stretchmarks_style, StretchmarksStyle::Off) || self.stretchmarks < 0.005)
+            && (matches!(self.tanlines_style, TanlinesStyle::Off) || self.tanlines < 0.005)
+            && matches!(self.pubic_hair_style, PubicHairStyle::Default)
+            && matches!(self.pubic_hair_color, HairColorChoice::MatchHead)
+            && matches!(self.armpit_hair_style, ArmpitHairStyle::Default)
+            && matches!(self.armpit_hair_color, HairColorChoice::MatchHead)
+    }
+
+    pub fn pack_u64(&self) -> u64 {
+        let cell = (self.cellulite.clamp(0.0, 1.0) * 100.0).round() as u64;
+        let sm_style = self.stretchmarks_style.to_u8() as u64;
+        let sm_pct = (self.stretchmarks.clamp(0.0, 1.0) * 100.0).round() as u64;
+        let tan_style = self.tanlines_style.to_u8() as u64;
+        let tan_pct = (self.tanlines.clamp(0.0, 1.0) * 100.0).round() as u64;
+        let pub_style = self.pubic_hair_style.to_u8() as u64;
+        let pub_col = self.pubic_hair_color.to_u8() as u64;
+        let arm_style = self.armpit_hair_style.to_u8() as u64;
+        let arm_col = self.armpit_hair_color.to_u8() as u64;
+        (cell & 0x7F)
+            | ((sm_style & 0x7) << 7)
+            | ((sm_pct & 0x7F) << 10)
+            | ((tan_style & 0x7) << 17)
+            | ((tan_pct & 0x7F) << 20)
+            | ((pub_style & 0x7) << 27)
+            | ((pub_col & 0x1F) << 30)
+            | ((arm_style & 0x7) << 35)
+            | ((arm_col & 0x1F) << 38)
+    }
+
+    pub fn unpack_u64(bits: u64) -> Self {
+        let cell = (bits & 0x7F).min(100) as f32 / 100.0;
+        let sm_style = StretchmarksStyle::from_u8(((bits >> 7) & 0x7) as u8);
+        let sm_pct = ((bits >> 10) & 0x7F).min(100) as f32 / 100.0;
+        let tan_style = TanlinesStyle::from_u8(((bits >> 17) & 0x7) as u8);
+        let tan_pct = ((bits >> 20) & 0x7F).min(100) as f32 / 100.0;
+        let pub_style = PubicHairStyle::from_u8(((bits >> 27) & 0x7) as u8);
+        let pub_col = HairColorChoice::from_u8(((bits >> 30) & 0x1F) as u8);
+        let arm_style = ArmpitHairStyle::from_u8(((bits >> 35) & 0x7) as u8);
+        let arm_col = HairColorChoice::from_u8(((bits >> 38) & 0x1F) as u8);
+        Self {
+            cellulite: cell,
+            stretchmarks_style: sm_style,
+            stretchmarks: sm_pct,
+            tanlines_style: tan_style,
+            tanlines: tan_pct,
+            pubic_hair_style: pub_style,
+            pubic_hair_color: pub_col,
+            armpit_hair_style: arm_style,
+            armpit_hair_color: arm_col,
+        }
+    }
+
+    #[inline]
+    pub fn skin_overlay_sig(&self) -> u32 {
+        (self.pack_u64() & 0x07FF_FFFF) as u32
+    }
+
+    #[inline]
+    pub fn body_hair_sig(&self) -> u32 {
+        ((self.pack_u64() >> 27) & 0xFFFF) as u32
+    }
+}
+
 /// Slider UI category (shared between In-Game Body Studio & Offline VI-BodySlide-Studio).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum SliderCategory {
@@ -500,7 +962,7 @@ pub const NATIVE_MORPH_CHANNELS: &[NativeMorphChannel] = &[
         std_min: -1.0,
         std_max: 1.0,
         ext_min: -1.2,
-        ext_max: 1.8,
+        ext_max: 2.2,
     },
     NativeMorphChannel {
         id: "gcmusclecalf",
@@ -514,7 +976,7 @@ pub const NATIVE_MORPH_CHANNELS: &[NativeMorphChannel] = &[
         std_min: 0.0,
         std_max: 1.0,
         ext_min: 0.0,
-        ext_max: 1.8,
+        ext_max: 2.5,
     },
     NativeMorphChannel {
         id: "gcweightupperarm",
@@ -722,6 +1184,8 @@ pub struct BoneSculpt {
     pub waist_bone_scale: f32,
     /// Optional extra thigh bone fullness (`BM_L/R_Thigh`, `1.0` = neutral).
     pub thigh_bone_scale: f32,
+    /// Optional extra calf bone fullness (`BM_L/R_Calf` radial Y/Z, `1.0` = neutral).
+    pub calf_bone_scale: f32,
 }
 
 impl Default for BoneSculpt {
@@ -735,6 +1199,7 @@ impl Default for BoneSculpt {
             butt_bone_scale: 1.0,
             waist_bone_scale: 1.0,
             thigh_bone_scale: 1.0,
+            calf_bone_scale: 1.0,
         }
     }
 }
@@ -749,6 +1214,7 @@ impl BoneSculpt {
             && (self.butt_bone_scale - 1.0).abs() < 0.005
             && (self.waist_bone_scale - 1.0).abs() < 0.005
             && (self.thigh_bone_scale - 1.0).abs() < 0.005
+            && (self.calf_bone_scale - 1.0).abs() < 0.005
     }
 }
 
@@ -780,6 +1246,9 @@ pub struct BodyPreset {
     pub morphs: BTreeMap<String, f32>,
     /// Runtime skeleton bone-scale multipliers (male genitals + optional hyper sculpting).
     pub bones: BoneSculpt,
+    /// Native skin overlays (cellulite, stretchmarks, tanlines) & 3D pubic/armpit hair settings.
+    #[serde(default)]
+    pub details: BodyDetails,
 }
 
 impl Default for BodyPreset {
@@ -804,6 +1273,7 @@ impl BodyPreset {
             cbbe_sliders: BTreeMap::new(),
             morphs: BTreeMap::new(),
             bones: BoneSculpt::default(),
+            details: BodyDetails::default(),
         }
     }
 
@@ -906,10 +1376,11 @@ impl BodyPreset {
         }
     }
 
-    /// True if this preset has zero morph overrides, neutral bones, and `Auto`/`Smooth` normals.
+    /// True if this preset has zero morph overrides, neutral bones, default details, and `Auto` normals.
     pub fn is_vanilla_passthrough(&self) -> bool {
         self.morphs.is_empty()
             && self.bones.is_neutral()
+            && self.details.is_default()
             && matches!(self.normal_tier, NormalTier::Auto)
     }
 
@@ -1030,7 +1501,7 @@ pub fn builtin_starter_presets() -> Vec<(String, BodyPreset)> {
     {
         let mut p = BodyPreset::stock("CBBE Curvy Hourglass", BodyGender::Female);
         p.description = "Classic CBBE curvy silhouette: fuller bust, snatched waist, wide hips & lifted glutes.".into();
-        p.normal_tier = NormalTier::Smooth;
+        p.normal_tier = NormalTier::Auto;
         p.set_morph("gcbreasts", 0.85);
         p.set_morph("gcplasticbreasts", 0.25);
         p.set_morph("gcbreastheight", 0.20);
@@ -1076,7 +1547,7 @@ pub fn builtin_starter_presets() -> Vec<(String, BodyPreset)> {
         let mut p = BodyPreset::stock("Bombshell Voluptuous", BodyGender::Female);
         p.description = "Ultra-curvy bombshell preset pushing GTA 6's native rig cleanly without pelvis shelf distortion.".into();
         p.uncapped = true;
-        p.normal_tier = NormalTier::Smooth;
+        p.normal_tier = NormalTier::Auto;
         p.set_morph("gcbreasts", 1.10);
         p.set_morph("gcplasticbreasts", 0.40);
         p.set_morph("gcbreastheight", 0.25);

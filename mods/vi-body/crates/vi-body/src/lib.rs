@@ -9,6 +9,7 @@
 //! 2. **Pause Menu → `Mod Settings` → `Body Studio`** (`mod_settings.rs`): 4 tabs of native Rockstar
 //!    sliders & toggles for all 4 characters (`Mandy`, `Vicky`, `Lucia`, `Jason`) from anywhere.
 
+mod body_details;
 mod bones;
 mod detour;
 mod mod_settings;
@@ -28,7 +29,15 @@ use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Mutex, Once, OnceLock};
 use std::time::Instant;
 
-use body_core::{BodyPreset, CharacterSlot};
+use body_core::{BodyDetails, BodyPreset, CharacterSlot};
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct AppliedPedState {
+    applied_gen: u64,
+    morphed: bool,
+    tier: u32,
+    details_bits: u64,
+}
 
 static INIT_ONCE: Once = Once::new();
 static CLOCK: OnceLock<Instant> = OnceLock::new();
@@ -37,7 +46,7 @@ static ORIG_SCR_UPDATE_ALL: AtomicUsize = AtomicUsize::new(0);
 static LAST_HOT_RELOAD_MS: AtomicU64 = AtomicU64::new(0);
 static LAST_PED_SCAN_MS: AtomicU64 = AtomicU64::new(0);
 static LAST_APPLIED_GEN: AtomicU64 = AtomicU64::new(0);
-static APPLIED_PEDS: OnceLock<Mutex<HashMap<(usize, u32), (u64, bool)>>> = OnceLock::new();
+static APPLIED_PEDS: OnceLock<Mutex<HashMap<(usize, u32), AppliedPedState>>> = OnceLock::new();
 
 pub(crate) fn now_ms() -> u64 {
     CLOCK.get_or_init(Instant::now).elapsed().as_millis() as u64
@@ -102,6 +111,7 @@ unsafe extern "system" fn hook_scr_update_all(ins_count: u32) {
     if dirty || scan_due {
         LAST_PED_SCAN_MS.store(now, Ordering::Relaxed);
         morphs::update_desired_tiers();
+        body_details::update_desired_details();
 
         struct LivePedRow {
             ped: usize,
@@ -144,10 +154,16 @@ unsafe extern "system" fn hook_scr_update_all(ins_count: u32) {
             );
 
             let prev = applied_map.lock().ok().and_then(|m| m.get(&key).copied());
-            let (prev_gen, was_morphed) = prev.unwrap_or((u64::MAX, false));
+            let prev_st = prev.unwrap_or(AppliedPedState {
+                applied_gen: u64::MAX,
+                morphed: false,
+                tier: u32::MAX,
+                details_bits: u64::MAX,
+            });
+            let mut next = prev_st;
 
             if let Some(preset) = desired {
-                if dirty || prev_gen != cur_gen || !was_morphed {
+                if dirty || prev_st.applied_gen != cur_gen || !prev_st.morphed {
                     let (e_ok, r_ok) =
                         morphs::apply_morphs_to_ped_by_gender(row.ped, row.is_male, &preset);
                     if dirty && (row.story_slot.is_some() || ambient_logged < 4) {
@@ -161,20 +177,94 @@ unsafe extern "system" fn hook_scr_update_all(ins_count: u32) {
                             preset.name
                         );
                     }
-                    if let Ok(mut m) = applied_map.lock() {
-                        m.insert(key, (cur_gen, true));
-                    }
+                    next.applied_gen = cur_gen;
+                    next.morphed = true;
                 }
                 if !preset.bones.is_neutral() || bones::needs_garment_refit(&preset, &refit_cfg) {
                     if let Some(skel) = rva::entity_skeleton(row.ped) {
                         bone_entries.push((skel, row.is_male, preset.clone()));
                     }
                 }
-            } else if was_morphed {
+            } else if prev_st.morphed {
                 // Cleanly restore each ped's exact native vanilla GTA 6 body shape!
                 let _ = morphs::restore_vanilla_bodyshape(row.ped, row.is_male, row.story_slot);
+                next.applied_gen = cur_gen;
+                next.morphed = false;
+            }
+
+            // Story-slot skin normal tier, GPU skin overlays (Cellulite/Stretchmarks/Tanlines),
+            // and 3D strand body hair (Pubic/Armpit) sync via native ped composer.
+            if let Some(slot) = row.story_slot {
+                let eligible = is_player || state::apply_to_npcs();
+                let want_tier = if eligible {
+                    morphs::desired_tier(slot)
+                } else {
+                    morphs::TIER_PASSTHROUGH
+                };
+                let want_details = if eligible {
+                    body_details::desired_details(slot)
+                } else {
+                    BodyDetails::default()
+                };
+                let want_bits = want_details.pack_u64();
+
+                let tier_changed = if next.tier == u32::MAX
+                    && matches!(want_tier, morphs::TIER_PASSTHROUGH | morphs::TIER_SMOOTH)
+                {
+                    next.tier = want_tier;
+                    false
+                } else {
+                    next.tier != want_tier
+                };
+
+                let (skin_changed, hair_changed) = if next.details_bits == u64::MAX {
+                    let s = want_details.skin_overlay_sig() != 0;
+                    let h = want_details.body_hair_sig() != 0;
+                    if !s && !h {
+                        next.details_bits = want_bits;
+                    }
+                    (s, h)
+                } else {
+                    let prev_d = BodyDetails::unpack_u64(next.details_bits);
+                    (
+                        prev_d.skin_overlay_sig() != want_details.skin_overlay_sig(),
+                        prev_d.body_hair_sig() != want_details.body_hair_sig(),
+                    )
+                };
+
+                if tier_changed || skin_changed || hair_changed {
+                    let need_skin_refresh = tier_changed || skin_changed;
+                    match wardrobe_naked::sync_body_details_on_ped(
+                        row.ped,
+                        slot,
+                        want_details,
+                        need_skin_refresh,
+                        hair_changed,
+                    ) {
+                        Ok(true) => {
+                            tracing::info!(
+                                "vi_body [composer]: slot={} ped={:#x} player={is_player} tier={}->{} skin_chg={skin_changed} hair_chg={hair_changed} Ok",
+                                slot.display_name(),
+                                row.ped,
+                                next.tier,
+                                want_tier
+                            );
+                            next.tier = want_tier;
+                            next.details_bits = want_bits;
+                        }
+                        Ok(false) => {
+                            if !need_skin_refresh {
+                                next.details_bits = want_bits;
+                            }
+                        }
+                        Err(_) => {}
+                    }
+                }
+            }
+
+            if prev.is_none() || next != prev_st {
                 if let Ok(mut m) = applied_map.lock() {
-                    m.insert(key, (cur_gen, false));
+                    m.insert(key, next);
                 }
             }
         }
@@ -203,6 +293,7 @@ pub extern "C" fn bbc_mod_init(base: usize, tls_index: u32) {
         ));
 
         morphs::install(base);
+        body_details::install(base);
         bones::install(base);
         wardrobe_studio::install(base);
         wardrobe_naked::install_stream_hook(base);

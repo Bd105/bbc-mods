@@ -1,3 +1,21 @@
+## BBC Mods v0.7.38 + BBC Mod Manager v0.3.38 — Patch Notes
+
+### VI CBBE v1.3.0 (WIP) (`mods/vi_body.dll` — Calf Bone, Native Skin Details & 3D Body Hair + VI OBody)
+- **Native Skin Overlays (WIP — Wardrobe `BODY STUDIO` & Pause Menu → `Mod Settings` → `Body: Skin & Hair`):**
+  - **Cellulite (`0–100%`):** native GTA 6 lower-body tangent-normal dimpling (`0xA4C3_F474`).
+  - **Stretchmarks (`0–100%` + Area):** native pure-normal stretchmarks (`Hips & Thighs`, `Hips & Butt`, `Full Body`).
+  - **Tanlines & Sunburn (`0–100%` + 5 Styles):** `Bikini`, `Halter Bikini`, `Tank & Shorts`, `Crop & Bikini`, and `Sunburn Bikini`, dynamically calibrated at runtime against each character's real `CSkinTone` and GTA 6's `skinalbedolut` 3D LUT so tanlines render warm golden-bronze across Mandy, Vicky, Lucia, and Jason without altering native Mode 5 nipples/areolae.
+- **Native 3D Strand Body Hair (WIP):**
+  - **Pubic Hair** (`Default`, `Shaved`, `Light`, `Natural`, `Full Bush`) and **Armpit Hair** (`Default`, `Shaved`, `Stubble`, `Light`, `Regular`, `Thick`) with **22 native hair colors**, live `ResolveStrandHair` overrides, and `lod_presets` thickness scaling.
+- **Calf Hyper Bone & Lower-Body Fixes:**
+  - Added `BM_L/R_Calf` radial bone scaling (`Calf Hyper Bone`) with child propagation & `GM_L01_*_Calf*` garment refit, uncapped `gcweightcalf`/`gcmusclecalf`, and lower-body normal-tier refresh fixes.
+- **Full Compatibility Preserved:** includes **VI OBody** (`v1.2.0` real-time NPC body switcher & world auto-distribution) and **Jason Wardrobe Body Studio (WIP)** (`v1.1.0`).
+
+### BBC Mod Manager v0.3.38
+- Updated built-in catalog and bundled `vi_body.dll` / `VI-Body-Preset-Installer.exe` for **VI CBBE v1.3.0 (WIP)** (`v0.7.38`).
+
+---
+
 ## BBC Mods v0.7.37 + BBC Mod Manager v0.3.37 — Patch Notes
 
 ### Mod Settings v0.2.3 (`xinput1_4.dll` + `bbc_mods.dll`) — **LARP v1.4+ & Native PC Settings Pause Menu Coexistence Fix**

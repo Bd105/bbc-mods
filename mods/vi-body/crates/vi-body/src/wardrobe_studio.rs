@@ -18,7 +18,10 @@ use std::mem::size_of;
 use std::sync::{Mutex, OnceLock};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 
-use body_core::{BodyGender, BodyPreset, CharacterSlot, NormalTier};
+use body_core::{
+    ArmpitHairStyle, BodyGender, BodyPreset, CharacterSlot, HairColorChoice, NormalTier,
+    PubicHairStyle, StretchmarksStyle, TanlinesStyle,
+};
 use windows_sys::Win32::System::Diagnostics::Debug::ReadProcessMemory;
 use windows_sys::Win32::System::Threading::{GetCurrentProcess, GetCurrentProcessId};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LEFT, VK_RIGHT, VK_SHIFT};
@@ -167,11 +170,21 @@ enum WardrobeRowKind {
     ButtBone,
     WaistBone,
     ThighBone,
+    CalfBone,
     PenisLength,
     PenisGirth,
     PenisHead,
     ScrotumSize,
     NormalTier,
+    Cellulite,
+    StretchmarksStyle,
+    Stretchmarks,
+    TanlinesStyle,
+    Tanlines,
+    PubicHairStyle,
+    PubicHairColor,
+    ArmpitHairStyle,
+    ArmpitHairColor,
     Uncapped,
     DeleteCustomPreset,
     ResetAll,
@@ -194,11 +207,13 @@ const FEMALE_ROWS: &[WardrobeRowKind] = &[
     WardrobeRowKind::Morph("gcweightmuffin", "Love Handles"),
     WardrobeRowKind::Morph("gcweighthip", "Hip Fullness"),
     WardrobeRowKind::Morph("gcweightthigh", "Thigh Fullness"),
+    WardrobeRowKind::Morph("gcweightcalf", "Calf Fullness"),
     WardrobeRowKind::Morph("gcweightbutt", "Butt Softness"),
     WardrobeRowKind::Morph("gcweightchest", "Chest Fullness"),
     WardrobeRowKind::Morph("gcmusclebelly", "Abs Muscle"),
     WardrobeRowKind::Morph("gcmusclebutt", "Glutes Muscle"),
     WardrobeRowKind::Morph("gcmusclethigh", "Thigh Muscle"),
+    WardrobeRowKind::Morph("gcmusclecalf", "Calf Muscle"),
     WardrobeRowKind::Morph("gcmusclechest", "Chest Muscle"),
     WardrobeRowKind::Morph("gcmusclebiceps", "Biceps Muscle"),
     WardrobeRowKind::Morph("gcmuscleshoulder", "Shoulders"),
@@ -206,7 +221,17 @@ const FEMALE_ROWS: &[WardrobeRowKind] = &[
     WardrobeRowKind::ButtBone,
     WardrobeRowKind::WaistBone,
     WardrobeRowKind::ThighBone,
+    WardrobeRowKind::CalfBone,
     WardrobeRowKind::NormalTier,
+    WardrobeRowKind::Cellulite,
+    WardrobeRowKind::StretchmarksStyle,
+    WardrobeRowKind::Stretchmarks,
+    WardrobeRowKind::TanlinesStyle,
+    WardrobeRowKind::Tanlines,
+    WardrobeRowKind::PubicHairStyle,
+    WardrobeRowKind::PubicHairColor,
+    WardrobeRowKind::ArmpitHairStyle,
+    WardrobeRowKind::ArmpitHairColor,
     WardrobeRowKind::Uncapped,
     WardrobeRowKind::DeleteCustomPreset,
     WardrobeRowKind::ResetAll,
@@ -237,14 +262,25 @@ const MALE_ROWS: &[WardrobeRowKind] = &[
     WardrobeRowKind::Morph("gchipwidth", "Hip Width"),
     WardrobeRowKind::Morph("gcmusclethigh", "Thigh / Quad Muscle"),
     WardrobeRowKind::Morph("gcweightthigh", "Thigh Fullness"),
+    WardrobeRowKind::Morph("gcweightcalf", "Calf Fullness"),
     WardrobeRowKind::Morph("gcmusclecalf", "Calf Muscle"),
     WardrobeRowKind::WaistBone,
     WardrobeRowKind::ThighBone,
+    WardrobeRowKind::CalfBone,
     WardrobeRowKind::PenisLength,
     WardrobeRowKind::PenisGirth,
     WardrobeRowKind::PenisHead,
     WardrobeRowKind::ScrotumSize,
     WardrobeRowKind::NormalTier,
+    WardrobeRowKind::Cellulite,
+    WardrobeRowKind::StretchmarksStyle,
+    WardrobeRowKind::Stretchmarks,
+    WardrobeRowKind::TanlinesStyle,
+    WardrobeRowKind::Tanlines,
+    WardrobeRowKind::PubicHairStyle,
+    WardrobeRowKind::PubicHairColor,
+    WardrobeRowKind::ArmpitHairStyle,
+    WardrobeRowKind::ArmpitHairColor,
     WardrobeRowKind::Uncapped,
     WardrobeRowKind::DeleteCustomPreset,
     WardrobeRowKind::ResetAll,
@@ -326,7 +362,8 @@ static TREE: Mutex<TreeState> = Mutex::new(TreeState {
 static LAST_CATLIST_SIG: AtomicU64 = AtomicU64::new(u64::MAX);
 
 // Live `shop_item` object tracking + ping-pong hash state for instant 60 FPS row label updates!
-const MAX_ROWS: usize = 34;
+const MAX_ROWS: usize = 45;
+const LABEL_TEXT_WORD_MASK: u64 = 1u64 << 10; // +0x28: Scaleform `shop_item.LabelText` hash field
 const _: () = assert!(FEMALE_ROWS.len() <= MAX_ROWS);
 const _: () = assert!(MALE_ROWS.len() == MAX_ROWS);
 const _: () = assert!(TXT_ROW_BASE_A + (MAX_ROWS as u32) <= TXT_ROW_BASE_B);
@@ -444,6 +481,7 @@ pub(crate) fn set_in_our_refresh(v: bool) {
 static IN_WARDROBE: AtomicBool = AtomicBool::new(false);
 static SHOP_CTX: AtomicUsize = AtomicUsize::new(0);
 static RESCAN_AFTER_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static LAST_RESCAN_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 static NEED_SHOP_REDRAW: AtomicBool = AtomicBool::new(false);
 static LOGGED_FIRST_ROW: AtomicBool = AtomicBool::new(false);
 static LOGGED_RESCAN_SUMMARY: AtomicBool = AtomicBool::new(false);
@@ -452,6 +490,7 @@ static LOGGED_RESCAN_DUMP: AtomicBool = AtomicBool::new(false);
 static LOGGED_REDRAW_CTX: AtomicBool = AtomicBool::new(false);
 static LIVE_LIST_OBJ: AtomicUsize = AtomicUsize::new(0);
 static LIVE_LIST_FIELD: AtomicUsize = AtomicUsize::new(0);
+static LIVE_LIST_ROOT_OFF: AtomicUsize = AtomicUsize::new(usize::MAX);
 static PROBE_EVENT_BUDGET: AtomicU32 = AtomicU32::new(6);
 static PROBE_REPLY_BUDGET: AtomicU32 = AtomicU32::new(6);
 static PROBE_LIST_BUDGET: AtomicU32 = AtomicU32::new(10);
@@ -644,57 +683,77 @@ fn current_row_hash(i: usize) -> u32 {
     if h != 0 { h } else { TXT_ROW_BASE_A + i as u32 }
 }
 
-/// Scans a candidate script UI object or field address for any of our unique Body Studio row
-/// hashes (`0xBEBE_6010..0xBEBE_6070`) and records its live address + owning `ItemSource` list/index.
-fn scan_and_capture(
-    is_object: bool,
-    root_hash: u32,
-    addr: usize,
-    allow_write: bool,
-    list_obj: usize,
-    list_index: u32,
-) -> bool {
-    if !is_valid_ptr(addr) {
-        return false;
+#[inline]
+fn empty_live_item() -> LiveShopItem {
+    LiveShopItem {
+        root_hash: 0,
+        is_object: false,
+        addr: 0,
+        expected_hdr: 0,
+        word_mask: 0,
+        list_obj: 0,
+        list_index: u32::MAX,
     }
-    // 1. Direct field match (`RVA_UI_EVENT` pointing right at a `u32` label hash field).
-    if !is_object {
-        if let Some(w0) = read_safe::<u32>(addr) {
-            if let Some(ri) = row_index_for_hash(w0) {
-                let ctx = current_script_ctx();
-                if ctx != 0 {
-                    SHOP_CTX.store(ctx, Ordering::Release);
-                }
-                let neighbor = read_safe::<u32>(addr + 4).unwrap_or(0) as u64;
-                if let Ok(mut items) = LIVE_ITEMS.try_lock() {
-                    items[ri] = LiveShopItem {
-                        root_hash,
-                        is_object: false,
-                        addr,
-                        expected_hdr: neighbor,
-                        word_mask: 1,
-                        list_obj,
-                        list_index,
-                    };
-                }
-                if allow_write {
-                    let want_h = current_row_hash(ri);
-                    if w0 != want_h {
-                        unsafe { (addr as *mut u32).write_unaligned(want_h) };
-                    }
-                }
-                if !LOGGED_FIRST_ROW.swap(true, Ordering::AcqRel) {
-                    tracing::info!(
-                        "vi_body: captured live Wardrobe field row[{ri}] root={root_hash:#010x} at {addr:#x} (ctx={ctx:#x})"
-                    );
-                }
-                return true;
-            }
+}
+
+fn clear_live_items() {
+    LIVE_LIST_OBJ.store(0, Ordering::Release);
+    LIVE_LIST_FIELD.store(0, Ordering::Release);
+    LIVE_LIST_ROOT_OFF.store(usize::MAX, Ordering::Release);
+    if let Ok(mut items) = LIVE_ITEMS.try_lock() {
+        for it in items.iter_mut() {
+            *it = empty_live_item();
         }
     }
+}
 
-    // 2. Object / struct scan: read 64 bytes safely first (handles compact structs near page end),
-    //    then extend to 256 bytes if readable.
+#[inline]
+fn has_valid_live_list_for_ctx(ctx_hint: usize) -> bool {
+    let list_obj = LIVE_LIST_OBJ.load(Ordering::Acquire);
+    let root_off = LIVE_LIST_ROOT_OFF.load(Ordering::Acquire);
+    if list_obj == 0 || root_off == usize::MAX {
+        return false;
+    }
+    if let Some((_, live_root, _)) = resolve_live_shop_root(ctx_hint) {
+        if (0x1_0000_0000..0x7FFF_FFFF_FFFF).contains(&live_root) {
+            return read_safe::<usize>(live_root + root_off) == Some(list_obj);
+        }
+    }
+    let list_field = LIVE_LIST_FIELD.load(Ordering::Acquire);
+    list_field != 0 && read_safe::<usize>(list_field) == Some(list_obj)
+}
+
+#[inline]
+fn has_valid_live_list() -> bool {
+    has_valid_live_list_for_ctx(0)
+}
+
+#[inline]
+fn item_quality(it: LiveShopItem) -> u8 {
+    if it.addr == 0 || it.word_mask == 0 {
+        return 0;
+    }
+    let has_list = is_valid_ptr(it.list_obj) && it.list_index != u32::MAX;
+    let has_label_off = (it.word_mask & LABEL_TEXT_WORD_MASK) != 0;
+    match (has_list, has_label_off) {
+        (true, true) => 4,
+        (true, false) => 2,
+        (false, true) => 3,
+        (false, false) => 1,
+    }
+}
+
+/// Pure read-only inspection of a candidate `shop_item` struct for any of our unique Body Studio
+/// row hashes (`0xBEBE_6010..0xBEBE_6070`). Never mutates global `LIVE_ITEMS`.
+fn inspect_shop_item_obj(
+    root_hash: u32,
+    addr: usize,
+    list_obj: usize,
+    list_index: u32,
+) -> Option<(usize, LiveShopItem)> {
+    if !is_valid_ptr(addr) {
+        return None;
+    }
     let mut words = [0u32; 64];
     let n_words = if let Some(w64) = read_safe::<[u32; 64]>(addr) {
         words = w64;
@@ -703,7 +762,7 @@ fn scan_and_capture(
         words[..16].copy_from_slice(&w16);
         16
     } else {
-        return false;
+        return None;
     };
 
     let mut matched_row: Option<usize> = None;
@@ -722,10 +781,236 @@ fn scan_and_capture(
             }
         }
     }
-    let Some(ri) = matched_row else {
-        return false;
+    let ri = matched_row?;
+    let hdr = read_safe::<u64>(addr)?;
+    Some((
+        ri,
+        LiveShopItem {
+            root_hash,
+            is_object: true,
+            addr,
+            expected_hdr: hdr,
+            word_mask,
+            list_obj,
+            list_index,
+        },
+    ))
+}
+
+/// Pure read-only walk of a single GC script `List<T>` or native script array to collect its
+/// matching Body Studio rows without mutating global `LIVE_ITEMS`.
+fn collect_script_list_rows(
+    root_hash: u32,
+    list_ptr: usize,
+    depth: u8,
+    budget: &mut usize,
+    out: &mut [LiveShopItem; MAX_ROWS],
+) -> usize {
+    if depth > 3 || *budget == 0 || !(0x1_0000_0000..0x7FFF_FFFF_FFFF).contains(&list_ptr) {
+        return 0;
+    }
+    *budget -= 1;
+    let mut hits = 0usize;
+    let record = |out: &mut [LiveShopItem; MAX_ROWS], ri: usize, cand: LiveShopItem| {
+        if item_quality(cand) >= item_quality(out[ri]) {
+            out[ri] = cand;
+        }
     };
-    let Some(hdr) = read_safe::<u64>(addr) else {
+
+    // Layout A (MEASURED LIVE on `SHOP_ROOT`'s `ItemSource` & `CategoryList`):
+    // `{ +0x00: type_qword, +0x08: elems_ptr, +0x10: count: u32, +0x14: cap: u32 }`.
+    if let (Some(elems_ptr), Some(cnt), Some(cap)) = (
+        read_safe::<usize>(list_ptr + 0x08),
+        read_safe::<u32>(list_ptr + 0x10),
+        read_safe::<u32>(list_ptr + 0x14),
+    ) {
+        if (0x1_0000_0000..0x7FFF_FFFF_FFFF).contains(&elems_ptr)
+            && cnt >= 1
+            && cnt <= 64
+            && cap >= cnt
+            && cap <= 256
+        {
+            let n = (cnt as usize).min(64);
+            let has_arr_hdr = read_safe::<u32>(elems_ptr + 0x08).is_some_and(|x| x >= cnt && x <= 256)
+                && read_safe::<u32>(elems_ptr + 0x0C).is_some_and(|c| c >= cnt && c <= 256);
+            let candidates: &[usize] = if has_arr_hdr {
+                &[elems_ptr + 0x28, elems_ptr]
+            } else {
+                &[elems_ptr, elems_ptr + 0x28]
+            };
+            for &data_base in candidates {
+                let mut base_hits = 0usize;
+                for k in 0..n {
+                    if let Some(elem) = read_safe::<usize>(data_base + k * 8) {
+                        if (0x1_0000_0000..0x7FFF_FFFF_FFFF).contains(&elem) {
+                            if let Some((ri, item)) = inspect_shop_item_obj(root_hash, elem, list_ptr, k as u32) {
+                                record(out, ri, item);
+                                base_hits += 1;
+                            }
+                        }
+                    }
+                }
+                if base_hits > 0 {
+                    hits += base_hits;
+                    return hits;
+                }
+                if depth < 2 {
+                    for k in 0..n {
+                        if *budget == 0 {
+                            break;
+                        }
+                        if let Some(elem) = read_safe::<usize>(data_base + k * 8) {
+                            if (0x1_0000_0000..0x7FFF_FFFF_FFFF).contains(&elem) {
+                                if let Some(qs) = read_safe::<[usize; 12]>(elem) {
+                                    for &q in &qs[1..] {
+                                        if *budget == 0 {
+                                            break;
+                                        }
+                                        if (0x1_0000_0000..0x7FFF_FFFF_FFFF).contains(&q) {
+                                            if let Some((ri, item)) =
+                                                inspect_shop_item_obj(root_hash, q, list_ptr, k as u32)
+                                            {
+                                                record(out, ri, item);
+                                                base_hits += 1;
+                                            } else {
+                                                base_hits += collect_script_list_rows(
+                                                    root_hash,
+                                                    q,
+                                                    depth + 1,
+                                                    budget,
+                                                    out,
+                                                );
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                if base_hits > 0 {
+                    hits += base_hits;
+                    return hits;
+                }
+            }
+        }
+    }
+
+    // Layout B: Native script array `{ desc, count: u32, cap: u32, ..., elems at +0x28 }`.
+    if let (Some(cnt), Some(cap)) = (read_safe::<u32>(list_ptr + 0x08), read_safe::<u32>(list_ptr + 0x0C)) {
+        if cnt >= 1 && cnt <= 64 && cap >= cnt && cap <= 128 {
+            let n = (cnt as usize).min(64);
+            for k in 0..n {
+                if let Some(elem) = read_safe::<usize>(list_ptr + 0x28 + k * 8) {
+                    if (0x1_0000_0000..0x7FFF_FFFF_FFFF).contains(&elem) {
+                        if let Some((ri, item)) = inspect_shop_item_obj(root_hash, elem, list_ptr, k as u32) {
+                            record(out, ri, item);
+                            hits += 1;
+                        } else if let Some(inner) = read_safe::<usize>(elem + 0x08) {
+                            if (0x1_0000_0000..0x7FFF_FFFF_FFFF).contains(&inner) {
+                                if let Some((ri, item)) =
+                                    inspect_shop_item_obj(root_hash, inner, list_ptr, k as u32)
+                                {
+                                    record(out, ri, item);
+                                    hits += 1;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            if hits > 0 {
+                return hits;
+            }
+        }
+    }
+
+    // Fallback: scan first 8 qwords of `list_ptr` for nested array/element pointers.
+    if depth < 2 {
+        if let Some(qs) = read_safe::<[usize; 8]>(list_ptr) {
+            for &q in &qs[1..] {
+                if *budget == 0 {
+                    break;
+                }
+                if (0x1_0000_0000..0x7FFF_FFFF_FFFF).contains(&q) {
+                    if let Some((ri, item)) = inspect_shop_item_obj(root_hash, q, list_ptr, u32::MAX) {
+                        record(out, ri, item);
+                        hits += 1;
+                    } else {
+                        hits += collect_script_list_rows(root_hash, q, depth + 1, budget, out);
+                    }
+                }
+            }
+        }
+    }
+    hits
+}
+
+/// Scans a candidate script UI object or field address for any of our unique Body Studio row
+/// hashes (`0xBEBE_6010..0xBEBE_6070`) and records its live address + owning `ItemSource` list/index.
+fn scan_and_capture(
+    is_object: bool,
+    root_hash: u32,
+    addr: usize,
+    allow_write: bool,
+    list_obj: usize,
+    list_index: u32,
+) -> bool {
+    if !is_valid_ptr(addr) {
+        return false;
+    }
+    // Once we have locked onto the live primary `ItemSource` list from `SHOP_ROOT`, never let
+    // unrelated `UI_EVENT`/`UI_REPLY`/secondary-list callbacks overwrite `LIVE_ITEMS`!
+    if has_valid_live_list() {
+        let primary = LIVE_LIST_OBJ.load(Ordering::Acquire);
+        if list_obj != primary {
+            return false;
+        }
+    }
+    // 1. Direct field match (`RVA_UI_EVENT` pointing right at a `u32` label hash field).
+    if !is_object {
+        if let Some(w0) = read_safe::<u32>(addr) {
+            if let Some(ri) = row_index_for_hash(w0) {
+                let ctx = current_script_ctx();
+                if ctx != 0 {
+                    SHOP_CTX.store(ctx, Ordering::Release);
+                }
+                let neighbor = read_safe::<u32>(addr + 4).unwrap_or(0) as u64;
+                let cand = LiveShopItem {
+                    root_hash,
+                    is_object: false,
+                    addr,
+                    expected_hdr: neighbor,
+                    word_mask: 1,
+                    list_obj,
+                    list_index,
+                };
+                if let Ok(mut items) = LIVE_ITEMS.try_lock() {
+                    let prev = items[ri];
+                    let prev_live = prev.addr != 0
+                        && (!prev.is_object || read_safe::<u64>(prev.addr) == Some(prev.expected_hdr));
+                    if !prev_live || item_quality(cand) >= item_quality(prev) {
+                        items[ri] = cand;
+                    }
+                }
+                if allow_write {
+                    let want_h = current_row_hash(ri);
+                    if w0 != want_h {
+                        unsafe { (addr as *mut u32).write_unaligned(want_h) };
+                    }
+                }
+                if !LOGGED_FIRST_ROW.swap(true, Ordering::AcqRel) {
+                    tracing::info!(
+                        "vi_body: captured live Wardrobe field row[{ri}] root={root_hash:#010x} at {addr:#x} (ctx={ctx:#x})"
+                    );
+                }
+                return true;
+            }
+        }
+    }
+
+    // 2. Object / struct scan via pure `inspect_shop_item_obj`.
+    let Some((ri, cand)) = inspect_shop_item_obj(root_hash, addr, list_obj, list_index) else {
         return false;
     };
     let ctx = current_script_ctx();
@@ -734,37 +1019,27 @@ fn scan_and_capture(
     }
     if let Ok(mut items) = LIVE_ITEMS.try_lock() {
         let prev = items[ri];
-        let prev_has_list = prev.addr != 0
-            && is_valid_ptr(prev.list_obj)
-            && prev.list_index != u32::MAX
+        let prev_live = prev.addr != 0
             && (!prev.is_object || read_safe::<u64>(prev.addr) == Some(prev.expected_hdr));
-        let new_has_list = is_valid_ptr(list_obj) && list_index != u32::MAX;
-        // Never let an unlinked/secondary struct scan overwrite a live `ItemSource` list element!
-        if !prev_has_list || new_has_list {
-            let keep_list = if new_has_list { list_obj } else { prev.list_obj };
-            let keep_idx = if new_has_list { list_index } else { prev.list_index };
-            items[ri] = LiveShopItem {
-                root_hash,
-                is_object: true,
-                addr,
-                expected_hdr: hdr,
-                word_mask,
-                list_obj: keep_list,
-                list_index: keep_idx,
-            };
+        if !prev_live || item_quality(cand) >= item_quality(prev) {
+            items[ri] = cand;
         }
     }
     if allow_write {
         let want_h = current_row_hash(ri);
-        for wi in 0..n_words {
-            if (word_mask & (1u64 << wi)) != 0 && words[wi] != want_h {
-                unsafe { ((addr + wi * 4) as *mut u32).write_unaligned(want_h) };
+        for wi in 0..64 {
+            if (cand.word_mask & (1u64 << wi)) != 0 {
+                let fa = addr + wi * 4;
+                if read_safe::<u32>(fa).is_some_and(|cur| cur != want_h && row_index_for_hash(cur) == Some(ri)) {
+                    unsafe { (fa as *mut u32).write_unaligned(want_h) };
+                }
             }
         }
     }
     if !LOGGED_FIRST_ROW.swap(true, Ordering::AcqRel) {
         tracing::info!(
-            "vi_body: captured live Wardrobe obj row[{ri}] root={root_hash:#010x} at {addr:#x} (mask={word_mask:#x}, list={list_obj:#x}[{list_index}], ctx={ctx:#x})"
+            "vi_body: captured live Wardrobe obj row[{ri}] root={root_hash:#010x} at {addr:#x} (mask={:#x}, list={list_obj:#x}[{list_index}], ctx={ctx:#x})",
+            cand.word_mask
         );
     }
     true
@@ -1002,16 +1277,25 @@ pub(crate) fn resolve_live_shop_root(ctx_hint: usize) -> Option<(usize, usize, u
 }
 
 /// Resolves the **current live GC address** of `SHOP_ROOT` (`shop_controller_menu`) directly from
-/// GTA 6's global UI binding table (`RVA_UI_MGR_PTR`) and walks its live `ItemSource` list to locate
-/// all 33 live `shop_item` row objects. 100% read-only (`ReadProcessMemory`, `allow_write = false`).
+/// GTA 6's global UI binding table (`RVA_UI_MGR_PTR`), scores each candidate list independently,
+/// and commits **only** the winning primary `ItemSource` list (`mask & 0x400` at `+0x28`) into
+/// `LIVE_ITEMS`. 100% read-only (`ReadProcessMemory`, never mutates `LIVE_ITEMS` mid-walk).
 fn rescan_shop_root_for_rows(ctx_hint: usize, trigger_redraw: bool) -> usize {
     let resolved = resolve_live_shop_root(ctx_hint);
     let (binding, live_root, gc_handle) = resolved.unwrap_or((0, 0, 0));
+    let active_len = SESSION
+        .try_lock()
+        .map(|s| rows_for_slot(s.active_slot).len())
+        .unwrap_or(FEMALE_ROWS.len());
     let mut found = 0usize;
     let mut budget = 4096usize;
-    let mut best_list_hits = 0usize;
+    let mut best_score = 0usize;
+    let mut best_unique = 0usize;
+    let mut best_label_hits = 0usize;
     let mut best_list_obj = 0usize;
     let mut best_list_field = 0usize;
+    let mut best_list_off = usize::MAX;
+    let mut best_rows = [empty_live_item(); MAX_ROWS];
 
     if (0x1_0000_0000..0x7FFF_FFFF_FFFF).contains(&live_root) {
         // Walk every pointer-sized field of `live_root` (`+0x00 .. +0xC00`).
@@ -1022,25 +1306,40 @@ fn rescan_shop_root_for_rows(ctx_hint: usize, trigger_redraw: bool) -> usize {
             let field_addr = live_root + off;
             if let Some(p) = read_safe::<usize>(field_addr) {
                 if (0x1_0000_0000..0x7FFF_FFFF_FFFF).contains(&p) {
-                    let sub_hits = if scan_and_capture(true, SHOP_ROOT, p, false, 0, u32::MAX) {
+                    let mut cand = [empty_live_item(); MAX_ROWS];
+                    let sub_hits = if let Some((ri, item)) = inspect_shop_item_obj(SHOP_ROOT, p, 0, u32::MAX) {
+                        cand[ri] = item;
                         1
                     } else {
-                        scan_script_list(SHOP_ROOT, p, 0, &mut budget, false)
+                        collect_script_list_rows(SHOP_ROOT, p, 0, &mut budget, &mut cand)
                     };
                     if sub_hits > 0 {
                         found += sub_hits;
-                        if sub_hits > best_list_hits {
-                            best_list_hits = sub_hits;
-                            best_list_obj = p;
-                            best_list_field = field_addr;
+                        let mut unique = 0usize;
+                        let mut list_hits = 0usize;
+                        let mut label_list_hits = 0usize;
+                        for it in &cand {
+                            if it.addr != 0 {
+                                unique += 1;
+                                if is_valid_ptr(it.list_obj) && it.list_index != u32::MAX {
+                                    list_hits += 1;
+                                    if (it.word_mask & LABEL_TEXT_WORD_MASK) != 0 {
+                                        label_list_hits += 1;
+                                    }
+                                }
+                            }
                         }
-                        // Once we've captured a complete primary `ItemSource` list (all active rows),
-                        // stop walking secondary cached lists so `LIVE_ITEMS` stays locked to the live UI list.
-                        let active_len = SESSION
-                            .try_lock()
-                            .map(|s| rows_for_slot(s.active_slot).len())
-                            .unwrap_or(FEMALE_ROWS.len());
-                        if best_list_hits >= active_len {
+                        let score = label_list_hits * 10_000 + list_hits * 100 + unique;
+                        if score > best_score {
+                            best_score = score;
+                            best_unique = unique;
+                            best_label_hits = label_list_hits;
+                            best_list_obj = if list_hits > 0 { p } else { 0 };
+                            best_list_field = if list_hits > 0 { field_addr } else { 0 };
+                            best_list_off = if list_hits > 0 { off } else { usize::MAX };
+                            best_rows = cand;
+                        }
+                        if label_list_hits >= active_len {
                             break;
                         }
                     }
@@ -1048,23 +1347,20 @@ fn rescan_shop_root_for_rows(ctx_hint: usize, trigger_redraw: bool) -> usize {
             }
         }
     }
-    if best_list_obj != 0 {
+
+    if best_unique > 0 {
+        if let Ok(mut items) = LIVE_ITEMS.try_lock() {
+            *items = best_rows;
+        }
         LIVE_LIST_OBJ.store(best_list_obj, Ordering::Release);
         LIVE_LIST_FIELD.store(best_list_field, Ordering::Release);
+        LIVE_LIST_ROOT_OFF.store(best_list_off, Ordering::Release);
     }
 
-    if found > 0 {
-        let captured_total = LIVE_ITEMS
-            .try_lock()
-            .map(|g| g.iter().filter(|it| it.addr != 0).count())
-            .unwrap_or(0);
+    if best_unique > 0 {
         if !LOGGED_RESCAN_SUMMARY.swap(true, Ordering::AcqRel) {
-            let active_len = SESSION
-                .try_lock()
-                .map(|s| rows_for_slot(s.active_slot).len())
-                .unwrap_or(FEMALE_ROWS.len());
             tracing::info!(
-                "vi_body: live SHOP_ROOT={live_root:#x} (binding={binding:#x}, handle={gc_handle:#x}) -> captured {captured_total}/{active_len} live row(s) (hits={found}, ItemSource={best_list_obj:#x} at field={best_list_field:#x})"
+                "vi_body: live SHOP_ROOT={live_root:#x} (binding={binding:#x}, handle={gc_handle:#x}) -> captured {best_unique}/{active_len} live row(s) (label_0x28={best_label_hits}, hits={found}, ItemSource={best_list_obj:#x} at field={best_list_field:#x})"
             );
         }
         if trigger_redraw {
@@ -1351,6 +1647,10 @@ fn flush_live_shop_redraw() {
     let Ok(items_copy) = LIVE_ITEMS.try_lock().map(|g| *g) else {
         return;
     };
+    let latest_texts = LAST_ROW_TEXT
+        .try_lock()
+        .map(|g| g.clone())
+        .unwrap_or_default();
     NEED_SHOP_REDRAW.store(false, Ordering::Release);
     if !IN_WARDROBE.load(Ordering::Relaxed) {
         return;
@@ -1359,6 +1659,7 @@ fn flush_live_shop_redraw() {
     let mut refreshed = 0usize;
     let mut list_notified = 0usize;
     let mut any_dirty = false;
+    let mut any_unwritten = false;
     let captured_count;
     IN_FLUSH_REDRAW.with(|f| f.set(true));
     IN_OUR_REFRESH.with(|f| f.set(true));
@@ -1367,20 +1668,37 @@ fn flush_live_shop_redraw() {
         let unlock: extern "win64" fn(usize) = std::mem::transmute(b + RVA_NATIVES_UNLOCK_FN);
         lock(b + RVA_NATIVES_LOCK_OBJ);
 
-        // Re-resolve live GC `shop_item` addresses right under the natives lock if any dirty row moved or wasn't captured yet!
-        let need_fresh_scan = (0..MAX_ROWS).any(|i| {
-            if !ROW_DIRTY[i].load(Ordering::Relaxed) {
-                return false;
-            }
-            any_dirty = true;
-            let item = items_copy[i];
-            item.addr == 0
-                || (item.is_object && read_safe::<u64>(item.addr) != Some(item.expected_hdr))
-                || (!item.is_object
-                    && read_safe::<u32>(item.addr).and_then(row_index_for_hash) != Some(i))
-        });
+        // Re-resolve live GC `shop_item` addresses right under the natives lock if the owning
+        // `ItemSource` list moved/changed OR any dirty row wasn't captured with a valid `list_obj` yet!
+        let list_stale = !has_valid_live_list_for_ctx(cur_ctx);
+        let need_fresh_scan = list_stale
+            || (0..MAX_ROWS).any(|i| {
+                if !ROW_DIRTY[i].load(Ordering::Acquire) {
+                    return false;
+                }
+                any_dirty = true;
+                let item = items_copy[i];
+                item.addr == 0
+                    || !is_valid_ptr(item.list_obj)
+                    || item.list_index == u32::MAX
+                    || (item.is_object
+                        && (read_safe::<u64>(item.addr) != Some(item.expected_hdr)
+                            || !(0..64).any(|wi| {
+                                (item.word_mask & (1u64 << wi)) != 0
+                                    && read_safe::<u32>(item.addr + wi * 4)
+                                        .and_then(row_index_for_hash)
+                                        == Some(i)
+                            })))
+                    || (!item.is_object
+                        && read_safe::<u32>(item.addr).and_then(row_index_for_hash) != Some(i))
+            });
         let active_items = if need_fresh_scan {
-            let _ = rescan_shop_root_for_rows(cur_ctx, false);
+            let now = crate::now_ms();
+            let prev_ms = LAST_RESCAN_MS.load(Ordering::Relaxed);
+            if now.saturating_sub(prev_ms) >= 60 {
+                LAST_RESCAN_MS.store(now, Ordering::Relaxed);
+                let _ = rescan_shop_root_for_rows(cur_ctx, false);
+            }
             LIVE_ITEMS.try_lock().map(|g| *g).unwrap_or(items_copy)
         } else {
             items_copy
@@ -1388,20 +1706,50 @@ fn flush_live_shop_redraw() {
         captured_count = active_items.iter().filter(|it| it.addr != 0).count();
 
         for i in 0..MAX_ROWS {
-            if !ROW_DIRTY[i].swap(false, Ordering::AcqRel) {
+            if !ROW_DIRTY[i].load(Ordering::Acquire) {
                 continue;
             }
             any_dirty = true;
             let item = active_items[i];
             if item.addr == 0 || item.word_mask == 0 || item.root_hash == 0 {
+                any_unwritten = true;
                 continue;
             }
-            let new_h = current_row_hash(i);
+            let ha = TXT_ROW_BASE_A + i as u32;
+            let hb = TXT_ROW_BASE_B + i as u32;
             let mut wrote_any = false;
             if item.is_object {
                 if read_safe::<u64>(item.addr) != Some(item.expected_hdr) {
+                    any_unwritten = true;
                     continue;
                 }
+                let mut cur_field_h = None;
+                for wi in 0..64 {
+                    if (item.word_mask & (1u64 << wi)) == 0 {
+                        continue;
+                    }
+                    if let Some(h) = read_safe::<u32>(item.addr + wi * 4) {
+                        if row_index_for_hash(h) == Some(i) {
+                            cur_field_h = Some(h);
+                            break;
+                        }
+                    }
+                }
+                let Some(cur_h) = cur_field_h else {
+                    any_unwritten = true;
+                    continue;
+                };
+                let new_h = if cur_h == ha { hb } else { ha };
+                if let Some(lbl) = latest_texts.get(i) {
+                    if !lbl.is_empty() {
+                        set_local_label(new_h, lbl);
+                        if new_h != ha {
+                            set_local_label(ha, lbl);
+                        }
+                    }
+                }
+                ROW_HASH[i].store(new_h, Ordering::Release);
+
                 for wi in 0..64 {
                     if (item.word_mask & (1u64 << wi)) == 0 {
                         continue;
@@ -1423,9 +1771,20 @@ fn flush_live_shop_redraw() {
                     f(item.root_hash, item.addr);
                 }
             } else {
-                let ok_hash = read_safe::<u32>(item.addr).and_then(row_index_for_hash) == Some(i);
+                let cur_h = read_safe::<u32>(item.addr);
+                let ok_hash = cur_h.and_then(row_index_for_hash) == Some(i);
                 let ok_nbr = read_safe::<u32>(item.addr + 4) == Some(item.expected_hdr as u32);
                 if ok_hash && ok_nbr {
+                    let new_h = if cur_h == Some(ha) { hb } else { ha };
+                    if let Some(lbl) = latest_texts.get(i) {
+                        if !lbl.is_empty() {
+                            set_local_label(new_h, lbl);
+                            if new_h != ha {
+                                set_local_label(ha, lbl);
+                            }
+                        }
+                    }
+                    ROW_HASH[i].store(new_h, Ordering::Release);
                     (item.addr as *mut u32).write_unaligned(new_h);
                     if can_field {
                         let f: extern "win64" fn(u32, usize) =
@@ -1436,6 +1795,7 @@ fn flush_live_shop_redraw() {
                 }
             }
             if wrote_any {
+                ROW_DIRTY[i].store(false, Ordering::Release);
                 refreshed += 1;
                 if can_list && is_valid_ptr(item.list_obj) && item.list_index != u32::MAX {
                     let f: extern "win64" fn(u32, usize, u32) =
@@ -1443,6 +1803,8 @@ fn flush_live_shop_redraw() {
                     f(item.root_hash, item.list_obj, item.list_index);
                     list_notified += 1;
                 }
+            } else {
+                any_unwritten = true;
             }
         }
         // IMPORTANT: Do NOT call `RVA_UI_REFRESH_FIELD(SHOP_ROOT, list_field)` or
@@ -1455,6 +1817,10 @@ fn flush_live_shop_redraw() {
     }
     IN_OUR_REFRESH.with(|f| f.set(false));
     IN_FLUSH_REDRAW.with(|f| f.set(false));
+
+    if any_unwritten && IN_WARDROBE.load(Ordering::Relaxed) {
+        NEED_SHOP_REDRAW.store(true, Ordering::Release);
+    }
 
     if any_dirty && !LOGGED_REDRAW_CTX.swap(true, Ordering::AcqRel) {
         tracing::info!(
@@ -1715,7 +2081,41 @@ fn format_row_label(row: WardrobeRowKind, view: &LabelView, draft: &BodyPreset) 
             let v = draft.bones.thigh_bone_scale;
             format!("Thigh Bone: {} {:.0}%", slider_bar(v, 0.70, 1.75), v * 100.0)
         }
+        WardrobeRowKind::CalfBone => {
+            let v = draft.bones.calf_bone_scale;
+            format!("Calf Bone: {} {:.0}%", slider_bar(v, 0.70, 1.75), v * 100.0)
+        }
         WardrobeRowKind::NormalTier => format!("Skin Normals: {} (L/R)", draft.normal_tier.label()),
+        WardrobeRowKind::Cellulite => {
+            let v = draft.details.cellulite;
+            format!("Cellulite: {} {:.0}%", slider_bar(v, 0.0, 1.0), v * 100.0)
+        }
+        WardrobeRowKind::StretchmarksStyle => {
+            format!("Stretchmark Area: {} (L/R)", draft.details.stretchmarks_style.label())
+        }
+        WardrobeRowKind::Stretchmarks => {
+            let v = draft.details.stretchmarks;
+            format!("Stretchmarks: {} {:.0}%", slider_bar(v, 0.0, 1.0), v * 100.0)
+        }
+        WardrobeRowKind::TanlinesStyle => {
+            format!("Tanlines Style: {} (L/R)", draft.details.tanlines_style.label())
+        }
+        WardrobeRowKind::Tanlines => {
+            let v = draft.details.tanlines;
+            format!("Tanlines: {} {:.0}%", slider_bar(v, 0.0, 1.0), v * 100.0)
+        }
+        WardrobeRowKind::PubicHairStyle => {
+            format!("Pubic Hair: {} (L/R)", draft.details.pubic_hair_style.label())
+        }
+        WardrobeRowKind::PubicHairColor => {
+            format!("Pubic Hair Color: {} (L/R)", draft.details.pubic_hair_color.label())
+        }
+        WardrobeRowKind::ArmpitHairStyle => {
+            format!("Armpit Hair: {} (L/R)", draft.details.armpit_hair_style.label())
+        }
+        WardrobeRowKind::ArmpitHairColor => {
+            format!("Armpit Hair Color: {} (L/R)", draft.details.armpit_hair_color.label())
+        }
         WardrobeRowKind::Uncapped => {
             format!("Uncapped Limits: {}", if draft.uncapped { "ON (Extreme)" } else { "OFF" })
         }
@@ -1799,18 +2199,10 @@ pub fn refresh_all_labels(now_ms: u64) {
             ROW_DIRTY[i].store(false, Ordering::Release);
             last_texts[i] = lbl;
         } else if last_texts[i] != lbl {
-            // IMPORTANT: NEVER mutate `CatalogNode.hash` after injection! Keeping `CatalogNode.hash`
-            // permanently fixed at `TXT_ROW_BASE_A + i` guarantees GTA 6's `GET_CATALOG_SUBCATEGORIES`
-            // -> `GET_CATALOG_ITEMS` lookup NEVER drops any row (like Row 0 Preset) when reopening
-            // Wardrobe! Always update the inactive ping-pong slot FIRST, then flip `ROW_HASH[i]`,
-            // AND keep `ha` synced so reopening Wardrobe always displays the latest label.
-            let cur_h = current_row_hash(i);
-            let next_h = if cur_h == ha { hb } else { ha };
-            set_local_label(next_h, &lbl);
-            ROW_HASH[i].store(next_h, Ordering::Release);
-            if next_h != ha {
-                set_local_label(ha, &lbl);
-            }
+            // Store the fresh label text and mark the row dirty WITHOUT flipping `ROW_HASH[i]` yet:
+            // `flush_live_shop_redraw()` reads the exact live hash inside `shop_item` and flips to
+            // the opposite ping-pong slot at patch time, guaranteeing Scaleform always sees a new hash
+            // even if multiple edits happen within the same frame!
             ROW_DIRTY[i].store(true, Ordering::Release);
             last_texts[i] = lbl;
             any_changed = true;
@@ -2231,11 +2623,125 @@ fn step_row(idx: usize, dir: f32, fine: bool, now_ms: u64) {
                 s.pending_delete_slug = None;
             }
         }
+        WardrobeRowKind::CalfBone => {
+            let d = if fine { 0.02 } else { 0.10 } * dir;
+            draft.bones.calf_bone_scale = (draft.bones.calf_bone_scale + d).clamp(0.70, 1.75);
+            if let Ok(mut s) = SESSION.lock() {
+                s.modified_sliders = true;
+                s.dirty_session = true;
+                s.pending_delete_slug = None;
+            }
+        }
         WardrobeRowKind::NormalTier => {
             let all = NormalTier::ALL;
             let pos = all.iter().position(|&t| t == draft.normal_tier).unwrap_or(0) as isize;
             let next = (pos + if dir >= 0.0 { 1 } else { -1 }).rem_euclid(all.len() as isize) as usize;
             draft.normal_tier = all[next];
+            if let Ok(mut s) = SESSION.lock() {
+                s.modified_sliders = true;
+                s.dirty_session = true;
+                s.pending_delete_slug = None;
+            }
+        }
+        WardrobeRowKind::Cellulite => {
+            let d = if fine { 0.02 } else { 0.10 } * dir;
+            draft.details.cellulite = ((draft.details.cellulite + d).clamp(0.0, 1.0) * 100.0).round() / 100.0;
+            if let Ok(mut s) = SESSION.lock() {
+                s.modified_sliders = true;
+                s.dirty_session = true;
+                s.pending_delete_slug = None;
+            }
+        }
+        WardrobeRowKind::StretchmarksStyle => {
+            let all = StretchmarksStyle::ALL;
+            let pos = all.iter().position(|&t| t == draft.details.stretchmarks_style).unwrap_or(0) as isize;
+            let next = (pos + if dir >= 0.0 { 1 } else { -1 }).rem_euclid(all.len() as isize) as usize;
+            draft.details.stretchmarks_style = all[next];
+            if draft.details.stretchmarks_style != StretchmarksStyle::Off && draft.details.stretchmarks < 0.05 {
+                draft.details.stretchmarks = 1.0;
+            }
+            if let Ok(mut s) = SESSION.lock() {
+                s.modified_sliders = true;
+                s.dirty_session = true;
+                s.pending_delete_slug = None;
+            }
+        }
+        WardrobeRowKind::Stretchmarks => {
+            let d = if fine { 0.02 } else { 0.10 } * dir;
+            draft.details.stretchmarks = ((draft.details.stretchmarks + d).clamp(0.0, 1.0) * 100.0).round() / 100.0;
+            if draft.details.stretchmarks > 0.0 && draft.details.stretchmarks_style == StretchmarksStyle::Off {
+                draft.details.stretchmarks_style = StretchmarksStyle::HipsThighs;
+            }
+            if let Ok(mut s) = SESSION.lock() {
+                s.modified_sliders = true;
+                s.dirty_session = true;
+                s.pending_delete_slug = None;
+            }
+        }
+        WardrobeRowKind::TanlinesStyle => {
+            let all = TanlinesStyle::ALL;
+            let pos = all.iter().position(|&t| t == draft.details.tanlines_style).unwrap_or(0) as isize;
+            let next = (pos + if dir >= 0.0 { 1 } else { -1 }).rem_euclid(all.len() as isize) as usize;
+            draft.details.tanlines_style = all[next];
+            if draft.details.tanlines_style != TanlinesStyle::Off && draft.details.tanlines < 0.05 {
+                draft.details.tanlines = 1.0;
+            }
+            if let Ok(mut s) = SESSION.lock() {
+                s.modified_sliders = true;
+                s.dirty_session = true;
+                s.pending_delete_slug = None;
+            }
+        }
+        WardrobeRowKind::Tanlines => {
+            let d = if fine { 0.02 } else { 0.10 } * dir;
+            draft.details.tanlines = ((draft.details.tanlines + d).clamp(0.0, 1.0) * 100.0).round() / 100.0;
+            if draft.details.tanlines > 0.0 && draft.details.tanlines_style == TanlinesStyle::Off {
+                draft.details.tanlines_style = TanlinesStyle::Bikini;
+            }
+            if let Ok(mut s) = SESSION.lock() {
+                s.modified_sliders = true;
+                s.dirty_session = true;
+                s.pending_delete_slug = None;
+            }
+        }
+        WardrobeRowKind::PubicHairStyle => {
+            let all = PubicHairStyle::ALL;
+            let pos = all.iter().position(|&t| t == draft.details.pubic_hair_style).unwrap_or(0) as isize;
+            let next = (pos + if dir >= 0.0 { 1 } else { -1 }).rem_euclid(all.len() as isize) as usize;
+            draft.details.pubic_hair_style = all[next];
+            if let Ok(mut s) = SESSION.lock() {
+                s.modified_sliders = true;
+                s.dirty_session = true;
+                s.pending_delete_slug = None;
+            }
+        }
+        WardrobeRowKind::PubicHairColor => {
+            let all = HairColorChoice::ALL;
+            let pos = all.iter().position(|&t| t == draft.details.pubic_hair_color).unwrap_or(0) as isize;
+            let next = (pos + if dir >= 0.0 { 1 } else { -1 }).rem_euclid(all.len() as isize) as usize;
+            draft.details.pubic_hair_color = all[next];
+            if let Ok(mut s) = SESSION.lock() {
+                s.modified_sliders = true;
+                s.dirty_session = true;
+                s.pending_delete_slug = None;
+            }
+        }
+        WardrobeRowKind::ArmpitHairStyle => {
+            let all = ArmpitHairStyle::ALL;
+            let pos = all.iter().position(|&t| t == draft.details.armpit_hair_style).unwrap_or(0) as isize;
+            let next = (pos + if dir >= 0.0 { 1 } else { -1 }).rem_euclid(all.len() as isize) as usize;
+            draft.details.armpit_hair_style = all[next];
+            if let Ok(mut s) = SESSION.lock() {
+                s.modified_sliders = true;
+                s.dirty_session = true;
+                s.pending_delete_slug = None;
+            }
+        }
+        WardrobeRowKind::ArmpitHairColor => {
+            let all = HairColorChoice::ALL;
+            let pos = all.iter().position(|&t| t == draft.details.armpit_hair_color).unwrap_or(0) as isize;
+            let next = (pos + if dir >= 0.0 { 1 } else { -1 }).rem_euclid(all.len() as isize) as usize;
+            draft.details.armpit_hair_color = all[next];
             if let Ok(mut s) = SESSION.lock() {
                 s.modified_sliders = true;
                 s.dirty_session = true;
@@ -2277,7 +2783,23 @@ fn reset_single_row(idx: usize, now_ms: u64) {
         WardrobeRowKind::ButtBone => draft.bones.butt_bone_scale = 1.0,
         WardrobeRowKind::WaistBone => draft.bones.waist_bone_scale = 1.0,
         WardrobeRowKind::ThighBone => draft.bones.thigh_bone_scale = 1.0,
+        WardrobeRowKind::CalfBone => draft.bones.calf_bone_scale = 1.0,
         WardrobeRowKind::NormalTier => draft.normal_tier = NormalTier::Auto,
+        WardrobeRowKind::Cellulite => draft.details.cellulite = 0.0,
+        WardrobeRowKind::StretchmarksStyle => {
+            draft.details.stretchmarks_style = StretchmarksStyle::Off;
+            draft.details.stretchmarks = 0.0;
+        }
+        WardrobeRowKind::Stretchmarks => draft.details.stretchmarks = 0.0,
+        WardrobeRowKind::TanlinesStyle => {
+            draft.details.tanlines_style = TanlinesStyle::Off;
+            draft.details.tanlines = 0.0;
+        }
+        WardrobeRowKind::Tanlines => draft.details.tanlines = 0.0,
+        WardrobeRowKind::PubicHairStyle => draft.details.pubic_hair_style = PubicHairStyle::Default,
+        WardrobeRowKind::PubicHairColor => draft.details.pubic_hair_color = HairColorChoice::MatchHead,
+        WardrobeRowKind::ArmpitHairStyle => draft.details.armpit_hair_style = ArmpitHairStyle::Default,
+        WardrobeRowKind::ArmpitHairColor => draft.details.armpit_hair_color = HairColorChoice::MatchHead,
         WardrobeRowKind::Uncapped => draft.uncapped = false,
         _ => return,
     }
@@ -2318,21 +2840,9 @@ fn enter_body_tab(now_ms: u64) {
         });
         drop(s);
         IN_WARDROBE.store(true, Ordering::Release);
-        // Clear stale GC `shop_item` pointers so re-entering `Body Studio` (e.g. after equipping
-        // `OUTFITS -> Naked`) always captures the freshly constructed row objects cleanly.
-        if let Ok(mut items) = LIVE_ITEMS.try_lock() {
-            for it in items.iter_mut() {
-                *it = LiveShopItem {
-                    root_hash: 0,
-                    is_object: false,
-                    addr: 0,
-                    expected_hdr: 0,
-                    word_mask: 0,
-                    list_obj: 0,
-                    list_index: u32::MAX,
-                };
-            }
-        }
+        // Clear stale GC `shop_item` pointers & list pointers so re-entering `Body Studio`
+        // (e.g. after equipping `OUTFITS -> Naked`) always captures the freshly constructed `ItemSource`.
+        clear_live_items();
         state::set_ingame_draft(Some((slot, draft)));
         // Update both ping-pong slots silently BEFORE `on_body_tab = true` so Scaleform reads
         // fresh labels directly from `CatalogNode.hash` (`ha`) on frame 0 with zero spurious redraw!
@@ -2362,6 +2872,11 @@ fn leave_body_tab(reason: &str) {
         commit_current_draft(crate::now_ms(), false);
     }
     state::set_ingame_draft(None);
+    clear_live_items();
+    for d in &ROW_DIRTY {
+        d.store(false, Ordering::Release);
+    }
+    NEED_SHOP_REDRAW.store(false, Ordering::Release);
     tracing::info!("vi_body: left native Wardrobe 'Body Studio' tab ({reason}, committed={should_commit})");
 }
 
@@ -3011,19 +3526,7 @@ unsafe extern "win64" fn hook_cat_subcats(catalog: u32, path_arr: usize, flags: 
         if count == 1 && elems[0] == NODE_WARDROBE {
             resync_tabs = true;
             IN_WARDROBE.store(true, Ordering::Release);
-            if let Ok(mut items) = LIVE_ITEMS.try_lock() {
-                for it in items.iter_mut() {
-                    *it = LiveShopItem {
-                        root_hash: 0,
-                        is_object: false,
-                        addr: 0,
-                        expected_hdr: 0,
-                        word_mask: 0,
-                        list_obj: 0,
-                        list_index: u32::MAX,
-                    };
-                }
-            }
+            clear_live_items();
             if let Ok(mut s) = SESSION.lock() {
                 s.in_wardrobe = true;
                 s.cur_tab = 0;
@@ -3215,9 +3718,21 @@ unsafe extern "win64" fn hook_ui_push_event(mgr: usize, channel: u32, ev_ptr: *c
                         return;
                     }
                     EV_SCREEN_HOTKEY | EV_HOTKEY_ACTION if is_adjust(ev[1]) || is_adjust(ev[2]) => {
-                        let idx = SESSION.lock().map(|s| s.focused_idx).unwrap_or(0);
-                        let dir = if (ev[3] as i32) < 0 { -1.0 } else { 1.0 };
-                        step_row(idx, dir, false, now);
+                        let (idx, allow) = SESSION
+                            .lock()
+                            .map(|mut s| {
+                                if now.saturating_sub(s.last_step_ms) < 50 {
+                                    (s.focused_idx, false)
+                                } else {
+                                    s.last_step_ms = now;
+                                    (s.focused_idx, true)
+                                }
+                            })
+                            .unwrap_or((0, true));
+                        if allow {
+                            let dir = if (ev[3] as i32) < 0 { -1.0 } else { 1.0 };
+                            step_row(idx, dir, false, now);
+                        }
                         return;
                     }
                     EV_SCREEN_HOTKEY | EV_HOTKEY_ACTION if is_option(ev[1]) || is_option(ev[2]) => {

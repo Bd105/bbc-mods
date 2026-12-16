@@ -40,9 +40,30 @@ const SCROTUM_TAGS: [u32; 3] = [
     0x7258_9B5E, // MH_R_Testicle
 ];
 const BREAST_TAGS: [u32; 2] = [0xDD55_D570, 0xEBAC_0423]; // BM_L_Breast, BM_R_Breast
-const BUTT_TAGS: [u32; 4] = [0xB2A7_CDA2, 0x3BCC_5A51, 0x3082_960E, 0xA6CB_B422]; // BM/MH_L/R_Butt
-const WAIST_TAGS: [u32; 3] = [0xE855_6444, 0x142C_5DE5, 0x798B_726C]; // BM_Stomach, Upper, low
+// Verified skinned children of BM_L/R_Breast in `ambient_femalebody` (must propagate in topological order!):
+// Level 1 (children of BM_L/R_Breast): SEC_L/R_Full_Breast, BM_L/R_Top_Breast
+// Level 2 (children of SEC_L/R_Full_Breast): SEC_L/R_Mid_Breast, BM_L/R_Bot_Breast
+const BREAST_CHILD_L1_TAGS: [u32; 4] = [0xB9F6_05FE, 0x9588_B38E, 0xD162_4A07, 0xEC1E_6328];
+const BREAST_CHILD_L2_TAGS: [u32; 4] = [0x357C_CAC0, 0xC20A_F69B, 0x15B4_A0CF, 0x5E8B_E823];
+const BUTT_TAGS: [u32; 4] = [0xB2A7_CDA2, 0x3BCC_5A51, 0x3082_960E, 0xA6CB_B422]; // BM_L/R_Butt -> MH_L/R_Butt
+const WAIST_TAGS: [u32; 3] = [0xE855_6444, 0x142C_5DE5, 0x798B_726C]; // BM_Stomach, BM_StomachUpper, BM_Stomach_low
+const WAIST_CHILD_TAGS: [u32; 2] = [0x793B_3153, 0x2E24_BC32]; // BM_Stomach_L_low, BM_Stomach_R_low (children of BM_Stomach_low)
 const THIGH_TAGS: [u32; 2] = [0xC8C4_8A54, 0x8C7B_2AD1]; // BM_L_Thigh, BM_R_Thigh (verified in packs.rpf@0x45449F70)
+const THIGH_CHILD_L_TAGS: [u32; 2] = [0x5705_BDD7, 0x2419_545A]; // BM_L_ThighInner, MH_L_Thigh (children of BM_L_Thigh)
+const THIGH_CHILD_R_TAGS: [u32; 2] = [0x948E_8A84, 0xA686_292D]; // BM_R_ThighInner, MH_R_Thigh (children of BM_R_Thigh)
+const CALF_TAGS: [u32; 2] = [0x4DA2_EA0D, 0x3F7B_E8FD]; // BM_L_Calf, BM_R_Calf (verified in lucia.glb & LOD0_Body_Shapes_Female)
+const CALF_CHILD_L_TAGS: [u32; 4] = [
+    0xDD2D_EB3C, // MH_L_Calf
+    0xE0F5_36E8, // MH_L_Knee
+    0x0FDC_B412, // MH_L_KneeCrease
+    0x272A_3B40, // BM_L_AnkleCounter
+];
+const CALF_CHILD_R_TAGS: [u32; 4] = [
+    0x3713_8050, // MH_R_Calf
+    0x6138_68BD, // MH_R_Knee
+    0xD42F_2067, // MH_R_KneeCrease
+    0x34BE_9009, // BM_R_AnkleCounter
+];
 
 // Verified joaat32 hashes of GTA 6 garment surface helper bones (`GM_U01_*` / `GM_L01_*`),
 // extracted directly from Tier-0 Mandy, Vicky, Lucia & Jason drawables.
@@ -117,6 +138,24 @@ const GM_THIGH_TAGS: [u32; 14] = [
     0x76AF_02E1, // GM_U01_R_Thigh01_CF
     0x5D3F_9F0D, // GM_U01_R_Thigh01_O
 ];
+const GM_CALF_TAGS: [u32; 16] = [
+    0x8183_951C, // GM_L01_L_Calf01_CB
+    0x3736_0082, // GM_L01_L_Calf01_CF
+    0x070F_36EB, // GM_L01_L_Calf01_I
+    0x957F_53CD, // GM_L01_L_Calf01_O
+    0xB0A1_E01E, // GM_L01_R_Calf01_CB
+    0x09BD_9254, // GM_L01_R_Calf01_CF
+    0x5A98_092A, // GM_L01_R_Calf01_I
+    0x3E04_5007, // GM_L01_R_Calf01_O
+    0x3A31_03EF, // GM_L01_L_Calf02_CB
+    0xF12D_71E5, // GM_L01_L_Calf02_CF
+    0x2A7B_DFAE, // GM_L01_L_Calf02_I
+    0x4AAC_A00B, // GM_L01_L_Calf02_O
+    0xFD7C_89FF, // GM_L01_R_Calf02_CB
+    0xC993_A22E, // GM_L01_R_Calf02_CF
+    0x8DBA_B996, // GM_L01_R_Calf02_I
+    0xBB8A_954D, // GM_L01_R_Calf02_O
+];
 
 const MAX_TRACKED_SKELS: usize = 64;
 
@@ -129,16 +168,26 @@ struct TrackedSkel {
     gm_butt_scale: f32,
     gm_waist_scale: f32,
     gm_thigh_scale: f32,
+    gm_calf_scale: f32,
     penis_idx: [i32; 6],
     scrotum_idx: [i32; 3],
     breast_idx: [i32; 2],
+    breast_child_l1_idx: [i32; 4],
+    breast_child_l2_idx: [i32; 4],
     butt_idx: [i32; 4],
     waist_idx: [i32; 3],
+    waist_child_idx: [i32; 2],
     thigh_idx: [i32; 2],
+    thigh_child_l_idx: [i32; 2],
+    thigh_child_r_idx: [i32; 2],
+    calf_idx: [i32; 2],
+    calf_child_l_idx: [i32; 4],
+    calf_child_r_idx: [i32; 4],
     gm_chest_idx: [i32; 14],
     gm_butt_idx: [i32; 19],
     gm_waist_idx: [i32; 16],
     gm_thigh_idx: [i32; 14],
+    gm_calf_idx: [i32; 16],
 }
 
 static ORIG_POSE_UPDATE: AtomicUsize = AtomicUsize::new(0);
@@ -150,9 +199,9 @@ static TRACKED: Mutex<Vec<TrackedSkel>> = Mutex::new(Vec::new());
 /// Surface helper bones (`GM_U01_*`, `GM_L01_*`) sit on the body surface relative to their parent
 /// spine/pelvis/thigh bone — translating them radially outward along their parent-relative offset
 /// expands fabric smoothly without creating box-wing pivot distortion.
-pub fn garment_zone_offsets_m(preset: &BodyPreset, refit: &GarmentRefitConfig) -> [f32; 4] {
+pub fn garment_zone_offsets_m(preset: &BodyPreset, refit: &GarmentRefitConfig) -> [f32; 5] {
     if !refit.enabled {
-        return [0.0; 4];
+        return [0.0; 5];
     }
     let uncapped_excess = |id: &str| -> f32 {
         if !preset.uncapped {
@@ -181,7 +230,11 @@ pub fn garment_zone_offsets_m(preset: &BodyPreset, refit: &GarmentRefitConfig) -
         + (preset.bones.thigh_bone_scale - 1.0).max(0.0) * 0.020
         + refit.thigh_push.clamp(0.0, 1.0) * 0.010)
         .clamp(0.0, 0.020);
-    [chest, butt, waist, thigh]
+    let calf = (uncapped_excess("gcweightcalf") * 0.008
+        + (preset.bones.calf_bone_scale - 1.0).max(0.0) * 0.018
+        + refit.thigh_push.clamp(0.0, 1.0) * 0.006)
+        .clamp(0.0, 0.018);
+    [chest, butt, waist, thigh, calf]
 }
 
 pub fn needs_garment_refit(preset: &BodyPreset, refit: &GarmentRefitConfig) -> bool {
@@ -207,13 +260,22 @@ pub fn refresh_tracked_skeletons(
         let mut penis_idx = [-1i32; 6];
         let mut scrotum_idx = [-1i32; 3];
         let mut breast_idx = [-1i32; 2];
+        let mut breast_child_l1_idx = [-1i32; 4];
+        let mut breast_child_l2_idx = [-1i32; 4];
         let mut butt_idx = [-1i32; 4];
         let mut waist_idx = [-1i32; 3];
+        let mut waist_child_idx = [-1i32; 2];
         let mut thigh_idx = [-1i32; 2];
+        let mut thigh_child_l_idx = [-1i32; 2];
+        let mut thigh_child_r_idx = [-1i32; 2];
+        let mut calf_idx = [-1i32; 2];
+        let mut calf_child_l_idx = [-1i32; 4];
+        let mut calf_child_r_idx = [-1i32; 4];
         let mut gm_chest_idx = [-1i32; 14];
         let mut gm_butt_idx = [-1i32; 19];
         let mut gm_waist_idx = [-1i32; 16];
         let mut gm_thigh_idx = [-1i32; 14];
+        let mut gm_calf_idx = [-1i32; 16];
 
         if is_male {
             for (i, &tag) in PENIS_CHAIN_TAGS.iter().enumerate() {
@@ -227,6 +289,12 @@ pub fn refresh_tracked_skeletons(
             for (i, &tag) in BREAST_TAGS.iter().enumerate() {
                 breast_idx[i] = bone_index_from_tag(skel, tag).unwrap_or(-1);
             }
+            for (i, &tag) in BREAST_CHILD_L1_TAGS.iter().enumerate() {
+                breast_child_l1_idx[i] = bone_index_from_tag(skel, tag).unwrap_or(-1);
+            }
+            for (i, &tag) in BREAST_CHILD_L2_TAGS.iter().enumerate() {
+                breast_child_l2_idx[i] = bone_index_from_tag(skel, tag).unwrap_or(-1);
+            }
         }
         for (i, &tag) in BUTT_TAGS.iter().enumerate() {
             butt_idx[i] = bone_index_from_tag(skel, tag).unwrap_or(-1);
@@ -234,8 +302,26 @@ pub fn refresh_tracked_skeletons(
         for (i, &tag) in WAIST_TAGS.iter().enumerate() {
             waist_idx[i] = bone_index_from_tag(skel, tag).unwrap_or(-1);
         }
+        for (i, &tag) in WAIST_CHILD_TAGS.iter().enumerate() {
+            waist_child_idx[i] = bone_index_from_tag(skel, tag).unwrap_or(-1);
+        }
         for (i, &tag) in THIGH_TAGS.iter().enumerate() {
             thigh_idx[i] = bone_index_from_tag(skel, tag).unwrap_or(-1);
+        }
+        for (i, &tag) in THIGH_CHILD_L_TAGS.iter().enumerate() {
+            thigh_child_l_idx[i] = bone_index_from_tag(skel, tag).unwrap_or(-1);
+        }
+        for (i, &tag) in THIGH_CHILD_R_TAGS.iter().enumerate() {
+            thigh_child_r_idx[i] = bone_index_from_tag(skel, tag).unwrap_or(-1);
+        }
+        for (i, &tag) in CALF_TAGS.iter().enumerate() {
+            calf_idx[i] = bone_index_from_tag(skel, tag).unwrap_or(-1);
+        }
+        for (i, &tag) in CALF_CHILD_L_TAGS.iter().enumerate() {
+            calf_child_l_idx[i] = bone_index_from_tag(skel, tag).unwrap_or(-1);
+        }
+        for (i, &tag) in CALF_CHILD_R_TAGS.iter().enumerate() {
+            calf_child_r_idx[i] = bone_index_from_tag(skel, tag).unwrap_or(-1);
         }
         if gm_active {
             for (i, &tag) in GM_CHEST_TAGS.iter().enumerate() {
@@ -250,6 +336,9 @@ pub fn refresh_tracked_skeletons(
             for (i, &tag) in GM_THIGH_TAGS.iter().enumerate() {
                 gm_thigh_idx[i] = bone_index_from_tag(skel, tag).unwrap_or(-1);
             }
+            for (i, &tag) in GM_CALF_TAGS.iter().enumerate() {
+                gm_calf_idx[i] = bone_index_from_tag(skel, tag).unwrap_or(-1);
+            }
         }
 
         next.push(TrackedSkel {
@@ -260,16 +349,26 @@ pub fn refresh_tracked_skeletons(
             gm_butt_scale: gm[1],
             gm_waist_scale: gm[2],
             gm_thigh_scale: gm[3],
+            gm_calf_scale: gm[4],
             penis_idx,
             scrotum_idx,
             breast_idx,
+            breast_child_l1_idx,
+            breast_child_l2_idx,
             butt_idx,
             waist_idx,
+            waist_child_idx,
             thigh_idx,
+            thigh_child_l_idx,
+            thigh_child_r_idx,
+            calf_idx,
+            calf_child_l_idx,
+            calf_child_r_idx,
             gm_chest_idx,
             gm_butt_idx,
             gm_waist_idx,
             gm_thigh_idx,
+            gm_calf_idx,
         });
     }
     let any = !next.is_empty();
@@ -548,6 +647,8 @@ unsafe fn apply_bones_to_skel(skel: usize, entry: &TrackedSkel) {
     }
 
     // 2. Optional Hyper Body Bones (only runs when user explicitly moves a hyper slider away from 1.0).
+    //    Always re-propagates skinned child bones in strict parent -> child topological order at `[1,1,1]`
+    //    so every vertex skinned to child bones inherits the parent's scale cleanly without compounding!
     if !entry.is_male && (b.breast_bone_scale - 1.0).abs() > 0.005 {
         let s = b.breast_bone_scale.clamp(0.55, 2.20);
         for &bidx in &entry.breast_idx {
@@ -560,10 +661,34 @@ unsafe fn apply_bones_to_skel(skel: usize, entry: &TrackedSkel) {
                 }
             }
         }
+        for &bidx in &entry.breast_child_l1_idx {
+            if bidx >= 0 {
+                unsafe {
+                    scale_single_bone(
+                        pose_buf, obj_base, remap_base, total_bones, active_slots,
+                        part0_count, part0_parents, extra_parents, bidx, [1.0, 1.0, 1.0],
+                    );
+                }
+            }
+        }
+        for &bidx in &entry.breast_child_l2_idx {
+            if bidx >= 0 {
+                unsafe {
+                    scale_single_bone(
+                        pose_buf, obj_base, remap_base, total_bones, active_slots,
+                        part0_count, part0_parents, extra_parents, bidx, [1.0, 1.0, 1.0],
+                    );
+                }
+            }
+        }
     }
     if (b.butt_bone_scale - 1.0).abs() > 0.005 {
         let s = b.butt_bone_scale.clamp(0.55, 2.20);
-        for &bidx in &entry.butt_idx {
+        // BM_L_Butt (0) -> MH_L_Butt (2), BM_R_Butt (1) -> MH_R_Butt (3):
+        // Scale BM_L/R_Butt by [s,s,s], then propagate child MH_L/R_Butt at [1,1,1] (prevents s^2 squaring!).
+        let has_bm_l = entry.butt_idx[0] >= 0;
+        let has_bm_r = entry.butt_idx[1] >= 0;
+        for &bidx in &entry.butt_idx[0..2] {
             if bidx >= 0 {
                 unsafe {
                     scale_single_bone(
@@ -571,6 +696,24 @@ unsafe fn apply_bones_to_skel(skel: usize, entry: &TrackedSkel) {
                         part0_count, part0_parents, extra_parents, bidx, [s, s, s],
                     );
                 }
+            }
+        }
+        if entry.butt_idx[2] >= 0 {
+            let m = if has_bm_l { [1.0, 1.0, 1.0] } else { [s, s, s] };
+            unsafe {
+                scale_single_bone(
+                    pose_buf, obj_base, remap_base, total_bones, active_slots,
+                    part0_count, part0_parents, extra_parents, entry.butt_idx[2], m,
+                );
+            }
+        }
+        if entry.butt_idx[3] >= 0 {
+            let m = if has_bm_r { [1.0, 1.0, 1.0] } else { [s, s, s] };
+            unsafe {
+                scale_single_bone(
+                    pose_buf, obj_base, remap_base, total_bones, active_slots,
+                    part0_count, part0_parents, extra_parents, entry.butt_idx[3], m,
+                );
             }
         }
     }
@@ -586,6 +729,17 @@ unsafe fn apply_bones_to_skel(skel: usize, entry: &TrackedSkel) {
                 }
             }
         }
+        let child_m = if entry.waist_idx[2] >= 0 { [1.0, 1.0, 1.0] } else { [1.0, s, s] };
+        for &bidx in &entry.waist_child_idx {
+            if bidx >= 0 {
+                unsafe {
+                    scale_single_bone(
+                        pose_buf, obj_base, remap_base, total_bones, active_slots,
+                        part0_count, part0_parents, extra_parents, bidx, child_m,
+                    );
+                }
+            }
+        }
     }
     if (b.thigh_bone_scale - 1.0).abs() > 0.005 {
         let s = b.thigh_bone_scale.clamp(0.65, 1.80);
@@ -595,6 +749,66 @@ unsafe fn apply_bones_to_skel(skel: usize, entry: &TrackedSkel) {
                     scale_single_bone(
                         pose_buf, obj_base, remap_base, total_bones, active_slots,
                         part0_count, part0_parents, extra_parents, bidx, [1.0, s, s],
+                    );
+                }
+            }
+        }
+        let child_l_m = if entry.thigh_idx[0] >= 0 { [1.0, 1.0, 1.0] } else { [1.0, s, s] };
+        for &bidx in &entry.thigh_child_l_idx {
+            if bidx >= 0 {
+                unsafe {
+                    scale_single_bone(
+                        pose_buf, obj_base, remap_base, total_bones, active_slots,
+                        part0_count, part0_parents, extra_parents, bidx, child_l_m,
+                    );
+                }
+            }
+        }
+        let child_r_m = if entry.thigh_idx[1] >= 0 { [1.0, 1.0, 1.0] } else { [1.0, s, s] };
+        for &bidx in &entry.thigh_child_r_idx {
+            if bidx >= 0 {
+                unsafe {
+                    scale_single_bone(
+                        pose_buf, obj_base, remap_base, total_bones, active_slots,
+                        part0_count, part0_parents, extra_parents, bidx, child_r_m,
+                    );
+                }
+            }
+        }
+    }
+    if (b.calf_bone_scale - 1.0).abs() > 0.005 {
+        let s = b.calf_bone_scale.clamp(0.65, 1.80);
+        // Verified against `LOD0_Body_Shapes_Female`: BM_L/R_Calf local X is shin length (1.0),
+        // local Y & Z are radial calf girth! Scale BM_L/R_Calf by [1.0, s, s], then re-propagate
+        // skinned children (MH_L/R_Calf, MH_L/R_Knee, MH_L/R_KneeCrease, BM_L/R_AnkleCounter) at [1,1,1].
+        for &bidx in &entry.calf_idx {
+            if bidx >= 0 {
+                unsafe {
+                    scale_single_bone(
+                        pose_buf, obj_base, remap_base, total_bones, active_slots,
+                        part0_count, part0_parents, extra_parents, bidx, [1.0, s, s],
+                    );
+                }
+            }
+        }
+        let child_l_m = if entry.calf_idx[0] >= 0 { [1.0, 1.0, 1.0] } else { [1.0, s, s] };
+        for &bidx in &entry.calf_child_l_idx {
+            if bidx >= 0 {
+                unsafe {
+                    scale_single_bone(
+                        pose_buf, obj_base, remap_base, total_bones, active_slots,
+                        part0_count, part0_parents, extra_parents, bidx, child_l_m,
+                    );
+                }
+            }
+        }
+        let child_r_m = if entry.calf_idx[1] >= 0 { [1.0, 1.0, 1.0] } else { [1.0, s, s] };
+        for &bidx in &entry.calf_child_r_idx {
+            if bidx >= 0 {
+                unsafe {
+                    scale_single_bone(
+                        pose_buf, obj_base, remap_base, total_bones, active_slots,
+                        part0_count, part0_parents, extra_parents, bidx, child_r_m,
                     );
                 }
             }
@@ -623,6 +837,7 @@ unsafe fn apply_bones_to_skel(skel: usize, entry: &TrackedSkel) {
     push_gm_zone(&entry.gm_butt_idx, entry.gm_butt_scale);
     push_gm_zone(&entry.gm_waist_idx, entry.gm_waist_scale);
     push_gm_zone(&entry.gm_thigh_idx, entry.gm_thigh_scale);
+    push_gm_zone(&entry.gm_calf_idx, entry.gm_calf_scale);
 }
 
 fn find_tracked(skel: usize) -> Option<TrackedSkel> {
