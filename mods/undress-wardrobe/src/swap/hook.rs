@@ -182,11 +182,26 @@ pub fn redirect_call(site: usize, target: usize, before: Before, skippable: bool
 /// The patch that turns the entry `entry`, whose first bytes must be `prologue` (whole,
 /// position-independent instructions, at least 5 bytes), into a jump to a thunk running `before`.
 pub fn hook_entry(entry: usize, prologue: &[u8], before: Before, what: &'static str) -> Result<Patch, String> {
+    hook_entry_inner(entry, prologue, before, false, what)
+}
+
+/// Like [`hook_entry`], but `before` may skip the original function altogether by setting
+/// `Regs::rax` to a non-zero value (0 runs the original prologue and resumes normally).
+pub fn hook_entry_skippable(entry: usize, prologue: &[u8], before: Before, what: &'static str) -> Result<Patch, String> {
+    hook_entry_inner(entry, prologue, before, true, what)
+}
+
+fn hook_entry_inner(entry: usize, prologue: &[u8], before: Before, skippable: bool, what: &'static str) -> Result<Patch, String> {
     let mut found = vec![0u8; prologue.len()];
     if !super::mem::bytes(entry, &mut found) || found != prologue {
         return Err(format!("{what}: bytes at {entry:#x} are {found:02x?}, expected {prologue:02x?}"));
     }
-    let thunk = place(entry, &before_thunk(before as usize, prologue, entry + prologue.len()))?;
+    let mut code = before_thunk(before as usize, prologue, entry + prologue.len());
+    if skippable {
+        let at = code.len() - prologue.len() - 14;
+        code.splice(at..at, [0x48, 0x85, 0xC0, 0x74, 0x01, 0xC3]); // test rax, rax; jz +1; ret
+    }
+    let thunk = place(entry, &code)?;
     let mut jump = vec![0xE9];
     jump.extend(rel32(entry + 5, thunk)?);
     jump.resize(prologue.len(), 0x90);

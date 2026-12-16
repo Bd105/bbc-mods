@@ -1,3 +1,16 @@
+## BBC Mods v0.7.43 + BBC Mod Manager v0.3.43 — Patch Notes
+
+### Undress, Character Swap & Wardrobe v1.0.4 (`bbc_mods.dll`)
+- **Fixed Ped-Switch / Reload Null-Pointer Crash (`0xc0000005` at `+0x23cce3d`, #49):**
+  - **Per-Session Preload Deduplication:** Added per-session loaded guards for Mandy's nude pack (`3a60010`), Vicki's genital pack (`42a1010`), and Lucia's own look files (reset cleanly on session start/reload), stopping repeated 18-look preload loops and `COutfitRequest` handle leaks on every Jason ↔ Lucia protagonist switch.
+  - **Non-Blocking Mid-Gameplay Asset Preloads:** Switched mid-gameplay pack preloads from the blocking spawn-time `LOAD_LOOK` (`+0x5bafa20`) loader to the game's native async `strModelRequest::Request` (`+0x7a0f90`), avoiding mid-frame streaming stalls and synchronous deferred outfit-store teardown (`+0x1db7ca0` → `+0x279f920(1, 1)`).
+  - **Outfit Dependency Double-Remove Guard:** Added an entry check on `COutfitDepModule::Remove` (`+0x23cccf0`) using the module's read-locked `IsSlotAllocated` (`+0x23cd160`) to safely skip already-freed slots instead of dereferencing `NULL` at `+0x23cce3d`.
+
+### BBC Mod Manager v0.3.43
+- Updated built-in catalog (`v0.7.43`) and universal DLL bundle for **Undress, Character Swap & Wardrobe v1.0.4**.
+
+---
+
 ## BBC Mods v0.7.42 + BBC Mod Manager v0.3.42 — Patch Notes
 
 ### VISF — VI Sex Framework (WIP) v0.1.13 (`bbc_mods.dll`)

@@ -1,5 +1,5 @@
 {
-  "version": "0.7.42",
+  "version": "0.7.43",
   "base": "LARP & VODKA (Universal)",
   "package": null,
   "previous": [],
@@ -33,7 +33,7 @@
     {
       "id": "undress-wardrobe",
       "name": "Undress, Character Swap & Wardrobe",
-      "version": "1.0.3",
+      "version": "1.0.4",
       "tag": "WARDROBE",
       "always_on": false,
       "description": "Adds a dedicated CLOTHES tab to the loadout wheel (WEAPONS | ITEMS | CLOTHES — cycle with RB/Q, toggle Top, Bra/Pasties, Bottoms, Underwear, Shoes, and Accessories live with A/Cross/Enter or D-pad Down; works in both Hold and Hold & Release loadout modes), lets Lucia play as herself, Mandy, or Vicki under Pause Menu > Mod Settings > Undress (preserving each character's own body shape, skin, nipples/areolas, and exact skin-tone-matched genitals for Lucia, Mandy, and Vicki), includes a 1-click Mandy Skin & Areola Texture Patch below (with automatic backup & restore), and adds a 'Mandy and Vicki' mix-and-match tab with 33 outfits & pieces to Lucia/Mandy/Vicki's safehouse wardrobe.",

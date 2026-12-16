@@ -55,6 +55,25 @@ const EVERY_FRAME_SITE: usize = 0x021f_1fe4;
 const EVERY_FRAME_TARGET: usize = 0x00c4_ce10;
 const DEFAULT_LOOK: usize = 0x05b5_6080;
 const LOAD_LOOK: usize = 0x05ba_fa20;
+/// Non-blocking look/model streaming request (`strModelRequest::Request`, 15 normal gameplay
+/// callers plus `+0x5bafabe` inside `LOAD_LOOK`). Queues assets without stalling in
+/// `LoadAllRequestedObjects` (`+0x59634c0`) or forcing `+0x1db7ca0` -> `+0x279f920(1, 1)`.
+const REQUEST_LOOK_ASYNC: usize = 0x007a_0f90;
+const REQUEST_LOOK_ASYNC_PROLOGUE: [u8; 16] =
+    [0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53, 0x48, 0x83, 0xEC, 0x38];
+/// Dynamic outfit dependency streaming module (`0x148fe3da0`, vtable `0x1461ce720`):
+/// - `OUTFIT_DEP_REMOVE` (`vtable[+0xe8]`) removes a local slot and returns it to the pool free list
+///   (`0x144ea5b80`), which writes the 64-bit `free_head` pointer over `[slot+0x00..0x08]` while
+///   leaving `[slot+0x08] == NULL`. Calling it twice on an already-freed slot reads the upper 32
+///   bits of `free_head` as `count` and crashes dereferencing `[slot+0x08]` at `+0x23cce3d`.
+/// - `OUTFIT_DEP_HAS_SLOT` (`vtable[+0xf0]`) acquires the module's own read lock (`[this+0x38]`)
+///   and checks whether `local_slot` is currently allocated in `[this+0xa0]`.
+const OUTFIT_DEP_REMOVE: usize = 0x023c_ccf0;
+const OUTFIT_DEP_REMOVE_PROLOGUE: [u8; 16] =
+    [0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53, 0x48, 0x83, 0xEC, 0x58];
+const OUTFIT_DEP_HAS_SLOT: usize = 0x023c_d160;
+const OUTFIT_DEP_HAS_SLOT_PROLOGUE: [u8; 16] =
+    [0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53, 0x48, 0x83, 0xEC, 0x28];
 const OUTFIT_RECORD_OF: usize = 0x0277_8940;
 const DRESS: usize = 0x019e_4e60;
 /// Where a model record keeps the hash its outfits are filed under.
@@ -219,8 +238,14 @@ fn local_player() -> u64 {
 
 type DefaultLook = unsafe extern "C" fn(*mut u8, u32, u32);
 type LoadLook = unsafe extern "C" fn(*mut u8, u32, *const u8, u8);
+type RequestLookAsync =
+    unsafe extern "win64" fn(*mut u8, *const u32, *const u8, *const u32, u8, u8, u8, *const [u8; 16]);
+type OutfitDepHasSlot = unsafe extern "win64" fn(usize, u32) -> u8;
 type OutfitRecordOf = unsafe extern "C" fn(*const u8) -> u64;
 type Dress = unsafe extern "C" fn(u64, *const u8, u8, u64, *const u8, *const u8) -> u8;
+
+#[repr(C, align(16))]
+struct AlignedZero16([u8; 16]);
 
 /// The game's routines this calls, on its own threads, with the arguments its own code gives them.
 fn default_look() -> DefaultLook {
@@ -228,6 +253,12 @@ fn default_look() -> DefaultLook {
 }
 fn load_look() -> LoadLook {
     unsafe { std::mem::transmute(at(LOAD_LOOK)) }
+}
+fn request_look_async() -> RequestLookAsync {
+    unsafe { std::mem::transmute(at(REQUEST_LOOK_ASYNC)) }
+}
+fn outfit_dep_has_slot() -> OutfitDepHasSlot {
+    unsafe { std::mem::transmute(at(OUTFIT_DEP_HAS_SLOT)) }
 }
 
 /// A model's look of that number, as the game's routine fills it (12 bytes of the 16), and the
@@ -244,6 +275,40 @@ fn ask_files(number: u32, look: usize) {
     let out: &'static mut [u8; 0x40] = Box::leak(Box::new([0u8; 0x40]));
     // SAFETY: the game's loader with the arguments its make-the-player routine gives it.
     unsafe { load_look()(out.as_mut_ptr(), number, look as *const u8, 1) };
+}
+
+/// Requests a look's streaming files asynchronously via `strModelRequest::Request` (`+0x7a0f90`)
+/// without stalling the main thread or invoking `LOAD_LOOK`'s synchronous outfit-store flush
+/// (`+0x1db7ca0` -> `+0x279f920(1, 1)`). Safe during live mid-gameplay ticks and ped switches.
+fn ask_files_async(number: u32, look: usize) {
+    if number == NO_MODEL || look < 0x1_0000 {
+        return;
+    }
+    let mut look12 = [0u8; 12];
+    if !mem::bytes(look, &mut look12) || u32::from_le_bytes([look12[0], look12[1], look12[2], look12[3]]) == 0 {
+        return;
+    }
+    let out: &'static mut [u8; 0x40] = Box::leak(Box::new([0u8; 0x40]));
+    out[4..8].copy_from_slice(&number.to_le_bytes());
+    out[8..20].copy_from_slice(&look12);
+    out[0x12] = 1;
+    out[0x15] = 1;
+    let zero: u32 = 0;
+    let zeros16 = AlignedZero16([0u8; 16]);
+    // SAFETY: `strModelRequest::Request` (`+0x7a0f90`) on the game's main thread; `out` is pinned
+    // for the session and `zeros16` is 16-byte aligned on the stack (matching `+0x5bafa86`).
+    unsafe {
+        request_look_async()(
+            out.as_mut_ptr(),
+            &number,
+            out.as_ptr().add(8),
+            &zero,
+            1,
+            1,
+            1,
+            &zeros16.0,
+        );
+    }
 }
 
 impl Lead {
@@ -684,27 +749,35 @@ const MANDY_NIPPLE_KEY: u64 = 0x60c2_ed33_168c_a0ab;
 const VICKI_GENITAL_KEY: u64 = 0x701b_45ec_e9ee_f895;
 
 static MANDY_NIPPLE_FILES: [AtomicBool; settings::LEADS] = [AtomicBool::new(false), AtomicBool::new(false)];
+static MANDY_NIPPLE_LOADED: [AtomicBool; settings::LEADS] = [AtomicBool::new(false), AtomicBool::new(false)];
 static VICKI_GENITAL_FILES: [AtomicBool; settings::LEADS] = [AtomicBool::new(false), AtomicBool::new(false)];
+static VICKI_GENITAL_LOADED: [AtomicBool; settings::LEADS] = [AtomicBool::new(false), AtomicBool::new(false)];
 
 pub fn load_mandy_nipple_files(lead: usize) {
+    if MANDY_NIPPLE_LOADED.get(lead).is_some_and(|l| l.load(Relaxed)) {
+        return;
+    }
     if let Some(f) = MANDY_NIPPLE_FILES.get(lead) {
         f.store(true, Relaxed);
     }
 }
 
 pub fn load_vicki_genital_files(lead: usize) {
+    if VICKI_GENITAL_LOADED.get(lead).is_some_and(|l| l.load(Relaxed)) {
+        return;
+    }
     if let Some(f) = VICKI_GENITAL_FILES.get(lead) {
         f.store(true, Relaxed);
     }
 }
 
-/// Requests every look of `key` onto both `lead` and the source model itself (mirroring `intimacy`'s
-/// proven streaming pattern) so every piece and drawable/texture in that pack is streamed and accepted
-/// by the clothing composer.
-fn ask_all_looks_of(lead: &Lead, key: u64, label: &str) {
+/// Requests every look of `key` asynchronously onto both `lead` and the source model itself so
+/// every piece and drawable/texture in that pack streams cleanly without blocking or forcing
+/// synchronous outfit-store destruction mid-frame. Returns `true` once queued (or if the model has
+/// no looks), and `false` while the model is not yet in the game's ped table.
+fn ask_all_looks_of(lead: &Lead, key: u64, label: &str) -> bool {
     let Some(src) = lookup(key) else {
-        say(format_args!("{}: {label} pack {key:016x} not found in ped table", lead.name));
-        return;
+        return false;
     };
     let lead_num = lead.number.load(Relaxed) as u32;
     let filed = mem::u32(src.record + RECORD_WARDROBE).unwrap_or(0);
@@ -719,17 +792,17 @@ fn ask_all_looks_of(lead: &Lead, key: u64, label: &str) {
         if count == 0 {
             first = id;
         }
-        let kept: &'static mut [u8; 16] = Box::leak(Box::new(l));
-        ask_files(lead_num, kept.as_ptr() as usize);
+        ask_files_async(lead_num, l.as_ptr() as usize);
         if src.number != lead_num {
-            ask_files(src.number, kept.as_ptr() as usize);
+            ask_files_async(src.number, l.as_ptr() as usize);
         }
         count += 1;
     }
     say(format_args!(
-        "{}: {label} pack ({key:016x}, model {}, filed 0x{filed:08x}, {count} look(s)) files asked for",
+        "{}: {label} pack ({key:016x}, model {}, filed 0x{filed:08x}, {count} look(s)) files asked for (async)",
         lead.name, src.number
     ));
+    true
 }
 
 pub fn wear_outfit(lead: usize) {
@@ -758,8 +831,7 @@ fn wanted_look(lead: &Lead, key: u64) -> Option<usize> {
         if !WEAR_ASKED.swap(true, Relaxed) {
             for i in 0..count {
                 let (l, _) = look_of(other.number, i);
-                let kept: &'static mut [u8; 16] = Box::leak(Box::new(l));
-                ask_files(lead.number.load(Relaxed) as u32, kept.as_ptr() as usize);
+                ask_files_async(lead.number.load(Relaxed) as u32, l.as_ptr() as usize);
             }
             say(format_args!("{} wears: Mandy's {count} looks' files asked for (finding the bikini)", lead.name));
             return None;
@@ -1082,23 +1154,61 @@ unsafe extern "C" fn create_entered(_regs: *mut Regs) {
     if let Ok(mut said) = GUARDED.lock() {
         said.clear();
     }
-    // Reset per-session wardrobe pack loaded flags so cross-character clothing packs are requested anew,
-    // and arm persisted Mandy/Vicki wardrobe pins for the active character.
+    // Reset per-session preload flags so cross-character clothing and nude packs are requested
+    // once per session on reload, and arm persisted Mandy/Vicki wardrobe pins for the active character.
+    for f in &MANDY_NIPPLE_LOADED {
+        f.store(false, Relaxed);
+    }
+    for f in &VICKI_GENITAL_LOADED {
+        f.store(false, Relaxed);
+    }
+    for f in &OWN_FILES_LOADED {
+        f.store(false, Relaxed);
+    }
     for f in &WARDROBE_PACK_LOADED {
         f.store(false, Relaxed);
     }
     crate::wardrobe::on_session_start();
 }
 
+static OUTFIT_DEP_SKIP_SAID: AtomicU64 = AtomicU64::new(0);
+
+/// Entry guard for `COutfitDepModule::Remove` (`+0x23cccf0`): if `local_slot` is invalid or already
+/// freed in `[this+0xa0]` (checked via the module's own read-locked `IsSlotAllocated` `+0x23cd160`),
+/// skip the call (`regs.rax = 1`) instead of letting `+0x23cce3d` read the freed slot's `free_head`
+/// high-32 bits as a count and dereference `NULL` at `[slot+0x08]`.
+unsafe extern "C" fn remove_outfit_dep_entered(regs: *mut Regs) {
+    let regs = unsafe { &mut *regs };
+    regs.rax = 0;
+    let module = regs.rcx as usize;
+    let slot = regs.rdx as u32;
+    let slot_idx = slot & NO_MODEL;
+    let valid_bitset = module >= 0x1_0000 && mem::u64(module + 0xa0).is_some_and(|p| p >= 0x1_0000);
+    if slot_idx == NO_MODEL || !valid_bitset || unsafe { outfit_dep_has_slot()(module, slot) } == 0 {
+        regs.rax = 1;
+        let n = OUTFIT_DEP_SKIP_SAID.fetch_add(1, Relaxed);
+        if n < 16 {
+            say(format_args!(
+                "outfit dep store: skipped double-remove of already-freed slot {slot_idx:#x} (module {module:#x}, count {})",
+                n + 1
+            ));
+        }
+    }
+}
+
 /// larp-mods (Undress): asks for the lead's OWN look's files while they wear another character, so pieces defined
 /// only in the lead's own file (Lucia's nude pieces) can be put on. Done on the game's thread in `tick`.
 static OWN_FILES: [AtomicBool; settings::LEADS] = [AtomicBool::new(false), AtomicBool::new(false)];
+static OWN_FILES_LOADED: [AtomicBool; settings::LEADS] = [AtomicBool::new(false), AtomicBool::new(false)];
 
 /// larp-mods (Wardrobe): cross-character clothing packs (0 Lucia, 1 Mandy, 2 Vicki, 3 Dancer/3a60010) requested for Lucia's model.
 static WARDROBE_PACK_REQ: [AtomicBool; 4] = [AtomicBool::new(false), AtomicBool::new(false), AtomicBool::new(false), AtomicBool::new(false)];
 static WARDROBE_PACK_LOADED: [AtomicBool; 4] = [AtomicBool::new(false), AtomicBool::new(false), AtomicBool::new(false), AtomicBool::new(false)];
 
 pub fn load_own_look_files(lead: usize) {
+    if OWN_FILES_LOADED.get(lead).is_some_and(|l| l.load(Relaxed)) {
+        return;
+    }
     if let Some(flag) = OWN_FILES.get(lead) {
         flag.store(true, Relaxed);
     }
@@ -1123,8 +1233,8 @@ fn load_pack_for_lucia(pack: usize) -> bool {
         if own == 0 {
             return false;
         }
-        ask_files(lucia_num, own);
-        say(format_args!("Wardrobe: Lucia's clothing pack files asked for"));
+        ask_files_async(lucia_num, own);
+        say(format_args!("Wardrobe: Lucia's clothing pack files asked for (async)"));
         return true;
     }
     let (who, key) = match pack {
@@ -1151,12 +1261,11 @@ fn load_pack_for_lucia(pack: usize) -> bool {
         if count == 0 {
             first = id;
         }
-        let kept: &'static mut [u8; 16] = Box::leak(Box::new(l));
-        ask_files(lucia_num, kept.as_ptr() as usize);
+        ask_files_async(lucia_num, l.as_ptr() as usize);
         count += 1;
     }
     if count > 0 {
-        say(format_args!("Wardrobe: {who}'s {count} looks' files asked for (cross-character clothing)"));
+        say(format_args!("Wardrobe: {who}'s {count} looks' files asked for (cross-character clothing, async)"));
         true
     } else {
         false
@@ -1212,17 +1321,30 @@ unsafe extern "C" fn tick(_regs: *mut Regs) {
         }
     }
     for lead in &LEADS {
-        if MANDY_NIPPLE_FILES[lead.index].swap(false, Relaxed) && lead.known() {
-            ask_all_looks_of(lead, MANDY_NIPPLE_KEY, "Mandy nude (0x768f20fb + 0x1ee1efb2)");
+        if MANDY_NIPPLE_FILES[lead.index].load(Relaxed) && lead.known() {
+            if MANDY_NIPPLE_LOADED[lead.index].load(Relaxed)
+                || ask_all_looks_of(lead, MANDY_NIPPLE_KEY, "Mandy nude (0x768f20fb + 0x1ee1efb2)")
+            {
+                MANDY_NIPPLE_LOADED[lead.index].store(true, Relaxed);
+                MANDY_NIPPLE_FILES[lead.index].store(false, Relaxed);
+            }
         }
-        if VICKI_GENITAL_FILES[lead.index].swap(false, Relaxed) && lead.known() {
-            ask_all_looks_of(lead, VICKI_GENITAL_KEY, "Vicki genitals (0x0d0f4c0d)");
+        if VICKI_GENITAL_FILES[lead.index].load(Relaxed) && lead.known() {
+            if VICKI_GENITAL_LOADED[lead.index].load(Relaxed)
+                || ask_all_looks_of(lead, VICKI_GENITAL_KEY, "Vicki genitals (0x0d0f4c0d)")
+            {
+                VICKI_GENITAL_LOADED[lead.index].store(true, Relaxed);
+                VICKI_GENITAL_FILES[lead.index].store(false, Relaxed);
+            }
         }
     }
     for lead in &LEADS {
-        if OWN_FILES[lead.index].swap(false, Relaxed) && lead.known() && lead.own_look.load(Relaxed) != 0 {
-            ask_files(lead.number.load(Relaxed) as u32, lead.own_look.load(Relaxed));
-            say(format_args!("{}: their own look's files were asked for (Undress: their own nude pieces)", lead.name));
+        if OWN_FILES[lead.index].load(Relaxed) && lead.known() && lead.own_look.load(Relaxed) != 0 {
+            if !OWN_FILES_LOADED[lead.index].swap(true, Relaxed) {
+                ask_files_async(lead.number.load(Relaxed) as u32, lead.own_look.load(Relaxed));
+                say(format_args!("{}: their own look's files were asked for (Undress: their own nude pieces, async)", lead.name));
+            }
+            OWN_FILES[lead.index].store(false, Relaxed);
         }
     }
     for pack in 0..4 {
@@ -1278,9 +1400,15 @@ pub fn install(base: usize) -> Result<(), String> {
         hook::redirect_call(base + WRAPPER_DRESS_SITE, base + APPLY_OUTFIT, dress_called, true, "repeat filter")?,
         hook::hook_entry(base + CREATE_PLAYER, &CREATE_PLAYER_PROLOGUE, create_entered, "session hook")?,
         hook::redirect_call(base + EVERY_FRAME_SITE, base + EVERY_FRAME_TARGET, tick, false, "every-frame hook")?,
+        hook::hook_entry_skippable(
+            base + OUTFIT_DEP_REMOVE,
+            &OUTFIT_DEP_REMOVE_PROLOGUE,
+            remove_outfit_dep_entered,
+            "outfit dep double-remove guard",
+        )?,
     ];
     hook::write_all(&patches)?;
-    say(format_args!("{} hooks placed (dress, build, repeat filter, session, every frame)", patches.len()));
+    say(format_args!("{} hooks placed (dress, build, repeat filter, session, every frame, outfit dep guard)", patches.len()));
     Ok(())
 }
 
@@ -1298,6 +1426,9 @@ pub fn code_ready(base: usize) -> bool {
     check(APPLY_OUTFIT, &APPLY_OUTFIT_PROLOGUE)
         && check(BUILD_PED, &BUILD_PED_PROLOGUE)
         && check(CREATE_PLAYER, &CREATE_PLAYER_PROLOGUE)
+        && check(REQUEST_LOOK_ASYNC, &REQUEST_LOOK_ASYNC_PROLOGUE)
+        && check(OUTFIT_DEP_REMOVE, &OUTFIT_DEP_REMOVE_PROLOGUE)
+        && check(OUTFIT_DEP_HAS_SLOT, &OUTFIT_DEP_HAS_SLOT_PROLOGUE)
         && call(WRAPPER_DRESS_SITE, APPLY_OUTFIT)
         && call(EVERY_FRAME_SITE, EVERY_FRAME_TARGET)
 }
