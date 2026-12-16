@@ -1,9 +1,9 @@
 [package]
 name = "pester-ui-patcher"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 license = "GPL-3.0-or-later"
-description = "Pure-Rust 1-click UI art patcher for VISF Pester (20 portraits + custom Pester & Fappages phone icons; zero game assets redistributed)"
+description = "Pure-Rust 1-click UI art patcher for VISF Pester (50 portraits + custom Pester & Fappages phone icons; zero game assets redistributed)"
 
 [lib]
 name = "pester_ui_patcher"

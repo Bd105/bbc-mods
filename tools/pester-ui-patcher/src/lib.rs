@@ -1,15 +1,15 @@
 //! Pure-Rust 1-click UI texture patcher for VISF's **Pester** & **Fappages** smartphone apps.
 //!
-//! Patches **only** 22 unused, dedicated-chunk texture slots inside the user's own local
+//! Patches **only** 52 unused, dedicated-chunk texture slots inside the user's own local
 //! `data\ttdb\ui\ttdb_ui.ttpf`:
-//! - 20 unused `512×1024` BC1_64K collectible card-back slots (`GRID_SML_P_CARD_*_BACK`) ->
-//!   20 original AI-generated Vice City Pester dating profile portraits.
+//! - 50 unused `512×1024` BC1_64K collectible card-back slots (`GRID_SML_P_CARD_*_BACK`) ->
+//!   50 original AI-generated Vice City Pester dating profile portraits (20 Gym/Beach + 14 Day Release + 16 Club/Nightlife).
 //! - 2 unused `128×128` BC7_4K app icon slots (`APP_ICON_CRYPTO` `0x59F8_0CD8_5776_D231` and
 //!   `APP_ICON_GROUP_MESSENGER` `0x13F9_A5AA_F101_67D0`) -> custom circular iFruit-style
 //!   **Pester** (Tinder flame) and **Fappages** (`"FP"` + heart) home screen icons.
 //!
 //! Zero copyrighted Rockstar game files are redistributed: the embedded `assets/pester_ui_pack.bin`
-//! contains exclusively our 20 original portraits and 2 procedurally drawn icons. Original
+//! contains exclusively our 50 original portraits and 2 procedurally drawn icons. Original
 //! `ttdb_ui.ttpf` is backed up to `ttdb_ui.ttpf.bbc-orig` before patching and can be restored
 //! in 1 click at any time.
 
@@ -24,12 +24,15 @@ const PACK_BYTES: &[u8] = include_bytes!("../assets/pester_ui_pack.bin");
 const PACK_MAGIC: &[u8; 4] = b"PUIP";
 const PACK_VERSION: u32 = 1;
 
-/// Exact SHA-256 of the 22 target chunks in stock game `data\ttdb\ui\ttdb_ui.ttpf`.
-pub const STOCK_22_SHA256: &str =
-    "fc6cad0b2c939a3c32d7685a04f6921fe8c540f2ad78c7843e98f012b05ba4e4";
-/// Exact SHA-256 of the 22 target chunks once patched with our 20 Pester portraits + 2 custom icons.
-pub const PATCHED_22_SHA256: &str =
-    "8b467ac8636a91dfeb43aaa7c5d42fb13afa54dd3b54b49b481719ab8319270a";
+pub const PACK_SLOT_COUNT: usize = 52;
+pub const PORTRAIT_COUNT: usize = 50;
+
+/// Exact SHA-256 of the 52 target chunks in stock game `data\ttdb\ui\ttdb_ui.ttpf`.
+pub const STOCK_52_SHA256: &str =
+    "2f2f83ebf47af5532913572ad2fdb6449c199bf3e707f089803bdd9ecdf13b07";
+/// Exact SHA-256 of the 52 target chunks once patched with our 50 Pester portraits + 2 custom icons.
+pub const PATCHED_52_SHA256: &str =
+    "c9837b9b05c4147ed51a6c8ad56fe02cdf6dfdec6082d214925b12d5f79a2782";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PatchState {
@@ -99,8 +102,8 @@ fn load_pack() -> Result<Vec<PackEntry<'static>>, String> {
         });
         off += data_len;
     }
-    if out.len() != 22 {
-        return Err(format!("Expected 22 pack entries, got {}.", out.len()));
+    if out.len() != PACK_SLOT_COUNT {
+        return Err(format!("Expected {PACK_SLOT_COUNT} pack entries, got {}.", out.len()));
     }
     Ok(out)
 }
@@ -359,33 +362,33 @@ pub fn inspect(game_dir_or_file: &Path) -> InspectInfo {
         }
     };
 
-    if sha == PATCHED_22_SHA256 {
+    if sha == PATCHED_52_SHA256 {
         InspectInfo {
             state: PatchState::Patched,
             ttpf_path,
             backup_exists,
             chunks_sha256: Some(sha),
-            detail: "Patched — 20 Pester portraits + custom Pester & Fappages app icons installed."
+            detail: "Patched — 50 Pester portraits + custom Pester & Fappages app icons installed."
                 .into(),
         }
-    } else if sha == STOCK_22_SHA256 {
+    } else if sha == STOCK_52_SHA256 {
         InspectInfo {
             state: PatchState::Stock,
             ttpf_path,
             backup_exists,
             chunks_sha256: Some(sha),
-            detail: "stock game UI archive ready for 1-click Pester & Fappages UI art patch."
+            detail: "Stock game UI archive ready for 1-click Pester & Fappages UI art patch."
                 .into(),
         }
     } else {
-        // All 22 target slot headers & sizes matched, but their chunk bytes are from an older
-        // or partial patch — allow re-applying cleanly (keeping any existing .bbc-orig backup!).
+        // All 52 target slot headers & sizes matched, but their chunk bytes are from an older
+        // (e.g. v1 22-slot) or partial patch — allow upgrading cleanly while keeping any existing .bbc-orig backup!
         InspectInfo {
             state: PatchState::Stock,
             ttpf_path,
             backup_exists,
             chunks_sha256: Some(sha),
-            detail: "Outdated or partial UI patch detected — click Apply to install all 22 Pester & Fappages textures."
+            detail: "Outdated or partial UI patch detected — click Apply to install all 52 Pester & Fappages textures."
                 .into(),
         }
     }
@@ -418,7 +421,7 @@ pub fn write_patched_copy<F: FnMut(&str)>(
 ) -> Result<PatchReport, String> {
     let src_ttpf = resolve_ttpf(src_dir_or_file);
     let entries = load_pack()?;
-    progress("Inspecting ttdb_ui.ttpf headers & 22 target slots...");
+    progress("Inspecting ttdb_ui.ttpf headers & 52 target slots...");
     let mut src = File::open(&src_ttpf)
         .map_err(|e| format!("Cannot open {}: {e}", src_ttpf.display()))?;
     let src_len = src.metadata().map(|m| m.len()).unwrap_or(0) as i64;
@@ -447,7 +450,7 @@ pub fn write_patched_copy<F: FnMut(&str)>(
         new_ca[c] = (new_ca[c] & !0x03FF_FFFF) | ((cur_off >> 8) as u32);
     }
 
-    progress("Writing patched ttdb_ui.ttpf (20 Pester portraits + 2 custom app icons)...");
+    progress("Writing patched ttdb_ui.ttpf (50 Pester portraits + 2 custom app icons)...");
     if let Some(parent) = dst_ttpf.parent() {
         fs::create_dir_all(parent).map_err(|e| format!("create output dir: {e}"))?;
     }
@@ -600,9 +603,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn embedded_pack_has_22_aligned_entries_matching_patched_digest() {
+    fn embedded_pack_has_52_aligned_entries_matching_patched_digest() {
         let entries = load_pack().expect("pack loads");
-        assert_eq!(entries.len(), 22);
+        assert_eq!(entries.len(), PACK_SLOT_COUNT);
         let mut portraits = 0;
         let mut icons = 0;
         let mut hasher = Sha256::new();
@@ -622,17 +625,17 @@ mod tests {
             hasher.update((e.data.len() as u32).to_le_bytes());
             hasher.update(e.data);
         }
-        assert_eq!(portraits, 20);
+        assert_eq!(portraits, PORTRAIT_COUNT);
         assert_eq!(icons, 2);
-        assert_eq!(hex_lower(&hasher.finalize()), PATCHED_22_SHA256);
+        assert_eq!(hex_lower(&hasher.finalize()), PATCHED_52_SHA256);
     }
 
     #[test]
     fn resolve_and_backup_paths_are_well_formed() {
-        let dir = Path::new("C:\\Games\\the Xbox title");
+        let dir = Path::new("C:\\Games\\GTA6");
         assert_eq!(
             resolve_ttpf(dir),
-            PathBuf::from("C:\\Games\\the Xbox title\\data\\ttdb\\ui\\ttdb_ui.ttpf")
+            PathBuf::from("C:\\Games\\GTA6\\data\\ttdb\\ui\\ttdb_ui.ttpf")
         );
         let bak = backup_path_for(&resolve_ttpf(dir));
         assert!(bak.to_string_lossy().ends_with("ttdb_ui.ttpf.bbc-orig"));

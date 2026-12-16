@@ -1,4 +1,4 @@
-//! native in-game bottom-right `CUiPrompt` interaction button prompts for Mandy's crib hangout
+//! Native in-game bottom-right `CUiPrompt` interaction button prompts for Mandy's crib hangout
 //! (`"Spend Time With Mandy"` on `INPUT_CONTEXT_Y` and `"Send Mandy Home"` on `INPUT_CONTEXT_X`).
 //!
 //! Uses the game's exact native `CPromptSystem` (`0x09E2_5800`) + `CUiPrompt` (`0xD00` bytes allocated via
@@ -97,6 +97,7 @@ const PROMPT_ID_CAR_SECONDARY: u64 = 0x0000_0000_BEBE_5206;
 const PROMPT_ID_ESCORT_PRIMARY: u64 = 0x0000_0000_BEBE_5207;
 const PROMPT_ID_ESCORT_SECONDARY: u64 = 0x0000_0000_BEBE_5208;
 const PROMPT_ID_ESCORT_CANCEL: u64 = 0x0000_0000_BEBE_5209;
+const PROMPT_ID_FLIRT: u64 = 0x0000_0000_BEBE_520A;
 
 const UIPROMPT_SIZE: usize = 0xD00;
 /// `CUiPrompt::m_controls` (`ControlEntry[4]` at `+0x30..+0x3F`, `count: i32` at `+0x40`),
@@ -129,7 +130,7 @@ const STD_MODE_PRESSED_BITS_OFF: usize = 0x10;
 const STD_MODE_PROGRESS_OFF: usize = 0x14;
 const FLAG_VISIBLE: u32 = 0;
 const FLAG_SCRIPT: u32 = 1;
-/// native in-game `CUiPrompt` flag bit 13 (`1ULL << 13 = 0x2000`, `0xC1 & 0x20`), verified in
+/// Native in-game `CUiPrompt` flag bit 13 (`1ULL << 13 = 0x2000`, `0xC1 & 0x20`), verified in
 /// `CPromptSystem::AddCandidate -> 0x1406F9EE0` (`0x1406F9F0B`) & `ResolveControlBucket` (`0x1406FA844..0x1406FA871`):
 /// routes the prompt through `GetControlSlot` (`[prompt + 0xC7A]`) so slot `1` and slot `2` coexist natively
 /// in the same physical-button bucket while still competing against and evicting conflicting vanilla prompts.
@@ -192,7 +193,7 @@ struct PromptSlot {
 struct PromptManager {
     init_attempted: bool,
     prologues_ok: bool,
-    slots: [PromptSlot; 9],
+    slots: [PromptSlot; 10],
 }
 
 impl PromptManager {
@@ -201,6 +202,17 @@ impl PromptManager {
             init_attempted: false,
             prologues_ok: false,
             slots: [
+                PromptSlot {
+                    ptr: 0,
+                    visible: false,
+                    prev_pressed: false,
+                    armed_release: false,
+                    last_text: String::new(),
+                    last_pad_bind: None,
+                    shared_control: false,
+                    ctrl_count: 1,
+                    pad_matched: true,
+                },
                 PromptSlot {
                     ptr: 0,
                     visible: false,
@@ -532,6 +544,14 @@ fn ensure_initialized(mgr: &mut PromptManager, base: usize) -> bool {
             CAR_SECONDARY_B_HASHES,
             "Stop Dancing",
             Some(2),
+        );
+        mgr.slots[9].ptr = create_and_register_slot(
+            base,
+            sys,
+            PROMPT_ID_FLIRT,
+            PRIMARY_Y_HASHES,
+            "Flirt",
+            None,
         );
     }
 
@@ -896,12 +916,18 @@ pub fn reset_furniture_latch() {
 }
 
 /// Shows or hides context-specific furniture/wall/car `CUiPrompt` slots:
-/// - `is_car == false`: shows `slot[3]` (`[Y / E]`) for Bed/Couch/Chair/Table/Counter/Wall.
+/// - `is_car == false`: shows `slot[3]` (`[Y / E]`) for Bed/Couch/Chair/Table/Counter/Wall, and
+///   optionally keeps `slot[1]` (`Send <Name> Home`, `dismiss_opt`) visible right underneath so
+///   players can immediately dismiss their date after finishing a truck-bed, wall, or furniture scene.
 /// - `is_car == true`: shows `slot[4]` (`[X / G]`) + optional `slot[5]` (`[B]`) so `[Y]` ALWAYS
 ///   enters/exits vehicles cleanly with zero conflict.
-/// Temporarily hides base crib prompts (`slot[0]` & `slot[1]`) while shown.
 /// Must be called on the script thread under `RVA_NATIVES_LOCK`.
-pub fn set_furniture_prompts(primary: Option<&str>, secondary: Option<&str>, is_car: bool) {
+pub fn set_furniture_prompts(
+    primary: Option<&str>,
+    secondary: Option<&str>,
+    is_car: bool,
+    dismiss_opt: Option<(&str, PadBind)>,
+) {
     let base = BASE.load(Ordering::Acquire);
     if base == 0 {
         return;
@@ -909,7 +935,7 @@ pub fn set_furniture_prompts(primary: Option<&str>, secondary: Option<&str>, is_
     let Ok(mut mgr) = PROMPTS.try_lock() else {
         return;
     };
-    if primary.is_none() && secondary.is_none() {
+    if primary.is_none() && secondary.is_none() && dismiss_opt.is_none() {
         if !mgr.init_attempted {
             return;
         }
@@ -921,10 +947,10 @@ pub fn set_furniture_prompts(primary: Option<&str>, secondary: Option<&str>, is_
     if !ensure_initialized(&mut mgr, base) {
         return;
     }
-    // Temporarily hide base standing prompts while a real furniture/wall/car prompt is active.
+    // Always hide base primary standing prompt while a real furniture/wall/car prompt is active.
     apply_slot(base, &mut mgr.slots[0], None);
-    apply_slot(base, &mut mgr.slots[1], None);
     if is_car {
+        apply_slot(base, &mut mgr.slots[1], None);
         apply_slot(base, &mut mgr.slots[3], None);
         apply_slot(base, &mut mgr.slots[4], primary);
         apply_slot(base, &mut mgr.slots[5], secondary);
@@ -932,6 +958,12 @@ pub fn set_furniture_prompts(primary: Option<&str>, secondary: Option<&str>, is_
         apply_slot(base, &mut mgr.slots[4], None);
         apply_slot(base, &mut mgr.slots[5], None);
         apply_slot(base, &mut mgr.slots[3], primary);
+        if let Some((d_lbl, d_pad)) = dismiss_opt {
+            unsafe { sync_slot_controls(base, &mut mgr.slots[1], 1, d_pad, false) };
+            apply_slot(base, &mut mgr.slots[1], Some(d_lbl));
+        } else {
+            apply_slot(base, &mut mgr.slots[1], None);
+        }
     }
 }
 
@@ -1030,6 +1062,51 @@ pub fn reset_escort_latches() {
             slot.prev_pressed = false;
             slot.armed_release = false;
         }
+    }
+}
+
+/// Shows or hides Jason's native Club / Street Flirt `CUiPrompt` (`slot[9]`, bound to `INPUT_CONTEXT_Y`).
+/// Must be called on the script thread under `RVA_NATIVES_LOCK`.
+pub fn set_flirt_prompt(label: Option<&str>) {
+    let base = BASE.load(Ordering::Acquire);
+    if base == 0 {
+        return;
+    }
+    let Ok(mut mgr) = PROMPTS.try_lock() else {
+        return;
+    };
+    if label.is_none() {
+        if !mgr.init_attempted {
+            return;
+        }
+        apply_slot(base, &mut mgr.slots[9], None);
+        return;
+    }
+    if !ensure_initialized(&mut mgr, base) {
+        return;
+    }
+    apply_slot(base, &mut mgr.slots[9], label);
+}
+
+/// Polls the game's native `CStandardPromptMode` for Jason's Club / Street Flirt prompt (`slot[9]`).
+pub fn poll_flirt_triggered() -> bool {
+    if !READY.load(Ordering::Acquire) {
+        return false;
+    }
+    let Ok(mut mgr) = PROMPTS.try_lock() else {
+        return false;
+    };
+    poll_slot_triggered(&mut mgr.slots[9], "Flirt", false)
+}
+
+/// Clears trigger latch on Jason's Flirt prompt (`slot[9]`).
+pub fn reset_flirt_latch() {
+    if !READY.load(Ordering::Acquire) {
+        return;
+    }
+    if let Ok(mut mgr) = PROMPTS.try_lock() {
+        mgr.slots[9].prev_pressed = false;
+        mgr.slots[9].armed_release = false;
     }
 }
 

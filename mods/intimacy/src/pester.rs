@@ -1,4 +1,4 @@
-//! **Pester** — 100% native in-game Canon Dating App (`app_dating` / `UiDatingApp`) for VISF.
+//! **Pester** — 100% Native in-game Canon Dating App (`app_dating` / `UiDatingApp`) for VISF.
 //!
 //! Coexists cleanly alongside **Fappages** (`app_news`) and **Mandy Bootycall** (`WhatUp!`):
 //! - Injects a native `"Pester"` app tile onto Jason's smartphone home screen
@@ -51,6 +51,12 @@ pub const GYM_ZENITH_POS: Vec3 = Vec3::new(-817.72, -566.52, 4.92);
 pub const GYM_DYNAMIX_POS: Vec3 = Vec3::new(-367.27, 1510.53, 5.42);
 /// Ocean Beach Sixth & Harper Promenade — `LOCATION_OCEAN_BEACH_SIXTH_HARPER_NAME`.
 pub const SPOT_OCEAN_BEACH_POS: Vec3 = Vec3::new(1564.53, 216.90, 3.10);
+/// Rico Huxley Hotel (Day Release `bil_fun`) — `LOCATION_RICO_HUXLEY_HOTELS_NAME`.
+pub const SPOT_RICO_HUXLEY_POS: Vec3 = Vec3::new(-569.27, -608.78, 3.10);
+/// The Vault Nightclub (Downtown Vice City) — `LOCATION_THE_VAULT_NAME`.
+pub const CLUB_THE_VAULT_POS: Vec3 = Vec3::new(-785.20, 489.36, 3.00);
+/// Doigt d'Or / VYB Club (Vice Beach) — `LOCATION_DOIGT_DOR_NAME`.
+pub const CLUB_DOIGT_DOR_POS: Vec3 = Vec3::new(1969.84, 1121.94, 7.20);
 
 // =================================================================================================
 // Verified Native TiledTextureId Hashes (`ttdb_ui.ttpf`, MurmurHash3_x64 seed=0)
@@ -87,6 +93,39 @@ const PHOTO_ZOE: u64 = 0x39EF_4D2F_DFF9_80E8;
 const PHOTO_MONIQUE: u64 = 0x18CA_296F_941C_DE1A;
 const PHOTO_AANYA: u64 = 0x2BAA_4EE4_A7F5_D3AA;
 
+// 30 additional dedicated 512×1024 BC1_64K slots patched with Day Release & Club AI Pester portraits
+// (`GRID_SML_P_CARD_BASEB_T1_C09_BACK` .. `GRID_SML_P_CARD_FOOTB_T1_C04_BACK`).
+const PHOTO_NICKY: u64 = 0xA5C5_7DDB_6B93_653A; // grid_sml_p_card_baseb_t1_c09_back
+const PHOTO_TESSA: u64 = 0xFE23_0230_39B2_87AF; // grid_sml_p_card_baseb_t1_c10_back
+const PHOTO_MARISOL: u64 = 0x864E_55B3_63A2_1B40; // grid_sml_p_card_baseb_t1_c11_back
+const PHOTO_LOLA: u64 = 0x4B9F_1525_99F6_C578; // grid_sml_p_card_baseb_t1_c12_back
+const PHOTO_SIENNA: u64 = 0x492C_D223_C8B9_14B4; // grid_sml_p_card_baseb_t2_c01_back
+const PHOTO_AMARA: u64 = 0x183C_6E1B_9941_2E0E; // grid_sml_p_card_baseb_t2_c02_back
+const PHOTO_HAILEY: u64 = 0x9C7B_08E8_1A42_4BC8; // grid_sml_p_card_baseb_t2_c03_back
+const PHOTO_NAOMI: u64 = 0xDFDB_E0B3_4ED8_2619; // grid_sml_p_card_baseb_t2_c04_back
+const PHOTO_YUKI: u64 = 0xA078_6BB7_95BE_096F; // grid_sml_p_card_baseb_t2_c05_back
+const PHOTO_CARMEN: u64 = 0xCC95_4C68_C41C_4573; // grid_sml_p_card_baseb_t2_c06_back
+const PHOTO_ISABELLA: u64 = 0x4492_873F_90DF_2AD7; // grid_sml_p_card_baseb_t2_c07_back
+const PHOTO_HANNAH: u64 = 0x22EE_5F01_355D_6A04; // grid_sml_p_card_baseb_t2_c08_back
+const PHOTO_HANA: u64 = 0x3AD0_CA8C_C3AD_8758; // grid_sml_p_card_baseb_t2_c09_back
+const PHOTO_MINA: u64 = 0x0DC7_813B_3F12_36F5; // grid_sml_p_card_baseb_t2_c10_back
+const PHOTO_ROXY: u64 = 0x9458_C059_98BA_23C1; // grid_sml_p_card_baseb_t2_c11_back
+const PHOTO_BAE_LUXE: u64 = 0xE363_13D0_B55D_918E; // grid_sml_p_card_baseb_t2_c12_back
+const PHOTO_CERISE: u64 = 0x5D8D_3658_6AED_D93F; // grid_sml_p_card_baseb_t3_c02_back
+const PHOTO_GISELLE: u64 = 0xDC31_6F1A_0A3E_2764; // grid_sml_p_card_baseb_t3_c04_back
+const PHOTO_SORA: u64 = 0x2171_8CEE_7B3D_A135; // grid_sml_p_card_baseb_t3_c05_back
+const PHOTO_BIANCA: u64 = 0x15BF_35EE_B355_5009; // grid_sml_p_card_baseb_t3_c06_back
+const PHOTO_AMBER: u64 = 0xCEC4_215B_E84D_A143; // grid_sml_p_card_baseb_t3_c07_back
+const PHOTO_SIMONE: u64 = 0xD3A4_05A9_FEC7_11E7; // grid_sml_p_card_baseb_t3_c08_back
+const PHOTO_RAVEN: u64 = 0xB235_3DC9_9CB7_8C43; // grid_sml_p_card_baseb_t3_c09_back
+const PHOTO_JADE: u64 = 0xB39F_FA78_96C6_49F2; // grid_sml_p_card_baseb_t3_c10_back
+const PHOTO_KENDRA: u64 = 0x5AB1_6AA8_654E_D423; // grid_sml_p_card_baseb_t3_c11_back
+const PHOTO_NYLA: u64 = 0xAC61_F672_2B2E_4959; // grid_sml_p_card_baseb_t3_c12_back
+const PHOTO_PALOMA: u64 = 0x400F_5BD8_7E4B_FD1F; // grid_sml_p_card_footb_t1_c01_back
+const PHOTO_CELESTE: u64 = 0x5D22_FC3D_1621_2FF3; // grid_sml_p_card_footb_t1_c02_back
+const PHOTO_CHANEL: u64 = 0x8CE8_ECB8_3589_EF2F; // grid_sml_p_card_footb_t1_c03_back
+const PHOTO_AUDREY: u64 = 0x9E1C_A69D_BE12_7EC8; // grid_sml_p_card_footb_t1_c04_back
+
 // Verified `BODYNIPPLES` / `AREOLAS` / `STAGE_SKIN` item hashes from `packs.rpf`:
 const NIP_LIGHT_CAU: u32 = 0x768F_20FB;
 const NIP_VICKI: u32 = 0xC4F3_ABEA;
@@ -101,10 +140,10 @@ const AREO_DEEP_B: u32 = 0xB333_9615;
 const AREO_WARM: u32 = 0x7998_A2D4;
 
 // =================================================================================================
-// Curated 20-Woman Vice City Gym & Ocean Beach Pester Roster (All 5 Ethnicities, Zero Duplicates)
+// Curated 50-Woman Vice City Gym, Beach, Day Release & Club Pester Roster (Zero Duplicates)
 // =================================================================================================
 
-pub const PROFILE_COUNT: usize = 20;
+pub const PROFILE_COUNT: usize = 50;
 
 #[derive(Clone, Copy)]
 pub struct PesterProfile {
@@ -529,6 +568,576 @@ pub const PESTER_PROFILES: [PesterProfile; PROFILE_COUNT] = [
         chat_reply_crib_cstr: c"Heading straight over to your place now ;)",
         chat_reply_spot_cstr: c"Come scoop me outside Zenith Gym Downtown — see you soon!",
     },
+    // [20] Nicky — Asian, Rico Huxley Hotel (`cs_nicole`, pants cargo, tanktop casual)
+    PesterProfile {
+        display_name: "Nicky",
+        display_name_cstr: c"Nicky",
+        card_name_cstr: c"Nicky, 25",
+        occupation_cstr: c"VIP Coordinator  |  Rico Huxley Hotel",
+        bio_cstr: c"Running guest lists at the Rico Huxley all day, looking for a Vice City guy worth sneaking off shift for.",
+        matched_cstr: c"You and Nicky matched on Pester! Press A / Enter to message her on WhatUp!",
+        model_key: 0x2D01_873C_887F_0976,
+        outfit_id: Some(0x91FC_CFA0),
+        portrait_tex_id: PHOTO_NICKY,
+        pickup_pos: SPOT_RICO_HUXLEY_POS,
+        pickup_area_name: "Rico Huxley Hotel",
+        nude_profile: FemaleNudeProfile::stripper(NIP_FAIR_ASIAN, AREO_WARM, 0, ITEM_GENITALS_FAIR_ASIAN),
+        chat_opening_cstr: c"Hey ;) Nicky from Pester! Just got off VIP duty at the Rico Huxley — wanna get out of here?",
+        chat_resp_cstr: c"Meet up with Nicky!",
+        chat_reply_crib_cstr: c"Say less ;) Slipping out the back and heading straight to your place now!",
+        chat_reply_spot_cstr: c"Pull up outside the Rico Huxley Hotel — I'll hop right in!",
+    },
+    // [21] Tessa — Caucasian, Rico Huxley Hotel (`ped_0xbc84385f`, undies gstring)
+    PesterProfile {
+        display_name: "Tessa",
+        display_name_cstr: c"Tessa",
+        card_name_cstr: c"Tessa, 26",
+        occupation_cstr: c"VIP Hostess  |  Rico Huxley Penthouse",
+        bio_cstr: c"Thigh-high boots, champagne splits, and zero interest in boring small talk. Swipe right if you can keep up.",
+        matched_cstr: c"You and Tessa matched on Pester! Press A / Enter to message her on WhatUp!",
+        model_key: 0xF78B_B15D_0A04_C78B,
+        outfit_id: Some(0x2DF7_A80A),
+        portrait_tex_id: PHOTO_TESSA,
+        pickup_pos: SPOT_RICO_HUXLEY_POS,
+        pickup_area_name: "Rico Huxley Hotel",
+        nude_profile: FemaleNudeProfile::stripper(NIP_LIGHT_CAU, AREO_LIGHT, 0, ITEM_GENITALS_LIGHT_CAU),
+        chat_opening_cstr: c"Hey handsome ;) Tessa from Pester! Wrapping up a penthouse party at the Rico Huxley — you up?",
+        chat_resp_cstr: c"Meet up with Tessa!",
+        chat_reply_crib_cstr: c"Mmm yes ;) Heading straight over to your crib right now!",
+        chat_reply_spot_cstr: c"Meet me out front of the Rico Huxley Hotel — I'm already in my heels!",
+    },
+    // [22] Marisol — Latina, Rico Huxley Hotel (`ped_0xdf548b31`, bra bikini, undies gstring)
+    PesterProfile {
+        display_name: "Marisol",
+        display_name_cstr: c"Marisol",
+        card_name_cstr: c"Marisol, 24",
+        occupation_cstr: c"Poolside Model  |  Rico Huxley",
+        bio_cstr: c"Sun visor on, inhibitions off. Looking for a strong Vice City local to take me out of this cabana tonight.",
+        matched_cstr: c"You and Marisol matched on Pester! Press A / Enter to message her on WhatUp!",
+        model_key: 0x8818_463C_6FCC_6F56,
+        outfit_id: Some(0xEF76_E397),
+        portrait_tex_id: PHOTO_MARISOL,
+        pickup_pos: SPOT_RICO_HUXLEY_POS,
+        pickup_area_name: "Rico Huxley Hotel",
+        nude_profile: FemaleNudeProfile::stripper(NIP_OLIVE_LATINA, AREO_WARM, 0, ITEM_GENITALS_OLIVE_LATINA),
+        chat_opening_cstr: c"Hola guapo ;) Marisol from Pester! Still lounging by the Rico Huxley pool — wanna scoop me?",
+        chat_resp_cstr: c"Meet up with Marisol!",
+        chat_reply_crib_cstr: c"Si papi ;) Grabbing my bag and heading to your place right now!",
+        chat_reply_spot_cstr: c"Come grab me outside the Rico Huxley Hotel — I'm right by the valet!",
+    },
+    // [23] Lola — Latina, Rico Huxley Hotel (`ped_0xdf548b31`, bra bikini, undies gstring)
+    PesterProfile {
+        display_name: "Lola",
+        display_name_cstr: c"Lola",
+        card_name_cstr: c"Lola, 23",
+        occupation_cstr: c"Cabana Bartender  |  Rico Huxley",
+        bio_cstr: c"Yellow bikini, cute frames, and stiff Vice City rum punches. Message me if you want the VIP treatment.",
+        matched_cstr: c"You and Lola matched on Pester! Press A / Enter to message her on WhatUp!",
+        model_key: 0x8818_463C_6FCC_6F56,
+        outfit_id: Some(0x2C67_EBB2),
+        portrait_tex_id: PHOTO_LOLA,
+        pickup_pos: SPOT_RICO_HUXLEY_POS,
+        pickup_area_name: "Rico Huxley Hotel",
+        nude_profile: FemaleNudeProfile::stripper(NIP_OLIVE_LATINA, AREO_WARM, 0, ITEM_GENITALS_OLIVE_LATINA),
+        chat_opening_cstr: c"Heyyy ;) Lola from Pester! Just clocked out from the Rico Huxley pool bar — free tonight?",
+        chat_resp_cstr: c"Meet up with Lola!",
+        chat_reply_crib_cstr: c"Bet ;) Heading right over to your place now — don't lock the door!",
+        chat_reply_spot_cstr: c"Pull up outside the Rico Huxley Hotel — I'm waiting out front!",
+    },
+    // [24] Sienna — Caucasian, Rico Huxley Hotel (`ped_0xbc84385f`, undies swimming, dress mini)
+    PesterProfile {
+        display_name: "Sienna",
+        display_name_cstr: c"Sienna",
+        card_name_cstr: c"Sienna, 25",
+        occupation_cstr: c"Rooftop Promoter  |  Rico Huxley",
+        bio_cstr: c"Blonde waves, sheer dresses, and late-night Vice City drives. Skip the dinner reservation and come get me.",
+        matched_cstr: c"You and Sienna matched on Pester! Press A / Enter to message her on WhatUp!",
+        model_key: 0xF78B_B15D_0A04_C78B,
+        outfit_id: Some(0xEF8E_1690),
+        portrait_tex_id: PHOTO_SIENNA,
+        pickup_pos: SPOT_RICO_HUXLEY_POS,
+        pickup_area_name: "Rico Huxley Hotel",
+        nude_profile: FemaleNudeProfile::stripper(NIP_VICKI, AREO_TAN, 0, ITEM_GENITALS_VICKI_TAN),
+        chat_opening_cstr: c"Hey trouble ;) Sienna from Pester! Done hosting the rooftop at Rico Huxley — wanna hang?",
+        chat_resp_cstr: c"Meet up with Sienna!",
+        chat_reply_crib_cstr: c"Ooh say no more ;) Coming straight to your place right now!",
+        chat_reply_spot_cstr: c"Scoop me outside the Rico Huxley Hotel — see you in a minute!",
+    },
+    // [25] Amara — Black, Rico Huxley Hotel (`ped_0xdf548b31`, bra bikini, undies gstring)
+    PesterProfile {
+        display_name: "Amara",
+        display_name_cstr: c"Amara",
+        card_name_cstr: c"Amara, 24",
+        occupation_cstr: c"Dayclub DJ  |  Rico Huxley Pool",
+        bio_cstr: c"Spinning house sets by the infinity pool all afternoon. Looking for a handsome distraction after my set.",
+        matched_cstr: c"You and Amara matched on Pester! Press A / Enter to message her on WhatUp!",
+        model_key: 0x8818_463C_6FCC_6F56,
+        outfit_id: Some(0xDEDF_59D1),
+        portrait_tex_id: PHOTO_AMARA,
+        pickup_pos: SPOT_RICO_HUXLEY_POS,
+        pickup_area_name: "Rico Huxley Hotel",
+        nude_profile: FemaleNudeProfile::stripper(NIP_DEEP_BROWN, AREO_DEEP_A, 0, ITEM_GENITALS_DEEP_BROWN),
+        chat_opening_cstr: c"Hey handsome ;) Amara from Pester! Just wrapped my pool set at Rico Huxley — you free?",
+        chat_resp_cstr: c"Meet up with Amara!",
+        chat_reply_crib_cstr: c"Say less babe ;) Heading over to your crib right now!",
+        chat_reply_spot_cstr: c"Come pick me up outside the Rico Huxley Hotel — I'm ready!",
+    },
+    // [26] Hailey — Caucasian, Rico Huxley Hotel (`ped_0xbc84385f`, undies gstring, bra bikini)
+    PesterProfile {
+        display_name: "Hailey",
+        display_name_cstr: c"Hailey",
+        card_name_cstr: c"Hailey, 22",
+        occupation_cstr: c"Yacht Crew  |  Rico Huxley Marina",
+        bio_cstr: c"Neon swimwear, saltwater hair, and zero filter. Swipe right if you know how to show a blonde a wild night.",
+        matched_cstr: c"You and Hailey matched on Pester! Press A / Enter to message her on WhatUp!",
+        model_key: 0xF78B_B15D_0A04_C78B,
+        outfit_id: Some(0x2063_70EE),
+        portrait_tex_id: PHOTO_HAILEY,
+        pickup_pos: SPOT_RICO_HUXLEY_POS,
+        pickup_area_name: "Rico Huxley Hotel",
+        nude_profile: FemaleNudeProfile::stripper(NIP_LIGHT_CAU, AREO_LIGHT, 0, ITEM_GENITALS_LIGHT_CAU),
+        chat_opening_cstr: c"Heyy ;) Hailey from Pester! Just stepped off the yacht by the Rico Huxley — wanna link up?",
+        chat_resp_cstr: c"Meet up with Hailey!",
+        chat_reply_crib_cstr: c"Hell yeah ;) Heading straight to your place right now!",
+        chat_reply_spot_cstr: c"Pull up by the Rico Huxley Hotel — I'll be right out front!",
+    },
+    // [27] Naomi — Black, Rico Huxley Hotel (`ped_0xbc84385f`, bra bikini, undies swimming)
+    PesterProfile {
+        display_name: "Naomi",
+        display_name_cstr: c"Naomi",
+        card_name_cstr: c"Naomi, 26",
+        occupation_cstr: c"VIP Bottle Host  |  Rico Huxley",
+        bio_cstr: c"Gold jewelry, sun-kissed melanin, and white bikinis. Looking for a confident guy who doesn't waste time.",
+        matched_cstr: c"You and Naomi matched on Pester! Press A / Enter to message her on WhatUp!",
+        model_key: 0xF78B_B15D_0A04_C78B,
+        outfit_id: Some(0xF858_25E4),
+        portrait_tex_id: PHOTO_NAOMI,
+        pickup_pos: SPOT_RICO_HUXLEY_POS,
+        pickup_area_name: "Rico Huxley Hotel",
+        nude_profile: FemaleNudeProfile::stripper(NIP_DEEP_BROWN, AREO_DEEP_A, 0, ITEM_GENITALS_DEEP_BROWN),
+        chat_opening_cstr: c"What's good handsome ;) Naomi from Pester. Just left the cabanas at Rico Huxley — wanna hang?",
+        chat_resp_cstr: c"Meet up with Naomi!",
+        chat_reply_crib_cstr: c"On my way to your crib right now baby ;) Keep the AC on!",
+        chat_reply_spot_cstr: c"Meet me right outside the Rico Huxley Hotel — don't be late!",
+    },
+    // [28] Yuki — Asian, Rico Huxley Hotel (`ped_0xdf548b31`, bra bikini, undies gstring)
+    PesterProfile {
+        display_name: "Yuki",
+        display_name_cstr: c"Yuki",
+        card_name_cstr: c"Yuki, 23",
+        occupation_cstr: c"Swimwear Stylist  |  Rico Huxley",
+        bio_cstr: c"Styled a pool shoot all morning and now I'm bored. Come rescue me from these tourists and take me home.",
+        matched_cstr: c"You and Yuki matched on Pester! Press A / Enter to message her on WhatUp!",
+        model_key: 0x8818_463C_6FCC_6F56,
+        outfit_id: Some(0x7571_8503),
+        portrait_tex_id: PHOTO_YUKI,
+        pickup_pos: SPOT_RICO_HUXLEY_POS,
+        pickup_area_name: "Rico Huxley Hotel",
+        nude_profile: FemaleNudeProfile::stripper(NIP_FAIR_ASIAN, AREO_WARM, 0, ITEM_GENITALS_FAIR_ASIAN),
+        chat_opening_cstr: c"Hi cutie ;) Yuki from Pester! Wrapped my shoot at the Rico Huxley pool — free right now?",
+        chat_resp_cstr: c"Meet up with Yuki!",
+        chat_reply_crib_cstr: c"Yay! Heading straight over to your place now ;)",
+        chat_reply_spot_cstr: c"Come scoop me outside the Rico Huxley Hotel — I'm waiting!",
+    },
+    // [29] Carmen — Latina, Rico Huxley Hotel (`ped_0xbc84385f`, bra bikini, undies gstring)
+    PesterProfile {
+        display_name: "Carmen",
+        display_name_cstr: c"Carmen",
+        card_name_cstr: c"Carmen, 25",
+        occupation_cstr: c"Poolside Hostess  |  Rico Huxley",
+        bio_cstr: c"Tan lines, white lace swimwear, and Vice City heat. Swipe right if you've got strong hands and a fast car.",
+        matched_cstr: c"You and Carmen matched on Pester! Press A / Enter to message her on WhatUp!",
+        model_key: 0xF78B_B15D_0A04_C78B,
+        outfit_id: Some(0xE15D_6B24),
+        portrait_tex_id: PHOTO_CARMEN,
+        pickup_pos: SPOT_RICO_HUXLEY_POS,
+        pickup_area_name: "Rico Huxley Hotel",
+        nude_profile: FemaleNudeProfile::stripper(NIP_OLIVE_LATINA, AREO_WARM, 0, ITEM_GENITALS_OLIVE_LATINA),
+        chat_opening_cstr: c"Hola handsome ;) Carmen from Pester! Just got off the pool deck at Rico Huxley — wanna meet?",
+        chat_resp_cstr: c"Meet up with Carmen!",
+        chat_reply_crib_cstr: c"Si ;) Heading right over to your place now papi!",
+        chat_reply_spot_cstr: c"Pull up outside the Rico Huxley Hotel — I'll spot your ride!",
+    },
+    // [30] Isabella — Latina, Rico Huxley Hotel (`ped_0x7e5c4925`, undies swimming, bra bikini)
+    PesterProfile {
+        display_name: "Isabella",
+        display_name_cstr: c"Isabella",
+        card_name_cstr: c"Isabella, 26",
+        occupation_cstr: c"Charter Hostess  |  Rico Huxley",
+        bio_cstr: c"Sun hat on the boat, troublemaker off the boat. Let's ditch the marina crowd and head back to yours.",
+        matched_cstr: c"You and Isabella matched on Pester! Press A / Enter to message her on WhatUp!",
+        model_key: 0xE81F_045C_EE87_19B0,
+        outfit_id: Some(0x1CFC_0749),
+        portrait_tex_id: PHOTO_ISABELLA,
+        pickup_pos: SPOT_RICO_HUXLEY_POS,
+        pickup_area_name: "Rico Huxley Hotel",
+        nude_profile: FemaleNudeProfile::stripper(NIP_OLIVE_LATINA, AREO_WARM, 0, ITEM_GENITALS_OLIVE_LATINA),
+        chat_opening_cstr: c"Hey handsome ;) Isabella from Pester! Just docked by the Rico Huxley — want some company?",
+        chat_resp_cstr: c"Meet up with Isabella!",
+        chat_reply_crib_cstr: c"Mmm yes ;) Heading straight over to your crib right now!",
+        chat_reply_spot_cstr: c"Come pick me up outside the Rico Huxley Hotel — I'm ready!",
+    },
+    // [31] Hannah — Caucasian, Rico Huxley Hotel (`ped_0xbc84385f`, swimsuit plunge)
+    PesterProfile {
+        display_name: "Hannah",
+        display_name_cstr: c"Hannah",
+        card_name_cstr: c"Hannah, 24",
+        occupation_cstr: c"Luxury Concierge  |  Rico Huxley",
+        bio_cstr: c"Smart in glasses, naughty out of them. Swipe right if you want a girl who knows every suite in Vice City.",
+        matched_cstr: c"You and Hannah matched on Pester! Press A / Enter to message her on WhatUp!",
+        model_key: 0xF78B_B15D_0A04_C78B,
+        outfit_id: Some(0xBBF9_3053),
+        portrait_tex_id: PHOTO_HANNAH,
+        pickup_pos: SPOT_RICO_HUXLEY_POS,
+        pickup_area_name: "Rico Huxley Hotel",
+        nude_profile: FemaleNudeProfile::stripper(NIP_LIGHT_CAU, AREO_LIGHT, 0, ITEM_GENITALS_LIGHT_CAU),
+        chat_opening_cstr: c"Hey ;) Hannah from Pester! Done with my shift at the Rico Huxley — wanna sneak away?",
+        chat_resp_cstr: c"Meet up with Hannah!",
+        chat_reply_crib_cstr: c"Awesome, heading straight to your place right now ;)",
+        chat_reply_spot_cstr: c"Meet me right outside the Rico Huxley Hotel — see you soon!",
+    },
+    // [32] Hana — Asian, Rico Huxley Hotel (`ped_0xbc84385f`, bra bikini, undies gstring)
+    PesterProfile {
+        display_name: "Hana",
+        display_name_cstr: c"Hana",
+        card_name_cstr: c"Hana, 22",
+        occupation_cstr: c"Influencer  |  Rico Huxley Rooftop",
+        bio_cstr: c"Hot-pink bikini, zero filter, and definitely not looking for a pen pal. Tell me when to come over.",
+        matched_cstr: c"You and Hana matched on Pester! Press A / Enter to message her on WhatUp!",
+        model_key: 0xF78B_B15D_0A04_C78B,
+        outfit_id: Some(0xB77B_22D7),
+        portrait_tex_id: PHOTO_HANA,
+        pickup_pos: SPOT_RICO_HUXLEY_POS,
+        pickup_area_name: "Rico Huxley Hotel",
+        nude_profile: FemaleNudeProfile::stripper(NIP_FAIR_ASIAN, AREO_WARM, 0, ITEM_GENITALS_FAIR_ASIAN),
+        chat_opening_cstr: c"Heyyy ;) Hana from Pester! Still chilling by the Rico Huxley roof pool — wanna link up?",
+        chat_resp_cstr: c"Meet up with Hana!",
+        chat_reply_crib_cstr: c"On my way to your place right now cutie ;)",
+        chat_reply_spot_cstr: c"Come grab me out front of the Rico Huxley Hotel!",
+    },
+    // [33] Mina — Asian, Rico Huxley Hotel (`ped_0xbc84385f`, skirt tube, undies swimming, tanktop cropped)
+    PesterProfile {
+        display_name: "Mina",
+        display_name_cstr: c"Mina",
+        card_name_cstr: c"Mina, 24",
+        occupation_cstr: c"Event Producer  |  Rico Huxley",
+        bio_cstr: c"Throwing private VIP parties all week — now I want a private afterparty for two. Message me first.",
+        matched_cstr: c"You and Mina matched on Pester! Press A / Enter to message her on WhatUp!",
+        model_key: 0xF78B_B15D_0A04_C78B,
+        outfit_id: Some(0xAD1E_0CA1),
+        portrait_tex_id: PHOTO_MINA,
+        pickup_pos: SPOT_RICO_HUXLEY_POS,
+        pickup_area_name: "Rico Huxley Hotel",
+        nude_profile: FemaleNudeProfile::stripper(NIP_FAIR_ASIAN, AREO_WARM, 0, ITEM_GENITALS_FAIR_ASIAN),
+        chat_opening_cstr: c"Hey handsome ;) Mina from Pester! Just wrapped an event at the Rico Huxley — you free?",
+        chat_resp_cstr: c"Meet up with Mina!",
+        chat_reply_crib_cstr: c"Perfect ;) Heading straight over to your crib now!",
+        chat_reply_spot_cstr: c"Pull up outside the Rico Huxley Hotel — I'll hop right in!",
+    },
+    // [34] Roxy — Black, The Jack of Hearts (`cs_nastydimez_roxyrashad`, pants cargo, undies gstring, bra bikini, basetops tights)
+    PesterProfile {
+        display_name: "Roxy",
+        display_name_cstr: c"Roxy",
+        card_name_cstr: c"Roxy, 25",
+        occupation_cstr: c"Real Dimez  |  Jack of Hearts VIP",
+        bio_cstr: c"Loud bass, stacked curves, and VIP tables in Crosstown. Swipe right if you can handle real Vice City energy.",
+        matched_cstr: c"You and Roxy matched on Pester! Press A / Enter to message her on WhatUp!",
+        model_key: 0x607D_06DA_3E30_8A2C,
+        outfit_id: Some(0x0646_CDD4),
+        portrait_tex_id: PHOTO_ROXY,
+        pickup_pos: crate::fappages::CLUB_JACK_OF_HEARTS_POS,
+        pickup_area_name: "The Jack of Hearts",
+        nude_profile: FemaleNudeProfile::stripper(NIP_DEEP_BROWN, AREO_DEEP_A, 0, ITEM_GENITALS_DEEP_BROWN),
+        chat_opening_cstr: c"Yo handsome ;) Roxy from Pester! Chilling at Jack of Hearts VIP — wanna slide out with me?",
+        chat_resp_cstr: c"Meet up with Roxy!",
+        chat_reply_crib_cstr: c"Say less ;) Heading straight to your crib right now baby!",
+        chat_reply_spot_cstr: c"Pull up outside Jack of Hearts in Crosstown — I'm stepping out!",
+    },
+    // [35] Bae-Luxe — Black, NINE1NINE Nightclub (`cs_nastydimez_baelux`, undies gstring, basebottoms tights, dress mini)
+    PesterProfile {
+        display_name: "Bae-Luxe",
+        display_name_cstr: c"Bae-Luxe",
+        card_name_cstr: c"Bae-Luxe, 24",
+        occupation_cstr: c"Real Dimez  |  NINE1NINE VIP",
+        bio_cstr: c"Metallic dress, thigh-high boots, and all eyes on me. Looking for a real one to spoil me after the club.",
+        matched_cstr: c"You and Bae-Luxe matched on Pester! Press A / Enter to message her on WhatUp!",
+        model_key: 0x83B2_F7D6_6155_D398,
+        outfit_id: Some(0x184A_4384),
+        portrait_tex_id: PHOTO_BAE_LUXE,
+        pickup_pos: crate::fappages::CLUB_NINE1NINE_POS,
+        pickup_area_name: "NINE1NINE Nightclub",
+        nude_profile: FemaleNudeProfile::stripper(NIP_DEEP_BROWN, AREO_DEEP_A, 0, ITEM_GENITALS_DEEP_BROWN),
+        chat_opening_cstr: c"Heyyy ;) Bae-Luxe from Pester! Wrapping up my night at NINE1NINE — you tryna link?",
+        chat_resp_cstr: c"Meet up with Bae-Luxe!",
+        chat_reply_crib_cstr: c"Ooh bet ;) Pulling up to your place right now!",
+        chat_reply_spot_cstr: c"Come scoop me outside NINE1NINE — I'm right by the velvet rope!",
+    },
+    // [36] Cerise — Black, The Vault Nightclub (`cs_cerise`, undies gstring, dress mini)
+    PesterProfile {
+        display_name: "Cerise",
+        display_name_cstr: c"Cerise",
+        card_name_cstr: c"Cerise, 26",
+        occupation_cstr: c"VIP Host  |  The Vault",
+        bio_cstr: c"Long braids, fitted denim, and zero drama. Let's ditch the loud bass at The Vault and go somewhere quieter.",
+        matched_cstr: c"You and Cerise matched on Pester! Press A / Enter to message her on WhatUp!",
+        model_key: 0x7D47_5B71_31A0_25B2,
+        outfit_id: Some(0x4580_13A6),
+        portrait_tex_id: PHOTO_CERISE,
+        pickup_pos: CLUB_THE_VAULT_POS,
+        pickup_area_name: "The Vault Nightclub",
+        nude_profile: FemaleNudeProfile::stripper(NIP_DEEP_BROWN, AREO_DEEP_A, 0, ITEM_GENITALS_DEEP_BROWN),
+        chat_opening_cstr: c"Hey handsome ;) Cerise from Pester! Just got a break at The Vault — wanna hang tonight?",
+        chat_resp_cstr: c"Meet up with Cerise!",
+        chat_reply_crib_cstr: c"Say no more ;) Heading straight over to your crib now!",
+        chat_reply_spot_cstr: c"Pull up outside The Vault — I'll meet you at the curb!",
+    },
+    // [37] Giselle — Latina, Doigt d'Or (VYB Club) (`cs_camila_fuentes`, swimsuit longsleeve)
+    PesterProfile {
+        display_name: "Giselle",
+        display_name_cstr: c"Giselle",
+        card_name_cstr: c"Giselle, 25",
+        occupation_cstr: c"Bottle Service  |  Doigt d'Or (VYB)",
+        bio_cstr: c"All-white fit, thigh-high boots, and Vice Beach nightlife. Swipe right if you know how to treat a queen.",
+        matched_cstr: c"You and Giselle matched on Pester! Press A / Enter to message her on WhatUp!",
+        model_key: 0xEBC2_6226_A6AC_6C9E,
+        outfit_id: Some(0x745D_96BE),
+        portrait_tex_id: PHOTO_GISELLE,
+        pickup_pos: CLUB_DOIGT_DOR_POS,
+        pickup_area_name: "Doigt d'Or (VYB Club)",
+        nude_profile: FemaleNudeProfile::stripper(NIP_OLIVE_LATINA, AREO_WARM, 0, ITEM_GENITALS_OLIVE_LATINA),
+        chat_opening_cstr: c"Hola guapo ;) Giselle from Pester! Done with VIP tables at Doigt d'Or — wanna come get me?",
+        chat_resp_cstr: c"Meet up with Giselle!",
+        chat_reply_crib_cstr: c"Si papi ;) Heading straight to your place right now!",
+        chat_reply_spot_cstr: c"Come pick me up outside Doigt d'Or on Vice Beach — waiting on you!",
+    },
+    // [38] Sora — Asian, Shore Club (`cs_party_exassist`, undies swimming, dress cocktail)
+    PesterProfile {
+        display_name: "Sora",
+        display_name_cstr: c"Sora",
+        card_name_cstr: c"Sora, 24",
+        occupation_cstr: c"VIP Concierge  |  Shore Club",
+        bio_cstr: c"Red leather dress, cute glasses, and bad intentions after midnight. Message me if you're still awake.",
+        matched_cstr: c"You and Sora matched on Pester! Press A / Enter to message her on WhatUp!",
+        model_key: 0x6E4E_EF2F_33F4_1EEB,
+        outfit_id: Some(0x775C_458B),
+        portrait_tex_id: PHOTO_SORA,
+        pickup_pos: crate::fappages::CLUB_SHORE_CLUB_POS,
+        pickup_area_name: "Shore Club",
+        nude_profile: FemaleNudeProfile::stripper(NIP_FAIR_ASIAN, AREO_WARM, 0, ITEM_GENITALS_FAIR_ASIAN),
+        chat_opening_cstr: c"Hey cutie ;) Sora from Pester! Just wrapped at Shore Club — want to head back to yours?",
+        chat_resp_cstr: c"Meet up with Sora!",
+        chat_reply_crib_cstr: c"Mmm yes ;) Heading straight over to your place right now!",
+        chat_reply_spot_cstr: c"Scoop me right outside Shore Club — I'll hop right in!",
+    },
+    // [39] Bianca — Latina, Delights Cabaret (`ped_0x778938c0`, bra bikini, undies gstring)
+    PesterProfile {
+        display_name: "Bianca",
+        display_name_cstr: c"Bianca",
+        card_name_cstr: c"Bianca, 23",
+        occupation_cstr: c"VIP Dancer  |  Delights Cabaret",
+        bio_cstr: c"Emerald lace, Latin curves, and midnight shifts at Delights. Always down for a private afterparty.",
+        matched_cstr: c"You and Bianca matched on Pester! Press A / Enter to message her on WhatUp!",
+        model_key: 0xFCEB_0D55_B80D_CC92,
+        outfit_id: Some(0x2519_027D),
+        portrait_tex_id: PHOTO_BIANCA,
+        pickup_pos: crate::fappages::CLUB_DELIGHTS_POS,
+        pickup_area_name: "Delights Cabaret",
+        nude_profile: FemaleNudeProfile::stripper(NIP_OLIVE_LATINA, AREO_WARM, 0, ITEM_GENITALS_OLIVE_LATINA),
+        chat_opening_cstr: c"Hey papi ;) Bianca from Pester! Just finished my set at Delights — wanna hang out?",
+        chat_resp_cstr: c"Meet up with Bianca!",
+        chat_reply_crib_cstr: c"Ooh yes ;) Heading straight over to your crib right now!",
+        chat_reply_spot_cstr: c"Come grab me outside Delights Cabaret — I'm ready to bounce!",
+    },
+    // [40] Amber — Caucasian, Delights Cabaret (`ped_0x778938c0`, bra bikini, undies gstring, basebottoms tights)
+    PesterProfile {
+        display_name: "Amber",
+        display_name_cstr: c"Amber",
+        card_name_cstr: c"Amber, 24",
+        occupation_cstr: c"VIP Entertainer  |  Delights Cabaret",
+        bio_cstr: c"Strawberry-blonde waves, neon cyan sets, and zero shyness. Swipe right if you want an unforgettable night.",
+        matched_cstr: c"You and Amber matched on Pester! Press A / Enter to message her on WhatUp!",
+        model_key: 0xFCEB_0D55_B80D_CC92,
+        outfit_id: Some(0x125F_61F6),
+        portrait_tex_id: PHOTO_AMBER,
+        pickup_pos: crate::fappages::CLUB_DELIGHTS_POS,
+        pickup_area_name: "Delights Cabaret",
+        nude_profile: FemaleNudeProfile::stripper(NIP_LIGHT_CAU, AREO_LIGHT, 0, ITEM_GENITALS_LIGHT_CAU),
+        chat_opening_cstr: c"Hey handsome ;) Amber from Pester! Off stage early at Delights — free right now?",
+        chat_resp_cstr: c"Meet up with Amber!",
+        chat_reply_crib_cstr: c"Hell yeah ;) On my way to your place right now!",
+        chat_reply_spot_cstr: c"Pull up outside Delights Cabaret — I'll be right out front!",
+    },
+    // [41] Simone — Black, The Jack of Hearts (`ped_0x778938c0`, bra balcony, undies gstring)
+    PesterProfile {
+        display_name: "Simone",
+        display_name_cstr: c"Simone",
+        card_name_cstr: c"Simone, 25",
+        occupation_cstr: c"VIP Hostess  |  Jack of Hearts",
+        bio_cstr: c"White thigh-highs, velvet booths, and late nights in Crosstown. Message me if you're ready to play.",
+        matched_cstr: c"You and Simone matched on Pester! Press A / Enter to message her on WhatUp!",
+        model_key: 0xFCEB_0D55_B80D_CC92,
+        outfit_id: Some(0xDEDC_FAEE),
+        portrait_tex_id: PHOTO_SIMONE,
+        pickup_pos: crate::fappages::CLUB_JACK_OF_HEARTS_POS,
+        pickup_area_name: "The Jack of Hearts",
+        nude_profile: FemaleNudeProfile::stripper(NIP_DEEP_BROWN, AREO_DEEP_A, 0, ITEM_GENITALS_DEEP_BROWN),
+        chat_opening_cstr: c"Heyyy ;) Simone from Pester! Wrapping up at Jack of Hearts — wanna take me home?",
+        chat_resp_cstr: c"Meet up with Simone!",
+        chat_reply_crib_cstr: c"Say less baby ;) Heading straight over to your crib now!",
+        chat_reply_spot_cstr: c"Come scoop me outside Jack of Hearts in Crosstown!",
+    },
+    // [42] Raven — Latina, The Vault Nightclub (`ped_0x778938c0`, bra balcony, undies gstring, basebottoms tights)
+    PesterProfile {
+        display_name: "Raven",
+        display_name_cstr: c"Raven",
+        card_name_cstr: c"Raven, 24",
+        occupation_cstr: c"Late-Night Host  |  The Vault",
+        bio_cstr: c"Jet-black hair, fishnets, and dark neon nights. Looking for a dangerous Vice City guy to keep me up.",
+        matched_cstr: c"You and Raven matched on Pester! Press A / Enter to message her on WhatUp!",
+        model_key: 0xFCEB_0D55_B80D_CC92,
+        outfit_id: Some(0x0192_46EF),
+        portrait_tex_id: PHOTO_RAVEN,
+        pickup_pos: CLUB_THE_VAULT_POS,
+        pickup_area_name: "The Vault Nightclub",
+        nude_profile: FemaleNudeProfile::stripper(NIP_OLIVE_LATINA, AREO_WARM, 0, ITEM_GENITALS_OLIVE_LATINA),
+        chat_opening_cstr: c"Hey trouble ;) Raven from Pester! Just got off at The Vault — still awake?",
+        chat_resp_cstr: c"Meet up with Raven!",
+        chat_reply_crib_cstr: c"Mmm bet ;) Heading straight to your place right now!",
+        chat_reply_spot_cstr: c"Meet me outside The Vault — I'm stepping out the side door!",
+    },
+    // [43] Jade — Asian, NINE1NINE Nightclub (`a_f_x_aa_tourist_nightlife_mixed_mid_00`, dress mini, undies gstring)
+    PesterProfile {
+        display_name: "Jade",
+        display_name_cstr: c"Jade",
+        card_name_cstr: c"Jade, 25",
+        occupation_cstr: c"Nightlife Stylist  |  NINE1NINE",
+        bio_cstr: c"Satin mini dress, thigh ink, and VIP wristbands. Let's leave the dance floor and make our own fun.",
+        matched_cstr: c"You and Jade matched on Pester! Press A / Enter to message her on WhatUp!",
+        model_key: 0xD4CB_29AF_7A2C_9401,
+        outfit_id: Some(0xC00A_13BA),
+        portrait_tex_id: PHOTO_JADE,
+        pickup_pos: crate::fappages::CLUB_NINE1NINE_POS,
+        pickup_area_name: "NINE1NINE Nightclub",
+        nude_profile: FemaleNudeProfile::stripper(NIP_FAIR_ASIAN, AREO_WARM, 0, ITEM_GENITALS_FAIR_ASIAN),
+        chat_opening_cstr: c"Hey handsome ;) Jade from Pester! At NINE1NINE right now — wanna come steal me away?",
+        chat_resp_cstr: c"Meet up with Jade!",
+        chat_reply_crib_cstr: c"Yes please ;) Heading straight over to your crib now!",
+        chat_reply_spot_cstr: c"Pull up outside NINE1NINE — I'm right out front!",
+    },
+    // [44] Kendra — Black, Shore Club (`a_f_x_aa_tourist_nightlife_mixed_mid_00`, dress mini, undies swimming)
+    PesterProfile {
+        display_name: "Kendra",
+        display_name_cstr: c"Kendra",
+        card_name_cstr: c"Kendra, 26",
+        occupation_cstr: c"Club Promoter  |  Shore Club",
+        bio_cstr: c"Glossy black leather dress and thick curves. Swipe right if you know how to keep a Vice City baddie happy.",
+        matched_cstr: c"You and Kendra matched on Pester! Press A / Enter to message her on WhatUp!",
+        model_key: 0xD4CB_29AF_7A2C_9401,
+        outfit_id: Some(0xD4C0_5EAD),
+        portrait_tex_id: PHOTO_KENDRA,
+        pickup_pos: crate::fappages::CLUB_SHORE_CLUB_POS,
+        pickup_area_name: "Shore Club",
+        nude_profile: FemaleNudeProfile::stripper(NIP_DEEP_BROWN, AREO_DEEP_A, 0, ITEM_GENITALS_DEEP_BROWN),
+        chat_opening_cstr: c"What's up handsome ;) Kendra from Pester! Wrapping up at Shore Club — wanna link?",
+        chat_resp_cstr: c"Meet up with Kendra!",
+        chat_reply_crib_cstr: c"On my way to your place right now baby ;)",
+        chat_reply_spot_cstr: c"Come pick me up outside Shore Club — I'm ready!",
+    },
+    // [45] Nyla — Black, The Jack of Hearts (`a_f_x_aa_hiphop_nightlife_mixed_mid_00`, undies swimming, dress mini)
+    PesterProfile {
+        display_name: "Nyla",
+        display_name_cstr: c"Nyla",
+        card_name_cstr: c"Nyla, 23",
+        occupation_cstr: c"VIP Party Girl  |  Jack of Hearts",
+        bio_cstr: c"Fiery orange waves, loud music, and zero filter. Come scoop me from Crosstown and let's get wild.",
+        matched_cstr: c"You and Nyla matched on Pester! Press A / Enter to message her on WhatUp!",
+        model_key: 0xD7BE_F0BF_9AED_C957,
+        outfit_id: Some(0x8AF0_8A54),
+        portrait_tex_id: PHOTO_NYLA,
+        pickup_pos: crate::fappages::CLUB_JACK_OF_HEARTS_POS,
+        pickup_area_name: "The Jack of Hearts",
+        nude_profile: FemaleNudeProfile::stripper(NIP_DEEP_BROWN, AREO_DEEP_A, 0, ITEM_GENITALS_DEEP_BROWN),
+        chat_opening_cstr: c"Heyyy ;) Nyla from Pester! Just left the dance floor at Jack of Hearts — you free?",
+        chat_resp_cstr: c"Meet up with Nyla!",
+        chat_reply_crib_cstr: c"Bet ;) Heading straight to your crib right now!",
+        chat_reply_spot_cstr: c"Scoop me outside Jack of Hearts in Crosstown!",
+    },
+    // [46] Paloma — Latina, The Jack of Hearts (`ped_0xfff7eaf4`, bra bikini, undies gstring)
+    PesterProfile {
+        display_name: "Paloma",
+        display_name_cstr: c"Paloma",
+        card_name_cstr: c"Paloma, 25",
+        occupation_cstr: c"VIP Dancer  |  Jack of Hearts",
+        bio_cstr: c"Thigh-high boots, inked curves, and Vice City heat. Swipe right if you want the after-hours experience.",
+        matched_cstr: c"You and Paloma matched on Pester! Press A / Enter to message her on WhatUp!",
+        model_key: 0x355C_5AF5_D2E8_76C4,
+        outfit_id: Some(0xAE54_EED9),
+        portrait_tex_id: PHOTO_PALOMA,
+        pickup_pos: crate::fappages::CLUB_JACK_OF_HEARTS_POS,
+        pickup_area_name: "The Jack of Hearts",
+        nude_profile: FemaleNudeProfile::stripper(NIP_OLIVE_LATINA, AREO_WARM, 0, ITEM_GENITALS_OLIVE_LATINA),
+        chat_opening_cstr: c"Hola papi ;) Paloma from Pester! Just got off shift at Jack of Hearts — wanna chill?",
+        chat_resp_cstr: c"Meet up with Paloma!",
+        chat_reply_crib_cstr: c"Si ;) Heading right over to your place now baby!",
+        chat_reply_spot_cstr: c"Pull up outside Jack of Hearts in Crosstown — waiting on you!",
+    },
+    // [47] Celeste — Latina, Doigt d'Or (VYB Club) (`ped_0xfff7eaf4`, swimsuit halter, basebottoms tights)
+    PesterProfile {
+        display_name: "Celeste",
+        display_name_cstr: c"Celeste",
+        card_name_cstr: c"Celeste, 24",
+        occupation_cstr: c"Go-Go Dancer  |  Doigt d'Or (VYB)",
+        bio_cstr: c"Crimson thigh-high boots, fishnets, and zero chill. Message me if you can keep up past 3 AM.",
+        matched_cstr: c"You and Celeste matched on Pester! Press A / Enter to message her on WhatUp!",
+        model_key: 0x355C_5AF5_D2E8_76C4,
+        outfit_id: Some(0x4254_241F),
+        portrait_tex_id: PHOTO_CELESTE,
+        pickup_pos: CLUB_DOIGT_DOR_POS,
+        pickup_area_name: "Doigt d'Or (VYB Club)",
+        nude_profile: FemaleNudeProfile::stripper(NIP_OLIVE_LATINA, AREO_WARM, 0, ITEM_GENITALS_OLIVE_LATINA),
+        chat_opening_cstr: c"Hey handsome ;) Celeste from Pester! Done dancing at Doigt d'Or — wanna take me home?",
+        chat_resp_cstr: c"Meet up with Celeste!",
+        chat_reply_crib_cstr: c"Mmm yes ;) Heading straight over to your crib right now!",
+        chat_reply_spot_cstr: c"Come grab me outside Doigt d'Or on Vice Beach!",
+    },
+    // [48] Chanel — Black, Doigt d'Or (VYB Club) (`ped_0x29847b11`, bra bikini, undies swimming)
+    PesterProfile {
+        display_name: "Chanel",
+        display_name_cstr: c"Chanel",
+        card_name_cstr: c"Chanel, 26",
+        occupation_cstr: c"VIP Bottle Girl  |  Doigt d'Or (VYB)",
+        bio_cstr: c"Gold choker, thick curves, and Vice Beach bottle service. Ready to ditch this club for a real man.",
+        matched_cstr: c"You and Chanel matched on Pester! Press A / Enter to message her on WhatUp!",
+        model_key: 0x88A5_307E_98ED_8A22,
+        outfit_id: Some(0x45A7_DDC1),
+        portrait_tex_id: PHOTO_CHANEL,
+        pickup_pos: CLUB_DOIGT_DOR_POS,
+        pickup_area_name: "Doigt d'Or (VYB Club)",
+        nude_profile: FemaleNudeProfile::stripper(NIP_DEEP_BROWN, AREO_DEEP_A, 0, ITEM_GENITALS_DEEP_BROWN),
+        chat_opening_cstr: c"Hey fine thing ;) Chanel from Pester! Off shift at Doigt d'Or — wanna hang tonight?",
+        chat_resp_cstr: c"Meet up with Chanel!",
+        chat_reply_crib_cstr: c"Say less ;) Coming straight over to your place right now!",
+        chat_reply_spot_cstr: c"Meet me right outside Doigt d'Or on Vice Beach!",
+    },
+    // [49] Audrey — Caucasian, Doigt d'Or (VYB Club) (`ped_0x29847b11`, skirt pencil, undies swimming, bra bikini)
+    PesterProfile {
+        display_name: "Audrey",
+        display_name_cstr: c"Audrey",
+        card_name_cstr: c"Audrey, 24",
+        occupation_cstr: c"Lounge Hostess  |  Doigt d'Or (VYB)",
+        bio_cstr: c"Classy on the guest list, naughty behind closed doors. Swipe right if you want to skip the line.",
+        matched_cstr: c"You and Audrey matched on Pester! Press A / Enter to message her on WhatUp!",
+        model_key: 0x88A5_307E_98ED_8A22,
+        outfit_id: Some(0x20E8_151A),
+        portrait_tex_id: PHOTO_AUDREY,
+        pickup_pos: CLUB_DOIGT_DOR_POS,
+        pickup_area_name: "Doigt d'Or (VYB Club)",
+        nude_profile: FemaleNudeProfile::stripper(NIP_LIGHT_CAU, AREO_LIGHT, 0, ITEM_GENITALS_LIGHT_CAU),
+        chat_opening_cstr: c"Hey ;) Audrey from Pester! Just closed out the guest list at Doigt d'Or — free tonight?",
+        chat_resp_cstr: c"Meet up with Audrey!",
+        chat_reply_crib_cstr: c"Awesome ;) Heading straight over to your crib now!",
+        chat_reply_spot_cstr: c"Pull up outside Doigt d'Or on Vice Beach — see you in a sec!",
+    },
 ];
 
 // =================================================================================================
@@ -875,14 +1484,14 @@ const TRANS_TO_APP_DATING: u32 = 0xC1B3_C5BE; // CI_JOAAT("to_app_dating")
 const TRANS_TO_DATING_APP_MATCH: u32 = 0x2540_5B31; // CI_JOAAT("to_dating_app_match")
 const TRANS_EXIT_APP: u32 = 0xF3D4_D121; // CI_JOAAT("exit_app")
 
-// Disjoint custom label hash range (`0xBEBE_5400..54FF`)
+// Disjoint custom label hash ranges (`0xBEBE_5400..5401` app UI + `0xBEBE_6000..64FF` 256-slot per-profile stride)
 pub const TXT_PESTER_APP_NAME: u32 = 0xBEBE_5400;
 const TXT_PESTER_BACK: u32 = 0xBEBE_5401;
-const TXT_PESTER_NAME_BASE: u32 = 0xBEBE_5410; // +0..19 (WhatUp! / prompt display name)
-const TXT_PESTER_CARD_NAME_BASE: u32 = 0xBEBE_5430; // +0..19 ("Valeria, 24")
-const TXT_PESTER_OCC_BASE: u32 = 0xBEBE_5450; // +0..19
-const TXT_PESTER_BIO_BASE: u32 = 0xBEBE_5470; // +0..19
-const TXT_PESTER_MATCHED_BASE: u32 = 0xBEBE_5490; // +0..19
+const TXT_PESTER_NAME_BASE: u32 = 0xBEBE_6000; // +0..255 (WhatUp! / prompt display name)
+const TXT_PESTER_CARD_NAME_BASE: u32 = 0xBEBE_6100; // +0..255 ("Valeria, 24")
+const TXT_PESTER_OCC_BASE: u32 = 0xBEBE_6200; // +0..255
+const TXT_PESTER_BIO_BASE: u32 = 0xBEBE_6300; // +0..255
+const TXT_PESTER_MATCHED_BASE: u32 = 0xBEBE_6400; // +0..255
 
 const PAR_TYPE_BOOL: u8 = 0x00;
 const PAR_TYPE_INT32: u8 = 0x05;
@@ -1371,7 +1980,7 @@ pub fn active_match_prompt_label() -> Option<String> {
     Some(format!("Message {} on WhatUp!", p.display_name))
 }
 
-/// Runs safely on the Xbox title's script thread under `RVA_NATIVES_LOCK` (`undress.rs::hook_unlock`) to
+/// Runs safely on the game's script thread under `RVA_NATIVES_LOCK` (`undress.rs::hook_unlock`) to
 /// show/hide the native `"Message <Name> on WhatUp!"` `CUiPrompt` on `SCRN_App_Dating_Match`.
 pub fn pump_prompt_script_thread_locked() {
     if let Some(lbl) = active_match_prompt_label() {
@@ -2009,14 +2618,40 @@ mod tests {
     }
 
     #[test]
-    fn all_20_pester_profiles_are_free_and_unique() {
+    fn all_50_pester_profiles_are_free_and_unique() {
+        assert_eq!(PESTER_PROFILES.len(), PROFILE_COUNT);
+        assert_eq!(PROFILE_COUNT, 50);
         let mut seen_photos = std::collections::HashSet::new();
         let mut seen_outfits = std::collections::HashSet::new();
+        let mut seen_names = std::collections::HashSet::new();
+        let mut seen_labels = std::collections::HashSet::new();
+        // Ensure zero overlap with Fappages' 10 dancers
+        for esc in &crate::fappages::FAPPAGES_ADS {
+            if let Some(oid) = esc.outfit_id {
+                seen_outfits.insert((esc.model_key, oid));
+            }
+            seen_names.insert(esc.display_name);
+        }
         for (i, p) in PESTER_PROFILES.iter().enumerate() {
             assert_ne!(p.model_key, 0, "profile {i} missing model_key");
             assert!(p.outfit_id.is_some(), "profile {i} missing outfit_id");
             assert!(seen_photos.insert(p.portrait_tex_id), "duplicate portrait tex on profile {i}");
-            assert!(seen_outfits.insert((p.model_key, p.outfit_id.unwrap())), "duplicate ped/outfit on profile {i}");
+            assert!(
+                seen_outfits.insert((p.model_key, p.outfit_id.unwrap())),
+                "duplicate ped/outfit on profile {i} '{}'",
+                p.display_name
+            );
+            assert!(seen_names.insert(p.display_name), "duplicate name on profile {i} '{}'", p.display_name);
+            let idx = i as u32;
+            for lbl in [
+                TXT_PESTER_NAME_BASE + idx,
+                TXT_PESTER_CARD_NAME_BASE + idx,
+                TXT_PESTER_OCC_BASE + idx,
+                TXT_PESTER_BIO_BASE + idx,
+                TXT_PESTER_MATCHED_BASE + idx,
+            ] {
+                assert!(seen_labels.insert(lbl), "duplicate label hash {lbl:#x} on profile {i}");
+            }
             let spec = p.to_companion_spec(i);
             assert_eq!(spec.rate_usd, 0, "Pester date {} must be free ($0)", p.display_name);
             assert!(!spec.is_mandy_bootycall);

@@ -691,7 +691,7 @@ pub const ENTRY_HAS_LOOK_LOADED: &[u8] =
     &[0x41, 0x56, 0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x38, 0x89, 0xC8, 0xF7];
 pub const MANDY_PIPEWORK_OUTFIT_ID: u32 = 0x181B_1544;
 
-/// native in-game `CEntityPromptNameComponent` (ECS slot `0x6a`, pool `0x1499AB020`, manager `0x14993C290`):
+/// Native in-game `CEntityPromptNameComponent` (ECS slot `0x6a`, pool `0x1499AB020`, manager `0x14993C290`):
 /// read directly by `GetPedPromptDisplayName` (`0x142FF4F50` -> `0x1430454B0` -> `dword [comp + 0x20]`)
 /// and formatted through `CTheText` (`0x1436FA1C5` -> `0x1422DB5B0` -> `0x141816DD0`) so locking onto
 /// Mandy displays `"MANDY"` (`0x2CF6_1041`) instead of ambient `"LOCAL"`.
@@ -737,6 +737,25 @@ pub const ENTRY_DESTROY_VEHICLE: &[u8] = &[0x41, 0x57, 0x41, 0x56, 0x41, 0x54, 0
 /// Exact 7-byte RIP-free instruction-boundary prologue (`push rsi; push rdi; push rbx; sub rsp, 0x20`).
 pub const RVA_CAN_PED_BE_DELETED: usize = 0x050C_1070;
 pub const ENTRY_CAN_PED_BE_DELETED: &[u8] = &[0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x20];
+
+/// `ReqApply(CPed*, u32 req_id, cb_ok, cb_fail) -> u8` (`0x1427782F0`, verified against 1.0.2.1).
+/// Invoked asynchronously by `cb1` (`RVA_CB1_INVOKE = 0x0279_9230`) when an atomic clothing request
+/// completes streaming; synchronously calls `DRESS` (`0x1419E4E60`) -> `APPLY_OUTFIT` (`0x142778520`).
+/// Exact 13-byte RIP-free instruction-boundary prologue (`push r14..rbx; sub rsp, 0x80`).
+pub const RVA_REQ_APPLY: usize = 0x0277_82F0;
+pub const ENTRY_REQ_APPLY: &[u8] = &[0x41, 0x56, 0x56, 0x57, 0x55, 0x53, 0x48, 0x81, 0xEC, 0x80, 0x00, 0x00, 0x00];
+
+/// `APPLY_OUTFIT(CPed*, const Look12*, u8 mode, ...) -> u8` (`0x142778520`, verified against 1.0.2.1).
+/// Single engine funnel for all 6 outfit-application call sites (`0x1406E8535`, `DRESS` `0x1419E4EC8`,
+/// `0x142797E32`, `0x1439990B1`, `0x1439991E8`, `0x1439993C3`), every one of which handles `0`
+/// (refused) cleanly by invoking `cb_fail` / freeing `req_id` / returning synchronously.
+/// Note: NOT placed in `verify_all_entries` because `undress-wardrobe`'s Character Swap hooks
+/// `0x142778520` with an `E9` thunk before `intimacy::install`; `bbc_mods::host::detour` chains
+/// cleanly ahead of it via `ExternalDetour::Rel32`.
+pub const RVA_APPLY_OUTFIT: usize = 0x0277_8520;
+pub const ENTRY_APPLY_OUTFIT: &[u8] = &[
+    0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53, 0x48, 0x81, 0xEC, 0x08, 0x01, 0x00, 0x00,
+];
 
 /// Read-only ped state queries (100% TLS-free):
 /// - `IsPedDeadOrDying(ped_ref: u32) -> u8` (`0x144E23920`: checks `death_state in {5, 6}`).
@@ -1303,6 +1322,7 @@ pub fn verify_all_entries(b: usize) -> Result<(), String> {
         ("CPed::Destroy", RVA_DESTROY_PED, ENTRY_DESTROY_PED),
         ("CVehicle::Destroy", RVA_DESTROY_VEHICLE, ENTRY_DESTROY_VEHICLE),
         ("CanPedBeDeleted", RVA_CAN_PED_BE_DELETED, ENTRY_CAN_PED_BE_DELETED),
+        ("ReqApply", RVA_REQ_APPLY, ENTRY_REQ_APPLY),
         ("IsPedDeadOrDying", RVA_IS_PED_DEAD_OR_DYING, ENTRY_IS_PED_DEAD_OR_DYING),
         ("GetPedVehicle", RVA_GET_PED_VEHICLE, ENTRY_GET_PED_VEHICLE),
         ("CVehicle::GetNumSeats", RVA_VEH_GET_NUM_SEATS, ENTRY_VEH_GET_NUM_SEATS),
@@ -4747,6 +4767,34 @@ pub fn is_ped_male_human(ped: usize) -> bool {
     } else {
         (mi_flags & 0x04) != 0
     }
+}
+
+/// Exact native mirror of `is_ped_male_human`: returns `true` iff `ped` is a live human female.
+pub fn is_ped_female_human(ped: usize) -> bool {
+    let Some((species, mi_flags, req_flags)) = ped_gender_debug(ped) else {
+        return false;
+    };
+    if species != 0 && species != PED_SPECIES_HUMAN {
+        return false;
+    }
+    if let Some(rf) = req_flags {
+        (rf & 0x08) == 0
+    } else {
+        (mi_flags & 0x04) == 0
+    }
+}
+
+/// Reads the live 64-bit `mm3_64` model key (`[CBaseModelInfo + MI_KEY64_OFF]`) of `ped`.
+pub fn ped_model_key64(ped: usize) -> Option<u64> {
+    if !is_ped_live(ped) {
+        return None;
+    }
+    let mi = unsafe { rd::<usize>(ped + ENT_MODEL_INFO_OFF)? };
+    if !is_valid_ptr(mi) {
+        return None;
+    }
+    let k = unsafe { rd::<u64>(mi + MI_KEY64_OFF)? };
+    (k != 0).then_some(k)
 }
 
 /// 100% native, TLS-free lookup of the live `CPed*` seated in `veh`'s `seat` (`-1` = driver,

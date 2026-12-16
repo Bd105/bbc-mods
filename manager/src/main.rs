@@ -1593,7 +1593,7 @@ fn inspect_pester_patch(app: &App, config: &Config, layout: Option<&Layout>) -> 
             game_dir: None,
             ttpf_path: None,
             backup: false,
-            detail: "Pick your the Xbox title game folder (containing data\\ttdb\\ui\\ttdb_ui.ttpf) to install Pester's 20 AI profile portraits and custom Pester & Fappages phone icons.".into(),
+            detail: "Pick your the Xbox title game folder (containing data\\ttdb\\ui\\ttdb_ui.ttpf) to install Pester's 50 AI profile portraits and custom Pester & Fappages phone icons.".into(),
         };
     };
     let ttpf = pester_ui_patcher::resolve_ttpf(&game_dir);

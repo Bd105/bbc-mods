@@ -1,11 +1,11 @@
-//! 100% native in-game Smartphone Integration for Mandy Bootycall (`app_contacts` + `app_text_messenger`).
+//! 100% Native in-game Smartphone Integration for Mandy Bootycall (`app_contacts` + `app_text_messenger`).
 //!
 //! Zero savegame mutation, zero GC script heap mutation, zero fake UI fallbacks:
 //! - Gates Mandy's phone availability strictly at the runtime UI layer on:
 //!   1. `uiUnlockEvaluatorMission::Evaluate(0, 0xC851_3199)` (`com_kbos_neighb` / Pipework completed)
 //!   2. Local player is Jason (`is_jason_ped`)
 //!   3. Free-roam only (`!is_on_mission()`, `[CProgressionMgr + 0x78] == 0`)
-//! - Registers real Rockstar `rage::parStructure` + `CParDataModelNode` roots once on the Xbox title's UI thread
+//! - Registers real Rockstar `rage::parStructure` + `CParDataModelNode` roots once on the game's UI thread
 //!   (`IntimacyMandyContact`, `IntimacyMandyConv`, `IntimacyMandyMsg0..3`, `IntimacyMandyBody0..3`,
 //!   `IntimacyMandyResp0`) via `parStructure::RegisterStatic` (`0x140C884B0`), `CreateParDataModelNode`
 //!   (`0x1414E7310`), `CParDataModelNode::Bind` (`0x141B18240`), and `UIDataModelMgr::RegisterRoot` (`0x141B18260`).
@@ -24,12 +24,12 @@ use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU8, AtomicU32, AtomicU64, A
 
 use crate::math::Vec3;
 use crate::rva::{
-    JASON_MODEL_KEY, MissionProbeSnapshot, RVA_CREATE_PAR_DATAMODEL_NODE, RVA_HASH64_NS, RVA_PAR_ATTR_BINDING_RW,
-    RVA_PAR_ATTR_BINDING_RW_VTABLE, RVA_PAR_DATAMODEL_BIND, RVA_PAR_MANAGER_PTR, RVA_PAR_REGISTER_STATIC,
-    RVA_UI_DATAMODEL_BUILD_PATH, RVA_UI_DATAMODEL_MGR_PTR, RVA_UI_DATAMODEL_NOTIFY_PROP,
+    JASON_MODEL_KEY, LUCIA_MODEL_KEY, MissionProbeSnapshot, RVA_CREATE_PAR_DATAMODEL_NODE, RVA_HASH64_NS,
+    RVA_PAR_ATTR_BINDING_RW, RVA_PAR_ATTR_BINDING_RW_VTABLE, RVA_PAR_DATAMODEL_BIND, RVA_PAR_MANAGER_PTR,
+    RVA_PAR_REGISTER_STATIC, RVA_UI_DATAMODEL_BUILD_PATH, RVA_UI_DATAMODEL_MGR_PTR, RVA_UI_DATAMODEL_NOTIFY_PROP,
     RVA_UI_DATAMODEL_REGISTER_ROOT, RVA_UI_GET_CONTAINER_IFACE_ID, RVA_UI_ITEM_CREATOR_CLEAR_ITEMS,
-    RVA_UI_ITEM_CREATOR_CREATE_ITEM, RVA_UI_PATH_DATA_CONTEXT_VTABLE, base, is_cellphone_active,
-    is_jason_ped, is_lucia_ped, is_on_mission, is_ped_live, is_pipework_completed, is_valid_ptr, local_player_ped,
+    RVA_UI_ITEM_CREATOR_CREATE_ITEM, RVA_UI_PATH_DATA_CONTEXT_VTABLE, base, is_cellphone_active, is_jason_ped,
+    is_lucia_ped, is_on_mission, is_ped_live, is_pipework_completed, is_valid_ptr, local_player_ped,
     play_text_alert_sound, probe_mission_candidates, rd, request_cellphone_transition,
 };
 use crate::undress::{FemaleNudeProfile, MaleNudeProfile};
@@ -40,7 +40,7 @@ pub static ORIG_UI_OBJ_TEMPLATE_FULL_REFRESH: AtomicUsize = AtomicUsize::new(0);
 pub static ORIG_UI_DATAMODEL_PATH_CANONICALIZE: AtomicUsize = AtomicUsize::new(0);
 pub static ORIG_UI_SCRIPT_EVENT_PUSH: AtomicUsize = AtomicUsize::new(0);
 
-// --- stock game hashes verified directly from `data.rpf` (`7586dd004de05e68.rpf` & `american.rpf`) ---
+// --- Stock game hashes verified directly from `data.rpf` (`7586dd004de05e68.rpf` & `american.rpf`) ---
 /// Stock localized string `"Mandy"` in `american.rpf`.
 pub const HASH_LABEL_MANDY: u32 = 0x2CF6_1041;
 
@@ -157,16 +157,21 @@ const HASH_FIELD_STORY_CONVS: [u32; STORY_MALE_COUNT] = [
     joaat_cs_const("_storyConv4"),
     joaat_cs_const("_storyConv5"),
 ];
+const HASH_FIELD_JASON_LUCIA_CONTACT: u32 = joaat_cs_const("_jasonLuciaContact");
+const HASH_FIELD_JASON_LUCIA_CONV: u32 = joaat_cs_const("_jasonLuciaConv");
 
 // Unique `_objectId` / `_uId` identifiers (never collide with stock game hashes)
 pub const MANDY_OBJ_ID: u32 = 0x4D41_4E44; // "MAND"
+pub const JASON_LUCIA_OBJ_ID: u32 = 0x4C55_4341; // "LUCA" (Jason's WhatUp! contact for Lucia)
 pub const STORY_MALE_OBJ_ID_BASE: u32 = 0x4C55_4330; // "LUC0" .. "LUC5"
 pub const MANDY_RESP_INVITE_UID: u32 = 0x4D41_5231; // "MAR1"
 const MANDY_MSG_UID_BASE: u32 = 0x4D41_4D30; // "MAM0"
 
-// Disjoint custom label hash range for Lucia's 6 story male contacts (`0xBEBE_5500..553F`)
+// Disjoint custom label hash range for Lucia's 6 story male contacts & Jason's Lucia contact (`0xBEBE_5500..553F`)
 const TXT_STORY_MALE_NAME_BASE: u32 = 0xBEBE_5500; // +0..5
 const TXT_STORY_MALE_PREVIEW_BASE: u32 = 0xBEBE_5510; // +0..5
+const TXT_JASON_LUCIA_NAME: u32 = 0xBEBE_5520;
+const TXT_JASON_LUCIA_PREVIEW: u32 = 0xBEBE_5521;
 
 // Verified stock `CONTACT_*` avatars in `ttdb_ui.ttpf` (`mm3_64` seed=0):
 const TEX_CONTACT_RAUL: u64 = 0x3FC3_CFB1_629F_4537;
@@ -175,6 +180,7 @@ const TEX_CONTACT_DREQUAN: u64 = 0x4D3B_B9A7_594A_DA64;
 const TEX_CONTACT_BRIAN: u64 = 0x52C5_8681_45F2_89AF;
 const TEX_CONTACT_DEFAULT: u64 = 0x5463_2661_C874_78B8;
 const TEX_CONTACT_JASON_AVATAR: u64 = 0x5D6B_EE33_AE68_1F21;
+const TEX_CONTACT_LUCIA_AVATAR: u64 = 0x36EE_9397_EF89_C669;
 
 // Verified Leonida story male pickup coordinates (`common.rpf@132000`):
 const POS_RAULS_HOUSEBOAT: Vec3 = Vec3::new(1304.50, -59.50, 2.40);
@@ -384,6 +390,31 @@ const RAW_PESTER_JASON_MSG: &CStr = c"Hey! Saw we matched on Pester — let's li
 const RAW_PESTER_RESP_AGAIN: &CStr = c"Still down to hang out?";
 const PESTER_CHAT_OFFSET: i32 = 1000;
 const STORY_MALE_CHAT_OFFSET: i32 = 2000;
+const JASON_LUCIA_CHAT_IDX: i32 = 3000;
+
+const RAW_LUCIA_NAME: &CStr = c"Lucia";
+const RAW_LUCIA_PREVIEW: &CStr = c"Where you at babe? Come spend some time with me ;)";
+const RAW_LUCIA_OPENING: &CStr = c"Hey babe ;) Done running around Leonida yet? Text me whenever you want me all to yourself.";
+const RAW_LUCIA_RESP: &CStr = c"Get over here, Lucia ;)";
+const RAW_LUCIA_JASON_MSG: &CStr = c"Drop what you're doing — want to spend some alone time together?";
+const RAW_LUCIA_REPLY_CRIB: &CStr = c"Say less babe ;) Heading straight over to you right now!";
+const RAW_LUCIA_REPLY_SPOT: &CStr = c"Come scoop me outside The Rusty Anchor — I'll be waiting ;)";
+
+fn jason_lucia_companion_spec() -> crate::bootycall::CompanionSpec {
+    crate::bootycall::CompanionSpec {
+        display_name: "Lucia",
+        model_key: LUCIA_MODEL_KEY,
+        outfit_id: None,
+        prompt_name_hash: TXT_JASON_LUCIA_NAME,
+        pickup_pos: POS_RUSTY_ANCHOR,
+        pickup_area_name: "The Rusty Anchor in Key Lento",
+        requires_pipework: false,
+        is_mandy_bootycall: false,
+        rate_usd: 0,
+        nude_profile: FemaleNudeProfile::lucia_default(),
+        male_nude_profile: None,
+    }
+}
 
 struct ActivePartnerInfo {
     display_name: &'static str,
@@ -399,6 +430,20 @@ struct ActivePartnerInfo {
 }
 
 fn active_partner_info(slot_idx: i32) -> Option<ActivePartnerInfo> {
+    if slot_idx == JASON_LUCIA_CHAT_IDX {
+        return Some(ActivePartnerInfo {
+            display_name: "Lucia",
+            name_label_hash: TXT_JASON_LUCIA_NAME,
+            portrait_tex_id: TEX_CONTACT_LUCIA_AVATAR,
+            chat_opening_cstr: RAW_LUCIA_OPENING,
+            chat_resp_cstr: RAW_LUCIA_RESP,
+            chat_jason_cstr: RAW_LUCIA_JASON_MSG,
+            chat_reply_crib_cstr: RAW_LUCIA_REPLY_CRIB,
+            chat_reply_spot_cstr: RAW_LUCIA_REPLY_SPOT,
+            chat_resp_again_cstr: RAW_RESP_INVITE_AGAIN,
+            companion_spec: jason_lucia_companion_spec(),
+        });
+    }
     if slot_idx >= STORY_MALE_CHAT_OFFSET && ((slot_idx - STORY_MALE_CHAT_OFFSET) as usize) < STORY_MALE_COUNT {
         let idx = (slot_idx - STORY_MALE_CHAT_OFFSET) as usize;
         let sm = &STORY_MALE_CONTACTS[idx];
@@ -498,6 +543,7 @@ impl ChatState {
 // --- Runtime state ---
 static BOOTYCALL_ENABLED: AtomicBool = AtomicBool::new(true);
 static UNLOCKED_CACHED: AtomicBool = AtomicBool::new(false);
+static JASON_FREEROAM_UNLOCKED: AtomicBool = AtomicBool::new(false);
 static LUCIA_UNLOCKED_CACHED: AtomicBool = AtomicBool::new(false);
 static LAST_PIPEWORK_DONE: AtomicBool = AtomicBool::new(false);
 static LAST_UNLOCK_POLL_MS: AtomicU64 = AtomicU64::new(0);
@@ -554,6 +600,8 @@ pub fn set_enabled(on: bool) {
     if !on {
         MANDY_CHAT_OPEN.store(false, Ordering::Release);
         UNLOCKED_CACHED.store(false, Ordering::Release);
+        JASON_FREEROAM_UNLOCKED.store(false, Ordering::Release);
+        LUCIA_UNLOCKED_CACHED.store(false, Ordering::Release);
         crate::bootycall::request_abort();
     }
 }
@@ -581,7 +629,9 @@ pub fn take_companion_invite_accepted() -> Option<crate::bootycall::CompanionSpe
 #[inline]
 fn is_escort_chat_active() -> bool {
     let idx = ACTIVE_ESCORT_IDX.load(Ordering::Acquire);
-    if idx >= STORY_MALE_CHAT_OFFSET {
+    if idx == JASON_LUCIA_CHAT_IDX {
+        should_expose_jason_lucia()
+    } else if idx >= STORY_MALE_CHAT_OFFSET {
         ((idx - STORY_MALE_CHAT_OFFSET) as usize) < STORY_MALE_COUNT && should_expose_lucia_contacts()
     } else if idx >= PESTER_CHAT_OFFSET {
         ((idx - PESTER_CHAT_OFFSET) as usize) < crate::pester::active_profiles().len()
@@ -773,6 +823,57 @@ fn open_story_male_chat(story_idx: usize, from_contacts: bool) {
     }
 }
 
+/// Opens a live native WhatUp! chatroom for Jason texting Lucia (free-roam, anti-clone live adoption!).
+fn open_jason_lucia_chat(from_contacts: bool) {
+    let near_crib = local_player_ped()
+        .and_then(crate::rva::entity_world_pos)
+        .is_some_and(|pos| crate::bootycall::select_spawn_mode_live(pos) == crate::bootycall::SpawnMode::WalkUpAtJasonsCrib);
+    let reply_cstr = if near_crib { RAW_LUCIA_REPLY_CRIB } else { RAW_LUCIA_REPLY_SPOT };
+
+    bbc_mods::pause_entries::set_label(TXT_ESCORT_OPENING, Some(RAW_LUCIA_OPENING));
+    bbc_mods::pause_entries::set_label(TXT_ESCORT_RESP, Some(RAW_LUCIA_RESP));
+    bbc_mods::pause_entries::set_label(TXT_ESCORT_JASON_MSG, Some(RAW_LUCIA_JASON_MSG));
+    bbc_mods::pause_entries::set_label(TXT_ESCORT_REPLY, Some(reply_cstr));
+    bbc_mods::pause_entries::set_label(TXT_ESCORT_RESP_AGAIN, Some(RAW_RESP_INVITE_AGAIN));
+
+    ACTIVE_ESCORT_IDX.store(JASON_LUCIA_CHAT_IDX, Ordering::Release);
+    CHAT_STATE.store(ChatState::ReadyToInvite as u8, Ordering::Release);
+    TYPING_DONE_AT_MS.store(0, Ordering::Release);
+    ENTERED_CHAT_FROM_CONTACTS.store(from_contacts, Ordering::Release);
+    MANDY_CHAT_OPEN.store(true, Ordering::Release);
+    LAST_FOCUSED_OBJ_ID.store(MANDY_RESP_INVITE_UID, Ordering::Release);
+
+    unsafe {
+        let root = &mut *ROOT_DATA.get();
+        root.jason_lucia_contact.new_contact_visible = 0;
+        root.jason_lucia_conv.has_unread = 0;
+        root.chat.header_label = TXT_JASON_LUCIA_NAME;
+        root.chat.icon_tex_id = TEX_CONTACT_LUCIA_AVATAR;
+        root.chat.group_member_count = 0;
+        root.chat.conversation_view_is_typing = 0;
+        root.chat.accept_prompt_label = TXT_PROMPT_SEND;
+        root.chat.accept_prompt_visibility = 1;
+        root.chat.back_prompt_label = TXT_PROMPT_BACK;
+        root.chat.enable_inputs = 1;
+        for m in root.msgs.iter_mut() {
+            m.sender_name = TXT_JASON_LUCIA_NAME;
+            m.sender_tex_id = TEX_CONTACT_LUCIA_AVATAR;
+        }
+    }
+    sync_chat_header_props(false, true);
+    if from_contacts {
+        let ok = request_cellphone_transition(TRANS_TO_APP_TEXT_MESSENGER);
+        PENDING_TRANSITION_AT_MS.store(crate::now_ms().saturating_add(160), Ordering::Release);
+        PENDING_TRANSITION_HASH.store(TRANS_TO_TEXT_MESSENGER_CHATROOM, Ordering::Release);
+        tracing::info!(
+            "intimacy/phone: Jason selected Lucia in Contacts -> transitioning to WhatUp! chatroom (step1_ok={ok})"
+        );
+    } else {
+        let ok = request_cellphone_transition(TRANS_TO_TEXT_MESSENGER_CHATROOM);
+        tracing::info!("intimacy/phone: Jason selected Lucia in WhatUp! -> opening native chatroom (ok={ok})");
+    }
+}
+
 /// Called after a safehouse hangout scene with a Fappages escort finishes cleanly.
 pub fn on_escort_hangout_completed() {
     play_text_alert_sound();
@@ -839,6 +940,11 @@ fn should_expose_mandy() -> bool {
 }
 
 #[inline]
+fn should_expose_jason_lucia() -> bool {
+    enabled() && crate::is_enabled() && JASON_FREEROAM_UNLOCKED.load(Ordering::Acquire)
+}
+
+#[inline]
 fn should_expose_lucia_contacts() -> bool {
     enabled() && crate::is_enabled() && LUCIA_UNLOCKED_CACHED.load(Ordering::Acquire)
 }
@@ -861,6 +967,8 @@ pub fn register_labels() {
         bbc_mods::pause_entries::set_label(TXT_STORY_MALE_NAME_BASE + i as u32, Some(sm.display_name_cstr));
         bbc_mods::pause_entries::set_label(TXT_STORY_MALE_PREVIEW_BASE + i as u32, Some(sm.preview_cstr));
     }
+    bbc_mods::pause_entries::set_label(TXT_JASON_LUCIA_NAME, Some(RAW_LUCIA_NAME));
+    bbc_mods::pause_entries::set_label(TXT_JASON_LUCIA_PREVIEW, Some(RAW_LUCIA_PREVIEW));
 }
 
 // =================================================================================================
@@ -1375,13 +1483,15 @@ struct MandyRootData {
     resp0: MandyRespData,
     story_contacts: [MandyContactData; STORY_MALE_COUNT],
     story_convs: [MandyConvData; STORY_MALE_COUNT],
+    jason_lucia_contact: MandyContactData,
+    jason_lucia_conv: MandyConvData,
 }
 
 #[repr(C, packed)]
 struct MandyRootBlob {
     blob_flags: u8,
     member_count: u16,
-    rel_offsets: [u16; 24],
+    rel_offsets: [u16; 26],
     m_contact: ParMemberStructData,
     m_conv: ParMemberStructData,
     m_chat: ParMemberStructData,
@@ -1396,6 +1506,8 @@ struct MandyRootBlob {
     m_resp0: ParMemberStructData,
     m_story_contacts: [ParMemberStructData; STORY_MALE_COUNT],
     m_story_convs: [ParMemberStructData; STORY_MALE_COUNT],
+    m_jason_lucia_contact: ParMemberStructData,
+    m_jason_lucia_conv: ParMemberStructData,
 }
 
 impl MandyRootBlob {
@@ -1405,7 +1517,7 @@ impl MandyRootBlob {
         let ps_sz = core::mem::size_of::<ParMemberStructData>();
         Self {
             blob_flags: 0,
-            member_count: 24,
+            member_count: 26,
             rel_offsets: [
                 core::mem::offset_of!(Self, m_contact) as u16,
                 core::mem::offset_of!(Self, m_conv) as u16,
@@ -1431,6 +1543,8 @@ impl MandyRootBlob {
                 (sv_base + 3 * ps_sz) as u16,
                 (sv_base + 4 * ps_sz) as u16,
                 (sv_base + 5 * ps_sz) as u16,
+                core::mem::offset_of!(Self, m_jason_lucia_contact) as u16,
+                core::mem::offset_of!(Self, m_jason_lucia_conv) as u16,
             ],
             m_contact: ParMemberStructData::new_embedded(HASH_FIELD_CONTACT),
             m_conv: ParMemberStructData::new_embedded(HASH_FIELD_CONV),
@@ -1460,6 +1574,8 @@ impl MandyRootBlob {
                 ParMemberStructData::new_embedded(HASH_FIELD_STORY_CONVS[4]),
                 ParMemberStructData::new_embedded(HASH_FIELD_STORY_CONVS[5]),
             ],
+            m_jason_lucia_contact: ParMemberStructData::new_embedded(HASH_FIELD_JASON_LUCIA_CONTACT),
+            m_jason_lucia_conv: ParMemberStructData::new_embedded(HASH_FIELD_JASON_LUCIA_CONV),
         }
     }
 }
@@ -1611,6 +1727,25 @@ static ROOT_DATA: SyncCell<MandyRootData> = SyncCell::new(MandyRootData {
     },
     story_contacts: init_story_contacts(),
     story_convs: init_story_convs(),
+    jason_lucia_contact: MandyContactData {
+        object_id: JASON_LUCIA_OBJ_ID,
+        contact_name_label: TXT_JASON_LUCIA_NAME,
+        contact_icon_tex_id: TEX_CONTACT_LUCIA_AVATAR,
+        new_contact_visible: 1,
+        _pad: [0; 7],
+    },
+    jason_lucia_conv: MandyConvData {
+        object_id: JASON_LUCIA_OBJ_ID,
+        header_label: TXT_JASON_LUCIA_NAME,
+        body_label: TXT_JASON_LUCIA_PREVIEW,
+        _pad0: 0,
+        icon_tex_id: TEX_CONTACT_LUCIA_AVATAR,
+        header_raw_text: RAW_LUCIA_NAME.as_ptr(),
+        body_raw_text: RAW_LUCIA_PREVIEW.as_ptr(),
+        has_unread: 1,
+        show_app_icon: 0,
+        _pad1: [0; 6],
+    },
 });
 
 static CONTACT_BLOB: SyncCell<MandyContactBlob> = SyncCell::new(MandyContactBlob::new());
@@ -1714,7 +1849,7 @@ static CHAT_STATIC: SyncCell<ParStructureStaticData<9>> = SyncCell::new(ParStruc
     ],
 });
 
-static ROOT_STATIC: SyncCell<ParStructureStaticData<24>> = SyncCell::new(ParStructureStaticData {
+static ROOT_STATIC: SyncCell<ParStructureStaticData<26>> = SyncCell::new(ParStructureStaticData {
     par_struct: 0,
     blob_ptr: 0,
     struct_name_hash: HASH_ROOT_MANDY,
@@ -1745,6 +1880,8 @@ static ROOT_STATIC: SyncCell<ParStructureStaticData<24>> = SyncCell::new(ParStru
         (core::mem::offset_of!(MandyRootData, story_convs) + 3 * core::mem::size_of::<MandyConvData>()) as u32,
         (core::mem::offset_of!(MandyRootData, story_convs) + 4 * core::mem::size_of::<MandyConvData>()) as u32,
         (core::mem::offset_of!(MandyRootData, story_convs) + 5 * core::mem::size_of::<MandyConvData>()) as u32,
+        core::mem::offset_of!(MandyRootData, jason_lucia_contact) as u32,
+        core::mem::offset_of!(MandyRootData, jason_lucia_conv) as u32,
     ],
 });
 
@@ -1857,7 +1994,7 @@ unsafe fn bind_and_register_node(
     true
 }
 
-/// Registers our native Mandy DataModel roots once on the Xbox title's UI thread.
+/// Registers our native Mandy DataModel roots once on the game's UI thread.
 fn ensure_registered_ui_thread() -> bool {
     if REGISTERED.load(Ordering::Acquire) {
         return true;
@@ -1975,6 +2112,14 @@ fn ensure_registered_ui_thread() -> bool {
                 conv_ps as u64,
             );
         }
+        core::ptr::write_unaligned(
+            core::ptr::addr_of_mut!((*rb).m_jason_lucia_contact.structure_ptr),
+            contact_ps as u64,
+        );
+        core::ptr::write_unaligned(
+            core::ptr::addr_of_mut!((*rb).m_jason_lucia_conv.structure_ptr),
+            conv_ps as u64,
+        );
 
         let Some(root_ps) = register_par_structure(b, ROOT_STATIC.get(), rb as *mut u8, rw_attr_ptr) else {
             REGISTERING.store(false, Ordering::Release);
@@ -2442,7 +2587,7 @@ pub unsafe extern "win64" fn hook_ui_item_creator_full_refresh(
         return call_orig();
     }
 
-    let exposed = should_expose_mandy();
+    let exposed = should_expose_mandy() || should_expose_jason_lucia() || should_expose_lucia_contacts();
     let is_target_phone_root = root_hash == HASH_UI_CONTACTS_APP || root_hash == HASH_UI_TEXT_MESSENGER_APP;
     if (is_target_phone_root || is_cellphone_active())
         && LOGGED_PHONE_REFRESHES.load(Ordering::Relaxed) < 60
@@ -2511,12 +2656,13 @@ pub unsafe extern "win64" fn hook_ui_item_creator_full_refresh(
     }
 
     let expose_mandy = should_expose_mandy();
+    let expose_jason_lucia = should_expose_jason_lucia();
     let expose_lucia = should_expose_lucia_contacts();
-    if (!expose_mandy && !expose_lucia) || !ensure_registered_ui_thread() {
+    if (!expose_mandy && !expose_jason_lucia && !expose_lucia) || !ensure_registered_ui_thread() {
         return ret;
     }
 
-    // Append Mandy (Jason) or 6 Story Males (Lucia) at the end of `UiContactsApp._contactsDataList`
+    // Append Lucia + Mandy (Jason) or 6 Story Males (Lucia) at the end of `UiContactsApp._contactsDataList`
     if root_hash == HASH_UI_CONTACTS_APP && prop_hash == HASH_CONTACTS_DATA_LIST {
         let sw = get_ui_datamodel_mgr(b).and_then(|m| find_root_in_swisstable_readonly(m, HASH_ROOT_MANDY));
         if let Some(container) = unsafe { query_target_container(b, target_ui_obj) } {
@@ -2535,20 +2681,27 @@ pub unsafe extern "win64" fn hook_ui_item_creator_full_refresh(
                         );
                     }
                 } else {
-                    insert_native_ui_item(b, creator, container, HASH_FIELD_CONTACT, 0, count_before);
+                    let mut idx = count_before;
+                    if expose_jason_lucia {
+                        insert_native_ui_item(b, creator, container, HASH_FIELD_JASON_LUCIA_CONTACT, 0, idx);
+                        idx += 1;
+                    }
+                    if expose_mandy {
+                        insert_native_ui_item(b, creator, container, HASH_FIELD_CONTACT, 0, idx);
+                    }
                 }
             }
             IN_REFRESH_HOOK.with(|c| c.set(false));
             let count_after = unsafe { rd::<u32>(container + 0x16C).unwrap_or(0) };
             tracing::info!(
                 "intimacy/phone: injected {} into native Contacts list (count {count_before} -> {count_after}, swiss={sw:?})",
-                if expose_lucia { "6 Lucia story males" } else { "Mandy" }
+                if expose_lucia { "6 Lucia story males" } else if expose_mandy { "Lucia + Mandy" } else { "Lucia" }
             );
         } else {
             tracing::warn!("intimacy/phone: Contacts OnFullRefresh matched, but query_target_container returned None");
         }
     }
-    // Append Mandy (Jason) or 6 Story Males (Lucia) at the end of `UiTextMessengerApp._conversationsDataList`
+    // Append Lucia + Mandy (Jason) or 6 Story Males (Lucia) at the end of `UiTextMessengerApp._conversationsDataList`
     else if root_hash == HASH_UI_TEXT_MESSENGER_APP && prop_hash == HASH_CONVERSATIONS_DATA_LIST {
         let sw = get_ui_datamodel_mgr(b).and_then(|m| find_root_in_swisstable_readonly(m, HASH_ROOT_MANDY));
         if let Some(container) = unsafe { query_target_container(b, target_ui_obj) } {
@@ -2567,14 +2720,21 @@ pub unsafe extern "win64" fn hook_ui_item_creator_full_refresh(
                         );
                     }
                 } else {
-                    insert_native_ui_item(b, creator, container, HASH_FIELD_CONV, 0, count_before);
+                    let mut idx = count_before;
+                    if expose_jason_lucia {
+                        insert_native_ui_item(b, creator, container, HASH_FIELD_JASON_LUCIA_CONV, 0, idx);
+                        idx += 1;
+                    }
+                    if expose_mandy {
+                        insert_native_ui_item(b, creator, container, HASH_FIELD_CONV, 0, idx);
+                    }
                 }
             }
             IN_REFRESH_HOOK.with(|c| c.set(false));
             let count_after = unsafe { rd::<u32>(container + 0x16C).unwrap_or(0) };
             tracing::info!(
                 "intimacy/phone: injected {} into native WhatUp! conversation list (count {count_before} -> {count_after}, swiss={sw:?})",
-                if expose_lucia { "6 Lucia story males" } else { "Mandy" }
+                if expose_lucia { "6 Lucia story males" } else if expose_mandy { "Lucia + Mandy" } else { "Lucia" }
             );
         } else {
             tracing::warn!("intimacy/phone: WhatUp! OnFullRefresh matched, but query_target_container returned None");
@@ -2683,6 +2843,7 @@ fn is_exit_event(event_hash: u32) -> bool {
 enum PhoneEventAction {
     PassThrough,
     OpenMandyChat,
+    OpenJasonLuciaChat,
     OpenStoryMaleChat(usize),
     SendMandyInvite,
     ExitMandyChatPassThrough,
@@ -2690,7 +2851,7 @@ enum PhoneEventAction {
 
 #[inline]
 fn is_custom_contact_obj_id(obj_id: u32) -> bool {
-    obj_id == MANDY_OBJ_ID || story_male_index_from_obj_id(obj_id).is_some()
+    obj_id == MANDY_OBJ_ID || obj_id == JASON_LUCIA_OBJ_ID || story_male_index_from_obj_id(obj_id).is_some()
 }
 
 fn classify_cellphone_event(
@@ -2738,6 +2899,9 @@ fn classify_cellphone_event(
             if target == MANDY_OBJ_ID {
                 return (PhoneEventAction::OpenMandyChat, None);
             }
+            if target == JASON_LUCIA_OBJ_ID {
+                return (PhoneEventAction::OpenJasonLuciaChat, None);
+            }
             if let Some(idx) = story_male_index_from_obj_id(target) {
                 return (PhoneEventAction::OpenStoryMaleChat(idx), None);
             }
@@ -2759,6 +2923,9 @@ fn classify_cellphone_event(
         if !mandy_chat_open {
             if target == MANDY_OBJ_ID {
                 return (PhoneEventAction::OpenMandyChat, None);
+            }
+            if target == JASON_LUCIA_OBJ_ID {
+                return (PhoneEventAction::OpenJasonLuciaChat, None);
             }
             if let Some(idx) = story_male_index_from_obj_id(target) {
                 return (PhoneEventAction::OpenStoryMaleChat(idx), None);
@@ -2808,8 +2975,10 @@ pub unsafe extern "win64" fn hook_ui_script_event_push(
     }
 
     let last_focused = LAST_FOCUSED_OBJ_ID.load(Ordering::Acquire);
-    let exposed_for_chat =
-        should_expose_mandy() || should_expose_lucia_contacts() || (chat_open && is_escort_chat_active());
+    let exposed_for_chat = should_expose_mandy()
+        || should_expose_jason_lucia()
+        || should_expose_lucia_contacts()
+        || (chat_open && is_escort_chat_active());
     let (action, new_focus) = classify_cellphone_event(
         ev.event_hash,
         ev.hash_param,
@@ -2822,7 +2991,7 @@ pub unsafe extern "win64" fn hook_ui_script_event_push(
     }
 
     let logged = LOGGED_PHONE_EVENTS.load(Ordering::Relaxed);
-    if logged < 60 && (should_expose_mandy() || should_expose_lucia_contacts()) {
+    if logged < 60 && (should_expose_mandy() || should_expose_jason_lucia() || should_expose_lucia_contacts()) {
         LOGGED_PHONE_EVENTS.fetch_add(1, Ordering::Relaxed);
         tracing::info!(
             "intimacy/phone: CELLPHONE event ch={channel_hash:#010x} ev={:#010x} int={} hash={:#010x} ctx={:#010x} focus={last_focused:#010x} chat_open={chat_open} -> {action:?}",
@@ -2888,6 +3057,12 @@ pub unsafe extern "win64" fn hook_ui_script_event_push(
             }
             IN_EVENT_HOOK.with(|c| c.set(false));
         }
+        PhoneEventAction::OpenJasonLuciaChat => {
+            IN_EVENT_HOOK.with(|c| c.set(true));
+            let from_contacts = IN_CONTACTS_SCREEN.load(Ordering::Acquire);
+            open_jason_lucia_chat(from_contacts);
+            IN_EVENT_HOOK.with(|c| c.set(false));
+        }
         PhoneEventAction::OpenStoryMaleChat(idx) => {
             IN_EVENT_HOOK.with(|c| c.set(true));
             let from_contacts = IN_CONTACTS_SCREEN.load(Ordering::Acquire);
@@ -2941,22 +3116,25 @@ pub fn tick() {
             let lucia_active = is_lucia_ped(ped);
             let on_mission = is_on_mission();
             let unlocked = pipework_done && jason_active && !on_mission;
+            let jason_freeroam = jason_active && !on_mission;
             let lucia_unlocked = lucia_active && !on_mission;
             let prev = UNLOCKED_CACHED.swap(unlocked, Ordering::AcqRel);
+            let prev_jf = JASON_FREEROAM_UNLOCKED.swap(jason_freeroam, Ordering::AcqRel);
             let prev_lucia = LUCIA_UNLOCKED_CACHED.swap(lucia_unlocked, Ordering::AcqRel);
-            let gate_sig = ((pipework_done as u64) << 5)
-                | ((jason_active as u64) << 4)
-                | ((lucia_active as u64) << 3)
-                | ((on_mission as u64) << 2)
-                | ((unlocked as u64) << 1)
+            let gate_sig = ((pipework_done as u64) << 6)
+                | ((jason_active as u64) << 5)
+                | ((lucia_active as u64) << 4)
+                | ((on_mission as u64) << 3)
+                | ((unlocked as u64) << 2)
+                | ((jason_freeroam as u64) << 1)
                 | (lucia_unlocked as u64);
             if LAST_GATE_SIG.swap(gate_sig, Ordering::AcqRel) != gate_sig {
                 tracing::info!(
-                    "intimacy/phone: gate state -> jason_unlocked={unlocked} lucia_unlocked={lucia_unlocked} (pipework_done={pipework_done}, jason={jason_active}, lucia={lucia_active}, on_mission={on_mission})"
+                    "intimacy/phone: gate state -> jason_mandy={unlocked} jason_lucia={jason_freeroam} lucia_contacts={lucia_unlocked} (pipework_done={pipework_done}, jason={jason_active}, lucia={lucia_active}, on_mission={on_mission})"
                 );
             }
-            if prev != unlocked || prev_lucia != lucia_unlocked {
-                if (!unlocked && prev) || (!lucia_unlocked && prev_lucia) {
+            if prev != unlocked || prev_jf != jason_freeroam || prev_lucia != lucia_unlocked {
+                if (!unlocked && prev && !jason_freeroam) || (!jason_freeroam && prev_jf) || (!lucia_unlocked && prev_lucia) {
                     MANDY_CHAT_OPEN.store(false, Ordering::Release);
                     if ACTIVE_ESCORT_IDX.swap(-1, Ordering::AcqRel) >= 0 {
                         restore_mandy_chat_identity();
@@ -2997,8 +3175,9 @@ pub fn tick() {
         } else {
             // World teardown / save load: immediately gate contacts off and drop pending UI actions.
             let was_j = UNLOCKED_CACHED.swap(false, Ordering::AcqRel);
+            let was_jf = JASON_FREEROAM_UNLOCKED.swap(false, Ordering::AcqRel);
             let was_l = LUCIA_UNLOCKED_CACHED.swap(false, Ordering::AcqRel);
-            if was_j || was_l {
+            if was_j || was_jf || was_l {
                 tracing::info!("intimacy/phone: player ped absent -> gated contacts off during world load");
             }
             MANDY_CHAT_OPEN.store(false, Ordering::Release);
@@ -3288,5 +3467,18 @@ mod tests {
                 (PhoneEventAction::OpenStoryMaleChat(i), None)
             );
         }
+        // 12. Jason's Lucia contact routes cleanly to OpenJasonLuciaChat
+        assert_eq!(
+            classify_cellphone_event(EV_TYPE_ITEM_FOCUSED, JASON_LUCIA_OBJ_ID, 0, false, true),
+            (PhoneEventAction::PassThrough, Some(JASON_LUCIA_OBJ_ID))
+        );
+        assert_eq!(
+            classify_cellphone_event(EV_TYPE_ITEM_SELECTED, JASON_LUCIA_OBJ_ID, JASON_LUCIA_OBJ_ID, false, true),
+            (PhoneEventAction::OpenJasonLuciaChat, None)
+        );
+        assert_eq!(
+            classify_cellphone_event(EV_TYPE_HOTKEY, EV_ACCEPT_CI, JASON_LUCIA_OBJ_ID, false, true),
+            (PhoneEventAction::OpenJasonLuciaChat, None)
+        );
     }
 }

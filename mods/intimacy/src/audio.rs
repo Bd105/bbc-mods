@@ -1,4 +1,4 @@
-//! native in-game 3D ped vocalization / sexual moan & breathing scheduler.
+//! Native in-game 3D ped vocalization / sexual moan & breathing scheduler.
 //!
 //! Uses the game's real `audSpeechAudioEntity` playback pipeline verified in `game_scarlett_master.exe` (1.0.2.1):
 //! - `audSpeechInitParams::ctor` (`0x1407D1E30`, max touched offset `+0x1CC`, 16-byte aligned)
@@ -57,6 +57,16 @@ pub const CTX_KISS: u32 = partial_joaat("kiss"); // 0xB792_0F83 (final 0x7C11_0F
 pub const CTX_LAUGH_INTIMATE: u32 = partial_joaat("laugh_intimate"); // 0xBFAF_2EE6 (final 0x3EC0_0302)
 pub const CTX_SIGH_LOW: u32 = partial_joaat("sigh_low"); // 0xA253_938A (final 0x0DD6_31DF)
 pub const CTX_SIGH_HIGH: u32 = partial_joaat("sigh_high"); // 0xCFAB_0C82 (final 0xB588_D0FC)
+
+/// Verified native in-game ambient speech partial context hashes from `audio.rpf` `Schema 18` voice tables:
+/// - `GREET_FRIENDLY` (554 voices): warm greeting / flirty acceptance
+/// - `GET_LOST` (162 voices): direct dismissal / rejection
+/// - `GENERIC_CURSE_HIGH` (561 voices): harsh rejection / insult
+/// - `GENERIC_SHOCKED` (611 voices): surprised pushback
+pub const CTX_GREET_FRIENDLY: u32 = partial_joaat("greet_friendly"); // 0x9123_729A
+pub const CTX_GET_LOST: u32 = partial_joaat("get_lost"); // 0xD9AC_CC72
+pub const CTX_GENERIC_CURSE_HIGH: u32 = partial_joaat("generic_curse_high"); // 0xD24F_F087
+pub const CTX_GENERIC_SHOCKED: u32 = partial_joaat("generic_shocked"); // 0x080A_D4ED
 
 /// Verified VOFX voice-bank hashes (`audio.rpf` `DAT18` SPC table `blob[14]`):
 /// Regular dialogue voices (`lucia = 0x2FE5_AF54`, `jason = 0x257E_5BAC`) do NOT contain VOFX;
@@ -845,6 +855,62 @@ unsafe fn play_ped_vocalization(
     }
 }
 
+struct OneShotSpeechReq {
+    ped: usize,
+    contexts: [u32; 3],
+    count: usize,
+}
+
+static ONE_SHOT_QUEUE: Mutex<Vec<OneShotSpeechReq>> = Mutex::new(Vec::new());
+static ONE_SHOT_HANDLE: Mutex<SpeechHandle> = Mutex::new(SpeechHandle([0, 0]));
+
+/// Queues a native one-shot ambient speech line on `ped` (using `ped`'s own native in-game voice,
+/// `voice_hash = 0`), trying each verified `Schema 18` partial context hash in `contexts` in order
+/// on the main thread (`tick_on_main_thread`).
+pub fn request_ambient_speech(ped: usize, contexts: &[u32]) {
+    if ped == 0 || contexts.is_empty() || !AUDIO_ENABLED.load(Ordering::Relaxed) {
+        return;
+    }
+    let mut arr = [0u32; 3];
+    let n = contexts.len().min(3);
+    arr[..n].copy_from_slice(&contexts[..n]);
+    if let Ok(mut q) = ONE_SHOT_QUEUE.lock() {
+        if q.len() >= 8 {
+            q.remove(0);
+        }
+        q.push(OneShotSpeechReq { ped, contexts: arr, count: n });
+    }
+}
+
+fn drain_one_shot_speech_on_main_thread(b: usize) {
+    let req = {
+        let Ok(mut q) = ONE_SHOT_QUEUE.try_lock() else { return };
+        if q.is_empty() {
+            return;
+        }
+        q.remove(0)
+    };
+    if !is_ped_live(req.ped) {
+        return;
+    }
+    let Ok(mut h) = ONE_SHOT_HANDLE.try_lock() else { return };
+    for &ctx in &req.contexts[..req.count] {
+        let rc = unsafe { play_ped_vocalization(b, req.ped, ctx, 0, INVALID_SLOT_HANDLE, &mut h) };
+        if is_play_speech_ok(rc) {
+            tracing::info!(
+                "intimacy[audio]: one-shot ambient PlayPedSpeech ok (ped={:#x}, ctx={ctx:#010x}, rc={rc:#x})",
+                req.ped
+            );
+            return;
+        }
+    }
+    tracing::debug!(
+        "intimacy[audio]: one-shot ambient PlayPedSpeech had no bank hit for ped={:#x} (tried {} contexts)",
+        req.ped,
+        req.count
+    );
+}
+
 /// Runs once per frame on the main/script thread (`mandy_sink::hook_scr_update_all`).
 /// Drains pending stops immediately and triggers rhythm-paced native vocalizations for both actors.
 pub fn tick_on_main_thread(now_ms: u64) {
@@ -852,6 +918,7 @@ pub fn tick_on_main_thread(now_ms: u64) {
     if b == 0 || !speech_api_verified() {
         return;
     }
+    drain_one_shot_speech_on_main_thread(b);
     let Ok(mut s) = STATE.try_lock() else {
         return;
     };

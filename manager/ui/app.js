@@ -521,7 +521,7 @@ function renderMods() {
       if (s.key === "intimacy.enabled" && to === true && needsPesterPatch()) {
         const applyNow = await confirmBox(
           "Apply Pester & Fappages UI Art Patch?",
-          "VISF is now ON, but the Pester & Fappages UI Art Patch isn't applied yet. Without it, Pester shows stock placeholder cards & icons instead of the 20 AI portraits and custom Pester/Fappages phone icons.\n\nApply it now (~0.4 seconds, backs up ttdb_ui.ttpf.bbc-orig automatically)?",
+          "VISF is now ON, but the Pester & Fappages UI Art Patch isn't applied yet. Without it, Pester shows stock placeholder cards & icons instead of the 50 AI portraits and custom Pester/Fappages phone icons.\n\nApply it now (~0.5 seconds, backs up ttdb_ui.ttpf.bbc-orig automatically)?",
           "Apply Now",
           "Later"
         );
@@ -615,7 +615,7 @@ function renderMods() {
     warn.append(el(
       "div",
       "patch-path",
-      "Mandy Body & Pester UI Art: VISF automatically equips Mandy's skin-tone-matched vagina & nipples at runtime — click the 1-click patchers below for Pester's 20 AI portraits + custom Pester/Fappages phone icons and Mandy's matching chest areolas."
+      "Mandy Body & Pester UI Art: VISF automatically equips Mandy's skin-tone-matched vagina & nipples at runtime — click the 1-click patchers below for Pester's 50 AI portraits + custom Pester/Fappages phone icons and Mandy's matching chest areolas."
     ));
     d.append(warn);
 
@@ -625,9 +625,9 @@ function renderMods() {
     d.append(pTitle);
     const pCard = el("div", "patch-card " + (pp.state === "patched" ? "ok" : pp.state === "stock" ? "warn" : pp.state === "unknown" ? "bad" : ""));
     const pStatusText = pp.state === "patched"
-      ? "Patched — 20 Pester AI profile portraits + custom Pester (flame) & Fappages (\"FP\") phone icons installed."
+      ? "Patched — 50 Pester AI profile portraits + custom Pester (flame) & Fappages (\"FP\") phone icons installed."
       : pp.state === "stock"
-        ? "Not patched — stock game has placeholder icons/cards. Click Apply below (takes ~0.4s, backs up original automatically)."
+        ? "Not patched — stock game has placeholder icons/cards. Click Apply below (takes ~0.5s, backs up original automatically)."
         : pp.detail || "Pick your the Xbox title game folder to patch Pester portraits & custom phone app icons.";
     pCard.append(el("div", "patch-status", pStatusText));
     if (pp.game_dir) {
@@ -643,7 +643,7 @@ function renderMods() {
       pActions.append(pApplyBtn);
       zones[1].push({
         el: pApplyBtn,
-        help: "Backs up data\\ttdb\\ui\\ttdb_ui.ttpf (.bbc-orig) and patches ONLY 22 unused slots with 20 Pester AI portraits + custom Pester & Fappages phone icons.",
+        help: "Backs up data\\ttdb\\ui\\ttdb_ui.ttpf (.bbc-orig) and patches ONLY 52 unused slots with 50 Pester AI portraits + custom Pester & Fappages phone icons.",
         act: () => applyPesterPatch(false),
         disabled: pApplyBtn.disabled,
       });
@@ -1477,7 +1477,7 @@ async function applyPesterPatch(skipConfirm) {
   if (skipConfirm !== true) {
     const ok = await confirmBox(
       "Apply Pester & Fappages UI Art Patch?",
-      "Backs up data\\ttdb\\ui\\ttdb_ui.ttpf to ttdb_ui.ttpf.bbc-orig and patches ONLY 22 unused slots with 20 AI Pester portraits plus custom Pester (flame) and Fappages (\"FP\") phone app icons (takes ~0.4 seconds). All stock UI and HUD textures stay untouched.",
+      "Backs up data\\ttdb\\ui\\ttdb_ui.ttpf to ttdb_ui.ttpf.bbc-orig and patches ONLY 52 unused slots with 50 AI Pester portraits plus custom Pester (flame) and Fappages (\"FP\") phone app icons (takes ~0.5 seconds). All stock UI and HUD textures stay untouched.",
       "Apply Patch"
     );
     if (!ok) return false;

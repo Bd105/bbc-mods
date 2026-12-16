@@ -1,4 +1,4 @@
-//! 100% native in-game In-Game Choice Dialog (`FeedsRoot.ModalDialogFeed`, Channel 7).
+//! 100% Native in-game In-Game Choice Dialog (`FeedsRoot.ModalDialogFeed`, Channel 7).
 //!
 //! Uses the game's own `modal_dialogue_template` (`11f05000_bin.dat`):
 //! - `ModalItemCtor` (`0x14237F610`), `PostModalDialog` (`0x14225CCB0`), `DismissFeedItem` (`0x14225D290`).
@@ -31,6 +31,11 @@ pub const TXT_STREET_BODY: u32 = 0xBEBE_500B;
 pub const TXT_STREET_KEEP_OUTFIT: u32 = 0xBEBE_500C;
 pub const TXT_STREET_NAKED: u32 = 0xBEBE_500D;
 pub const TXT_STREET_DECLINE: u32 = 0xBEBE_500E;
+pub const TXT_FLIRT_TITLE: u32 = 0xBEBE_5010;
+pub const TXT_FLIRT_BODY: u32 = 0xBEBE_5011;
+pub const TXT_FLIRT_SMOOTH: u32 = 0xBEBE_5012;
+pub const TXT_FLIRT_BOLD: u32 = 0xBEBE_5013;
+pub const TXT_FLIRT_BACK: u32 = 0xBEBE_5014;
 
 // Verified `UI_EVENT_CHANNEL_FEED` (`channel == 0`) button event hashes (`0x1427E6650`, `0x1428B9857`).
 const UI_CHANNEL_FEED: u32 = 0;
@@ -50,9 +55,17 @@ pub enum KitchenChoice {
     Decline,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FlirtApproach {
+    Smooth,
+    Bold,
+    WalkAway,
+}
+
 const MODAL_KIND_CRIB: u8 = 0;
 const MODAL_KIND_MISSION: u8 = 1;
 const MODAL_KIND_STREET: u8 = 2;
+const MODAL_KIND_FLIRT: u8 = 3;
 
 static MODAL_HANDLE: AtomicU32 = AtomicU32::new(0);
 static MODAL_PENDING_OPEN: AtomicBool = AtomicBool::new(false);
@@ -89,6 +102,11 @@ pub fn register_labels() {
     bbc_mods::pause_entries::set_label(TXT_STREET_KEEP_OUTFIT, Some(c"Car Session (Keep Outfit) - $200"));
     bbc_mods::pause_entries::set_label(TXT_STREET_NAKED, Some(c"Car Session (Naked) - $350"));
     bbc_mods::pause_entries::set_label(TXT_STREET_DECLINE, Some(c"Wave Him Off"));
+    bbc_mods::pause_entries::set_label(TXT_FLIRT_TITLE, Some(c"FLIRT"));
+    bbc_mods::pause_entries::set_label(TXT_FLIRT_BODY, Some(c"She catches your eye. How do you play it?"));
+    bbc_mods::pause_entries::set_label(TXT_FLIRT_SMOOTH, Some(c"Smooth Flirt (Safer)"));
+    bbc_mods::pause_entries::set_label(TXT_FLIRT_BOLD, Some(c"Bold Invite Home (Riskier)"));
+    bbc_mods::pause_entries::set_label(TXT_FLIRT_BACK, Some(c"Walk Away"));
 }
 
 /// Maps a `UI_EVENT_CHANNEL_FEED` hash payload to a `KitchenChoice`.
@@ -188,6 +206,59 @@ pub fn open_street_escort_modal(keep_outfit_usd: u32, naked_usd: u32) {
     );
 }
 
+/// Queues opening the game's native Modal Choice Dialog for Jason's Club or Street Flirt interaction.
+pub fn open_flirt_choice_modal(is_club: bool, club_name: Option<&str>) {
+    if is_modal_open() {
+        return;
+    }
+    let title_cstr: &'static std::ffi::CStr = match (is_club, club_name) {
+        (true, Some("Jack of Hearts")) => c"JACK OF HEARTS",
+        (true, Some("Delights Cabaret")) => c"DELIGHTS CABARET",
+        (true, Some("NINE1NINE")) => c"NINE1NINE",
+        (true, Some("The Vault")) => c"THE VAULT",
+        (true, Some("Doigt d'Or")) => c"DOIGT D'OR",
+        (true, Some("Malibu Club")) => c"MALIBU CLUB",
+        (true, Some("Vice Strip Club")) => c"VICE STRIP CLUB",
+        (true, Some("Shore Club")) => c"SHORE CLUB",
+        (true, Some("The Rusty Anchor")) => c"THE RUSTY ANCHOR",
+        (true, Some("Thirty Wolf")) => c"THIRTY WOLF",
+        (true, Some("Jacob's Tavern")) => c"JACOB'S TAVERN",
+        (true, _) => c"CLUB FLIRT",
+        (false, _) => c"VICE CITY FLIRT",
+    };
+    let body_cstr: &'static std::ffi::CStr = if is_club {
+        c"She catches your eye across the club floor. How do you make your move?"
+    } else {
+        c"You catch her eye on the street. Shoot your shot:"
+    };
+    let smooth_cstr: &'static std::ffi::CStr = if is_club {
+        c"Smooth Line — Offer a Drink & Invite Her Out"
+    } else {
+        c"Smooth Compliment — Spit Game & Invite Her"
+    };
+    let bold_cstr: &'static std::ffi::CStr = if is_club {
+        c"Bold Move — Ask to Take Her Straight Home"
+    } else {
+        c"Bold Move — Invite Her Straight Back to Yours"
+    };
+    bbc_mods::pause_entries::set_label(TXT_FLIRT_TITLE, Some(title_cstr));
+    bbc_mods::pause_entries::set_label(TXT_FLIRT_BODY, Some(body_cstr));
+    bbc_mods::pause_entries::set_label(TXT_FLIRT_SMOOTH, Some(smooth_cstr));
+    bbc_mods::pause_entries::set_label(TXT_FLIRT_BOLD, Some(bold_cstr));
+    PENDING_CHOICE.store(CHOICE_NONE, Ordering::Release);
+    MODAL_FROM_MISSION.store(false, Ordering::Release);
+    MODAL_KIND.store(MODAL_KIND_FLIRT, Ordering::Release);
+    MODAL_PENDING_OPEN.store(true, Ordering::Release);
+    crate::undress::request_open_modal(
+        TXT_FLIRT_TITLE,
+        TXT_FLIRT_BODY,
+        TXT_FLIRT_SMOOTH,
+        TXT_FLIRT_BOLD,
+        TXT_FLIRT_BACK,
+    );
+    tracing::info!("intimacy: queued native in-game flirt modal choice dialog (is_club={is_club}, club={club_name:?})");
+}
+
 /// Queues opening the game's native Modal Choice Dialog for Mandy's safehouse hangout (`from_mission = false`).
 pub fn open_crib_choice_modal() {
     if is_modal_open() {
@@ -233,9 +304,10 @@ pub fn dismiss_kitchen_choice_modal() {
 }
 
 /// Takes any completed player choice from the native modal dialog: `(choice, from_mission)`.
-/// Only consumes Mission/Crib choices (leaves StreetEscort choices for `take_street_escort_choice`).
+/// Only consumes Mission/Crib choices (leaves StreetEscort & Flirt choices to their own consumers).
 pub fn take_choice() -> Option<(KitchenChoice, bool)> {
-    if MODAL_KIND.load(Ordering::Acquire) == MODAL_KIND_STREET {
+    let kind = MODAL_KIND.load(Ordering::Acquire);
+    if kind == MODAL_KIND_STREET || kind == MODAL_KIND_FLIRT {
         return None;
     }
     let raw = PENDING_CHOICE.swap(CHOICE_NONE, Ordering::AcqRel);
@@ -246,6 +318,20 @@ pub fn take_choice() -> Option<(KitchenChoice, bool)> {
         _ => return None,
     };
     Some((choice, MODAL_FROM_MISSION.load(Ordering::Acquire)))
+}
+
+/// Takes any completed player choice from the native Club / Street Flirt modal dialog.
+pub fn take_flirt_choice() -> Option<FlirtApproach> {
+    if MODAL_KIND.load(Ordering::Acquire) != MODAL_KIND_FLIRT {
+        return None;
+    }
+    let raw = PENDING_CHOICE.swap(CHOICE_NONE, Ordering::AcqRel);
+    match raw {
+        CHOICE_BIKINI => Some(FlirtApproach::Smooth),
+        CHOICE_NUDE => Some(FlirtApproach::Bold),
+        CHOICE_DECLINE => Some(FlirtApproach::WalkAway),
+        _ => None,
+    }
 }
 
 /// Takes any completed player choice from the native Street Escort negotiation modal.

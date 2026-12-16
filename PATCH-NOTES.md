@@ -1,3 +1,22 @@
+## BBC Mods v0.7.41 + BBC Mod Manager v0.3.41 — Patch Notes
+
+### VISF — VI Sex Framework (WIP) v0.1.12 (`bbc_mods.dll` + `Pester-UI-Patcher.exe`)
+- **NEW — Jason ↔ Lucia Mutual Intimacy (Direct In-Person Prompts + WhatUp! Contact):**
+  - **Direct In-Person Initiation:** Walk up to live world **Lucia** (as Jason) or **Jason** (as Lucia) in free-roam — inside safehouses, at furniture, or near parked cars/walls — for immediate native **`Use Bed / Couch / Chair / Table / Counter / Wall / Front Seat / Backseat / Truck Bed with Lucia/Jason`** and **`Spend Time With Lucia/Jason`** prompts.
+  - **Jason → Lucia Native Contacts & WhatUp!:** Added **Lucia** to Jason's native **Contacts** & **WhatUp!** apps (`CONTACT_LUCIA` portrait + anti-clone live world protagonist adoption so messaging Lucia adopts the live Lucia ped if already in the world instead of spawning a duplicate).
+  - **Fixed NPC Protagonist Flashing Clothes Mid-Scene:** Detoured `ReqApply` (`0x1427782F0`) and `APPLY_OUTFIT` (`0x142778520`, chained ahead of Character Swap) to cleanly reject unauthorized external companion-protagonist outfit overwrites on active stripped scene actors while allowing VISF's own atomic strip and post-scene restore requests through — zero flashing clothes and clean outfit restore on exit.
+- **NEW — Club & Street Flirting ("Rizz") with Native Rejection Odds & Outdoor Dismissal:**
+  - Approach **any adult female NPC** inside Vice City clubs (*Jack of Hearts*, *Delights*, *Boobie's*, *Club 29*, etc.) or out on the streets as Jason for a native **`Flirt`** prompt (`[Y / E]`), opening a native 3-choice modal (**Smooth Talk** / **Ask Her Back to Your Place** / **Never Mind**) with native ambient speech lines and realistic acceptance/rejection odds (higher in clubs than on the street, with temporary per-NPC rejection cooldown).
+  - Accepted NPCs are adopted live (protected from population despawn), auto-matched to exact skin-tone nipples, areolas, and whitelisted `fr1` female genitals via a 613-entry female head skin-tone table, follow via native `CPedGroup`, work across all crib furniture, walls, cars, and pickup truck beds, and can now be dismissed **anywhere** (indoors or outdoors via native **`Send <Name> Home`**).
+- **NEW — Pester v2 Roster Expansion (50 Unique Women, 0% Rejections + 50 AI Portraits):**
+  - Expanded Jason's **Pester** dating app from **20 → 50 unique Vice City women** (**+14 Day Release** `bil_fun` women + **+16 Vice City Club & Nightlife** women, zero duplicates with Fappages, 0% rejections, free `$0` WhatUp! meetups).
+  - Updated **`Pester-UI-Patcher.exe` (`v0.2.0`)** and BBC Mod Manager's built-in 1-click **Apply Pester & Fappages UI Patch** to patch **52 unused slots** (**50 photorealistic `512×1024` AI portraits** + custom **Pester** & **Fappages** phone app icons), upgrading cleanly from stock or v1 22-slot installs while preserving `.bbc-orig` backups.
+
+### BBC Mod Manager v0.3.41
+- Updated built-in catalog, UI copy, and embedded **`pester-ui-patcher` v0.2.0** (50 AI portraits / 52 slots) for **VISF v0.1.12** (`v0.7.41`).
+
+---
+
 ## BBC Mods v0.7.40 + BBC Mod Manager v0.3.40 — Patch Notes
 
 ### VI CBBE v1.3.2 (`mods/vi_body.dll` — Native Body Sweat & Glossy Body Oil)

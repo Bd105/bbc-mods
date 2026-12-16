@@ -8,10 +8,10 @@
 //!   - If already patched: offers 1-click Restore to stock.
 //!
 //! CLI mode:
-//!   Pester-UI-Patcher.exe --status <the Xbox title-folder-or-ttpf>
-//!   Pester-UI-Patcher.exe --patch <the Xbox title-folder-or-ttpf>
-//!   Pester-UI-Patcher.exe --restore <the Xbox title-folder-or-ttpf>
-//!   Pester-UI-Patcher.exe --patch-copy <src-the Xbox title-folder-or-ttpf> <dst-ttpf>
+//!   Pester-UI-Patcher.exe --status <game-folder-or-ttpf>
+//!   Pester-UI-Patcher.exe --patch <game-folder-or-ttpf>
+//!   Pester-UI-Patcher.exe --restore <game-folder-or-ttpf>
+//!   Pester-UI-Patcher.exe --patch-copy <src-game-folder-or-ttpf> <dst-ttpf>
 
 use std::path::{Path, PathBuf};
 use std::time::Instant;
@@ -90,7 +90,7 @@ fn run_cli(args: &[String]) -> i32 {
             println!("File: {}", info.ttpf_path.display());
             println!("Backup: {}", info.backup_exists);
             if let Some(h) = info.chunks_sha256 {
-                println!("22-Slot SHA-256: {h}");
+                println!("52-Slot SHA-256: {h}");
             }
             println!("Detail: {}", info.detail);
             0
@@ -204,7 +204,7 @@ fn run_gui() -> i32 {
             let ok = rfd::MessageDialog::new()
                 .set_title("Apply Pester & Fappages UI Art Patch?")
                 .set_description(&format!(
-                    "Found the Xbox title UI archive:\n{}\n\nThis will:\n• Back up your original file to ttdb_ui.ttpf.bbc-orig\n• Patch ONLY 22 unused slots with 20 AI Pester dating profile portraits + custom Pester (flame) and Fappages (\"FP\") phone app icons\n• Leave all stock game UI, missions, and HUD textures untouched\n\nMake sure the Xbox title is closed. Continue?",
+                    "Found the Xbox title UI archive:\n{}\n\nThis will:\n• Back up your original file to ttdb_ui.ttpf.bbc-orig\n• Patch ONLY 52 unused slots with 50 AI Pester dating profile portraits + custom Pester (flame) and Fappages (\"FP\") phone app icons\n• Leave all stock game UI, missions, and HUD textures untouched\n\nMake sure the Xbox title is closed. Continue?",
                     info.ttpf_path.display()
                 ))
                 .set_buttons(rfd::MessageButtons::YesNo)

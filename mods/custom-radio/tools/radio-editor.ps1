@@ -1,4 +1,4 @@
-param(
+﻿param(
     [string]$RadioDir = (Split-Path -Parent $PSScriptRoot)
 )
 

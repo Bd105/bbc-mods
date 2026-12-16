@@ -24,14 +24,14 @@ use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering}
 
 use crate::math::Vec3;
 use crate::rva::{
-    ActiveProtagonist, DEFAULT_NAVMESH_FINAL_HEADING, GroupId16, MANDY_MODEL_KEY, MANDY_PIPEWORK_OUTFIT_ID,
-    MANDY_PROMPT_NAME_HASH, PinnedPedModelReq, TASK_ID_CONTROL_MOVEMENT, active_protagonist,
+    ActiveProtagonist, DEFAULT_NAVMESH_FINAL_HEADING, GroupId16, JASON_MODEL_KEY, LUCIA_MODEL_KEY, MANDY_MODEL_KEY,
+    MANDY_PIPEWORK_OUTFIT_ID, MANDY_PROMPT_NAME_HASH, PinnedPedModelReq, TASK_ID_CONTROL_MOVEMENT, active_protagonist,
     add_native_blip_modifier_locked, clear_native_blip_route_locked, clear_ped_tasks_immediately_locked,
     configure_companion_ped_locked, create_native_blip_at_coords_locked, default_model_look,
-    entity_handle, entity_world_pos, find_model_look_by_outfit, get_interior_at_coords,
-    get_ped_group_index_locked, has_look_loaded, interior_proxy_info, is_on_mission,
+    entity_handle, entity_world_pos, find_model_look_by_outfit, for_each_live_ped, get_interior_at_coords,
+    get_ped_group_index_locked, has_look_loaded, interior_proxy_info, is_jason_ped, is_lucia_ped, is_on_mission,
     is_ped_dead_or_dying, is_ped_in_group_of_locked, is_ped_live, is_ped_model, is_ped_task_active,
-    is_pipework_completed, local_player_ped, ped_current_vehicle, probe_floor_stand_pos,
+    is_pipework_completed, local_player_ped, ped_current_vehicle, ped_model_key64, probe_floor_stand_pos,
     queue_destroy_entity_locked, remove_native_blip_locked, remove_ped_from_group_locked,
     scan_same_floor_doors, set_entity_coords_locked, set_group_formation_locked,
     set_group_separation_range_locked, set_native_blip_coords_locked, set_native_blip_route_locked,
@@ -647,6 +647,8 @@ struct BootycallState {
     active_spec: CompanionSpec,
     pending_spec: Option<CompanionSpec>,
     pending_start: bool,
+    pending_adopt: Option<(usize, &'static str, bool)>,
+    adopted_world_ped: bool,
     pending_dismiss: bool,
     pending_abort: bool,
     pending_enter_scene: bool,
@@ -677,6 +679,8 @@ impl BootycallState {
             active_spec: CompanionSpec::mandy(),
             pending_spec: None,
             pending_start: false,
+            pending_adopt: None,
+            adopted_world_ped: false,
             pending_dismiss: false,
             pending_abort: false,
             pending_enter_scene: false,
@@ -729,12 +733,19 @@ fn is_companion_fleeing_away(
 static STATE: Mutex<BootycallState> = Mutex::new(BootycallState::new());
 static HAS_SCRIPT_WORK: AtomicBool = AtomicBool::new(false);
 static CRIB_PROMPTS_VISIBLE: AtomicBool = AtomicBool::new(false);
+static DISMISS_PROMPT_VISIBLE: AtomicBool = AtomicBool::new(false);
 static FURNITURE_PROMPT_VISIBLE: AtomicBool = AtomicBool::new(false);
 static ACTIVE_MANDY_PED: AtomicUsize = AtomicUsize::new(0);
 static ACTIVE_MANDY_HANDLE: AtomicU32 = AtomicU32::new(0);
 static ACTIVE_MODEL_KEY: AtomicU64 = AtomicU64::new(MANDY_MODEL_KEY);
 static IN_BOOTYCALL_SCENE: AtomicBool = AtomicBool::new(false);
 static LAST_PUMP_MS: AtomicU64 = AtomicU64::new(0);
+/// Direct in-person live partner protagonist (`Lucia` when playing Jason, `Jason` when playing Lucia)
+/// detected nearby in free-roam (`Phase::Idle`) so Jason & Lucia can initiate sex directly without a phone call.
+static LIVE_PARTNER_PED: AtomicUsize = AtomicUsize::new(0);
+static LIVE_PARTNER_IS_MALE: AtomicBool = AtomicBool::new(false);
+static LAST_PARTNER_SCAN_MS: AtomicU64 = AtomicU64::new(0);
+const LIVE_PARTNER_PROMPT_DIST_M: f32 = 5.0;
 
 /// Verifies that `ped` is STILL the exact companion instance we spawned (same generation-stamped
 /// entity handle `[ped + 0x9C]`, same `mm64` model key, live in `CPedPool`, NEVER `s_LocalPlayerPed`).
@@ -753,7 +764,7 @@ pub fn has_script_work() -> bool {
 
 #[inline]
 pub fn crib_prompts_visible() -> bool {
-    CRIB_PROMPTS_VISIBLE.load(Ordering::Acquire)
+    CRIB_PROMPTS_VISIBLE.load(Ordering::Acquire) || DISMISS_PROMPT_VISIBLE.load(Ordering::Acquire)
 }
 
 #[inline]
@@ -769,17 +780,34 @@ pub fn active_companion_ped() -> Option<usize> {
     is_tracked_companion(p, h, key).then_some(p)
 }
 
+#[allow(dead_code)]
 #[inline]
 pub fn active_mandy_ped() -> Option<usize> {
     active_companion_ped()
 }
 
-/// Returns the display name of the currently active companion (or `"Partner"` if none is active).
+/// Returns the currently live world partner protagonist ped (`Lucia` when playing Jason,
+/// `Jason` when playing Lucia) if standing nearby or sharing a vehicle in free-roam (`Phase::Idle`).
+pub fn live_partner_protag_ped() -> Option<usize> {
+    let ped = LIVE_PARTNER_PED.load(Ordering::Acquire);
+    (ped != 0 && is_ped_live(ped) && !is_ped_dead_or_dying(ped)).then_some(ped)
+}
+
+/// Returns the active VISF scene partner ped — prioritizing any active WhatUp!/Pester/Fappages/Flirt
+/// companion first, then any nearby live partner protagonist (`Lucia` / `Jason`).
+pub fn active_scene_partner_ped() -> Option<usize> {
+    active_companion_ped().or_else(live_partner_protag_ped)
+}
+
+/// Returns the display name of the currently active companion or nearby partner protagonist (or `"Partner"`).
 pub fn active_companion_name() -> &'static str {
     if active_companion_ped().is_some() {
         if let Ok(st) = STATE.lock() {
             return st.active_spec.display_name;
         }
+    }
+    if LIVE_PARTNER_PED.load(Ordering::Acquire) != 0 {
+        return if LIVE_PARTNER_IS_MALE.load(Ordering::Acquire) { "Jason" } else { "Lucia" };
     }
     "Partner"
 }
@@ -789,6 +817,7 @@ pub fn request_start_companion(spec: CompanionSpec) {
     if let Ok(mut st) = STATE.lock() {
         st.pending_spec = Some(spec);
         st.pending_start = true;
+        st.pending_adopt = None;
         st.pending_abort = false;
         st.pending_dismiss = false;
         HAS_SCRIPT_WORK.store(true, Ordering::Release);
@@ -801,10 +830,31 @@ pub fn request_start_companion(spec: CompanionSpec) {
     }
 }
 
+/// Adopts an ALREADY-LIVE world female ped (e.g. a woman Jason successfully flirted with inside a
+/// Vice City club or on the street) straight into VISF's native companion follow / car-ride /
+/// 15-safehouse / intimacy pipeline without respawning her.
+pub fn request_adopt_live_companion(ped: usize, display_name: &'static str, is_club: bool) {
+    if ped == 0 {
+        return;
+    }
+    if let Ok(mut st) = STATE.lock() {
+        st.pending_start = false;
+        st.pending_spec = None;
+        st.pending_adopt = Some((ped, display_name, is_club));
+        st.pending_abort = false;
+        st.pending_dismiss = false;
+        HAS_SCRIPT_WORK.store(true, Ordering::Release);
+        tracing::info!(
+            "intimacy/bootycall: queued live world companion adoption '{display_name}' (ped={ped:#x}, is_club={is_club})"
+        );
+    }
+}
+
 /// Called from `lib.rs::start_scene` when launching a crib hangout scene with the active companion.
 pub fn on_scene_started() {
     IN_BOOTYCALL_SCENE.store(true, Ordering::Release);
     CRIB_PROMPTS_VISIBLE.store(false, Ordering::Release);
+    DISMISS_PROMPT_VISIBLE.store(false, Ordering::Release);
     FURNITURE_PROMPT_VISIBLE.store(false, Ordering::Release);
     crate::furniture::clear_active_target();
     if let Ok(mut st) = STATE.lock() {
@@ -837,6 +887,7 @@ pub fn on_scene_stopped(completed_normally: bool) {
 /// Called when the user disables the Intimacy mod or Mandy Bootycall toggle.
 pub fn request_abort() {
     CRIB_PROMPTS_VISIBLE.store(false, Ordering::Release);
+    DISMISS_PROMPT_VISIBLE.store(false, Ordering::Release);
     FURNITURE_PROMPT_VISIBLE.store(false, Ordering::Release);
     crate::furniture::clear_active_target();
     crate::furniture::clear_pending_scene();
@@ -869,14 +920,97 @@ pub fn tick_frame(
         return;
     }
 
-    // 1. Consume completed WhatUp! bootycall invite from `phone.rs` (Mandy OR booked Fappages escort)
+    // 1. Consume completed WhatUp! bootycall invite from `phone.rs` (Mandy, Lucia, Story Males, Fappages, Pester)
     if let Some(spec) = crate::phone::take_companion_invite_accepted() {
         request_start_companion(spec);
+    }
+
+    // 1b. Direct in-person Jason <-> Lucia proximity scan while no WhatUp!/Pester/Flirt companion is active.
+    let now_ms = crate::now_ms();
+    if ACTIVE_MANDY_PED.load(Ordering::Acquire) == 0 {
+        if now_ms.saturating_sub(LAST_PARTNER_SCAN_MS.load(Ordering::Relaxed)) >= 200 {
+            LAST_PARTNER_SCAN_MS.store(now_ms, Ordering::Relaxed);
+            let mut found_ped = 0usize;
+            let mut found_is_male = false;
+            let eligible = !crate::is_scene_active()
+                && !is_on_mission()
+                && !crate::escort::has_script_work();
+            if eligible {
+                if let Some(player) = local_player_ped().filter(|&p| is_ped_live(p) && !is_ped_dead_or_dying(p)) {
+                    let player_is_jason = is_jason_ped(player);
+                    let player_is_lucia = !player_is_jason && is_lucia_ped(player);
+                    if player_is_jason || player_is_lucia {
+                        if let Some(ppos) = entity_world_pos(player) {
+                            let pveh = ped_current_vehicle(player);
+                            let mut best_d = f32::MAX;
+                            for_each_live_ped(player, |ped, tpos, _| {
+                                if is_ped_dead_or_dying(ped) {
+                                    return;
+                                }
+                                let is_partner = if player_is_jason {
+                                    is_lucia_ped(ped)
+                                } else {
+                                    is_jason_ped(ped)
+                                };
+                                if !is_partner {
+                                    return;
+                                }
+                                let tveh = ped_current_vehicle(ped);
+                                let same_car = pveh.is_some() && pveh == tveh;
+                                let d = ppos.dist(tpos);
+                                let dz = (ppos.z - tpos.z).abs();
+                                if (same_car
+                                    || (pveh.is_none()
+                                        && tveh.is_none()
+                                        && d <= LIVE_PARTNER_PROMPT_DIST_M
+                                        && dz <= 2.2))
+                                    && d < best_d
+                                {
+                                    best_d = d;
+                                    found_ped = ped;
+                                    found_is_male = player_is_lucia;
+                                }
+                            });
+                        }
+                    }
+                }
+            }
+            let prev = LIVE_PARTNER_PED.swap(found_ped, Ordering::AcqRel);
+            LIVE_PARTNER_IS_MALE.store(found_is_male, Ordering::Release);
+            if found_ped != 0 || prev != 0 {
+                HAS_SCRIPT_WORK.store(true, Ordering::Release);
+            }
+            if found_ped != prev && found_ped != 0 {
+                tracing::info!(
+                    "intimacy/bootycall: detected live partner protagonist '{}' nearby (ped={found_ped:#x})",
+                    if found_is_male { "Jason" } else { "Lucia" }
+                );
+            }
+        }
+    } else if LIVE_PARTNER_PED.swap(0, Ordering::AcqRel) != 0 {
+        HAS_SCRIPT_WORK.store(true, Ordering::Release);
     }
 
     let ui_free = !crate::is_scene_active()
         && !crate::native_ui::is_modal_open()
         && !crate::rva::is_cellphone_active();
+
+    let resolve_prompt_partner = || -> (&'static str, bool, bool) {
+        if ACTIVE_MANDY_PED.load(Ordering::Acquire) != 0 {
+            STATE
+                .lock()
+                .map(|s| (s.active_spec.display_name, s.active_spec.is_mandy_bootycall, s.active_spec.is_male()))
+                .unwrap_or(("Mandy", true, false))
+        } else if LIVE_PARTNER_PED.load(Ordering::Acquire) != 0 {
+            if LIVE_PARTNER_IS_MALE.load(Ordering::Acquire) {
+                ("Jason", false, true)
+            } else {
+                ("Lucia", false, false)
+            }
+        } else {
+            ("Mandy", true, false)
+        }
+    };
 
     // 2a. Handle context-specific native furniture / public wall / car sex prompts
     if ui_free && FURNITURE_PROMPT_VISIBLE.load(Ordering::Acquire) && (furn_primary || furn_secondary) {
@@ -885,11 +1019,9 @@ pub fn tick_frame(
             if let Some(target) = chosen {
                 FURNITURE_PROMPT_VISIBLE.store(false, Ordering::Release);
                 CRIB_PROMPTS_VISIBLE.store(false, Ordering::Release);
+                DISMISS_PROMPT_VISIBLE.store(false, Ordering::Release);
                 crate::furniture::arm_pending_scene(target);
-                let (name, is_mandy, is_male) = STATE
-                    .lock()
-                    .map(|s| (s.active_spec.display_name, s.active_spec.is_mandy_bootycall, s.active_spec.is_male()))
-                    .unwrap_or(("Mandy", true, false));
+                let (name, is_mandy, is_male) = resolve_prompt_partner();
                 crate::native_ui::open_companion_crib_choice_modal(name, is_mandy, is_male);
                 tracing::info!(
                     "intimacy/bootycall: player selected 'Use {} with {name}' (anchor_type='{}', key={:#018x}, anchor=({:.2},{:.2},{:.2}), yaw={:.2}) -> opening native modal",
@@ -906,19 +1038,19 @@ pub fn tick_frame(
         }
     }
 
-    // 2b. Handle base native bottom-right crib prompts (or custom spend_time / send_home hotkeys)
-    if ui_free && CRIB_PROMPTS_VISIBLE.load(Ordering::Acquire) {
-        if primary_pressed {
+    // 2b. Handle base native bottom-right crib prompts + outdoor/on-foot "Send Home" dismiss prompt
+    if ui_free && (CRIB_PROMPTS_VISIBLE.load(Ordering::Acquire) || DISMISS_PROMPT_VISIBLE.load(Ordering::Acquire)) {
+        if primary_pressed && CRIB_PROMPTS_VISIBLE.load(Ordering::Acquire) {
             CRIB_PROMPTS_VISIBLE.store(false, Ordering::Release);
+            DISMISS_PROMPT_VISIBLE.store(false, Ordering::Release);
             crate::furniture::clear_pending_scene();
-            let (name, is_mandy, is_male) = STATE
-                .lock()
-                .map(|s| (s.active_spec.display_name, s.active_spec.is_mandy_bootycall, s.active_spec.is_male()))
-                .unwrap_or(("Mandy", true, false));
+            let (name, is_mandy, is_male) = resolve_prompt_partner();
             crate::native_ui::open_companion_crib_choice_modal(name, is_mandy, is_male);
             tracing::info!("intimacy/bootycall: player selected 'Spend Time With {name}' -> opening native modal");
-        } else if secondary_pressed {
+        } else if secondary_pressed && DISMISS_PROMPT_VISIBLE.load(Ordering::Acquire) {
             CRIB_PROMPTS_VISIBLE.store(false, Ordering::Release);
+            DISMISS_PROMPT_VISIBLE.store(false, Ordering::Release);
+            FURNITURE_PROMPT_VISIBLE.store(false, Ordering::Release);
             crate::furniture::clear_pending_scene();
             if let Ok(mut st) = STATE.lock() {
                 st.pending_dismiss = true;
@@ -933,6 +1065,8 @@ pub fn tick_frame(
         if let Ok(mut st) = STATE.lock() {
             if matches!(st.phase, Phase::Following { .. } | Phase::PickupWait { .. }) {
                 CRIB_PROMPTS_VISIBLE.store(false, Ordering::Release);
+                DISMISS_PROMPT_VISIBLE.store(false, Ordering::Release);
+                FURNITURE_PROMPT_VISIBLE.store(false, Ordering::Release);
                 st.pending_dismiss = true;
                 HAS_SCRIPT_WORK.store(true, Ordering::Release);
                 tracing::info!(
@@ -1023,12 +1157,15 @@ unsafe fn leave_player_group_locked(
 
 unsafe fn cleanup_all_locked(st: &mut BootycallState, destroy_ped: bool, reason: &str) {
     let model_key = st.active_spec.model_key;
+    let effective_destroy = destroy_ped && !st.adopted_world_ped;
+    crate::undress::set_protected_companion_ped(0);
     let prev_ped = ACTIVE_MANDY_PED.swap(0, Ordering::AcqRel);
     if prev_ped != 0 {
         crate::undress::clear_ped_nude_profile(prev_ped);
     }
     crate::prompt::hide_all();
     CRIB_PROMPTS_VISIBLE.store(false, Ordering::Release);
+    DISMISS_PROMPT_VISIBLE.store(false, Ordering::Release);
     FURNITURE_PROMPT_VISIBLE.store(false, Ordering::Release);
     crate::furniture::clear_active_target();
     crate::furniture::clear_pending_scene();
@@ -1048,7 +1185,7 @@ unsafe fn cleanup_all_locked(st: &mut BootycallState, destroy_ped: bool, reason:
             if is_tracked_companion(mandy, mandy_handle, model_key) {
                 unsafe {
                     let _ = set_ped_blocking_non_temp_events_locked(mandy, false);
-                    if destroy_ped {
+                    if effective_destroy {
                         clear_ped_tasks_immediately_locked(mandy);
                         queue_destroy_entity_locked(mandy);
                     }
@@ -1067,9 +1204,11 @@ unsafe fn cleanup_all_locked(st: &mut BootycallState, destroy_ped: bool, reason:
             if is_tracked_companion(mandy, mandy_handle, model_key) {
                 unsafe {
                     let _ = set_ped_blocking_non_temp_events_locked(mandy, false);
-                    if destroy_ped {
+                    if effective_destroy {
                         clear_ped_tasks_immediately_locked(mandy);
                         queue_destroy_entity_locked(mandy);
+                    } else if st.adopted_world_ped {
+                        let _ = task_wander_standard_locked(mandy, DEFAULT_NAVMESH_FINAL_HEADING, 0);
                     }
                 }
             }
@@ -1078,9 +1217,11 @@ unsafe fn cleanup_all_locked(st: &mut BootycallState, destroy_ped: bool, reason:
             if is_tracked_companion(mandy, mandy_handle, model_key) {
                 unsafe {
                     let _ = set_ped_blocking_non_temp_events_locked(mandy, false);
-                    if destroy_ped {
+                    if effective_destroy {
                         clear_ped_tasks_immediately_locked(mandy);
                         queue_destroy_entity_locked(mandy);
+                    } else if st.adopted_world_ped {
+                        let _ = task_wander_standard_locked(mandy, DEFAULT_NAVMESH_FINAL_HEADING, 0);
                     }
                 }
             }
@@ -1104,6 +1245,8 @@ unsafe fn cleanup_all_locked(st: &mut BootycallState, destroy_ped: bool, reason:
     st.last_flee_recover_ms = 0;
     st.phase = Phase::Idle;
     st.pending_start = false;
+    st.pending_adopt = None;
+    st.adopted_world_ped = false;
     st.pending_dismiss = false;
     st.pending_abort = false;
     st.pending_enter_scene = false;
@@ -1117,12 +1260,14 @@ unsafe fn cleanup_all_locked(st: &mut BootycallState, destroy_ped: bool, reason:
 /// native blip, task, or ped-destroy calls on a half-torn-down world (while still unlinking any
 /// active `CModelRequest` from `CStreaming` before dropping the pinned `Box`).
 unsafe fn reset_state_for_world_teardown_locked(st: &mut BootycallState, reason: &str) {
+    crate::undress::set_protected_companion_ped(0);
     let prev_ped = ACTIVE_MANDY_PED.swap(0, Ordering::AcqRel);
     if prev_ped != 0 {
         crate::undress::clear_ped_nude_profile(prev_ped);
     }
     crate::prompt::hide_all();
     CRIB_PROMPTS_VISIBLE.store(false, Ordering::Release);
+    DISMISS_PROMPT_VISIBLE.store(false, Ordering::Release);
     FURNITURE_PROMPT_VISIBLE.store(false, Ordering::Release);
     crate::furniture::clear_active_target();
     crate::furniture::clear_pending_scene();
@@ -1139,6 +1284,8 @@ unsafe fn reset_state_for_world_teardown_locked(st: &mut BootycallState, reason:
     st.last_flee_recover_ms = 0;
     st.phase = Phase::Idle;
     st.pending_start = false;
+    st.pending_adopt = None;
+    st.adopted_world_ped = false;
     st.pending_dismiss = false;
     st.pending_abort = false;
     st.pending_enter_scene = false;
@@ -1149,12 +1296,13 @@ unsafe fn reset_state_for_world_teardown_locked(st: &mut BootycallState, reason:
     tracing::info!("intimacy/bootycall: world teardown reset -> Idle ({reason})");
 }
 
-/// Runs safely on the Xbox title's script thread right before `RVA_NATIVES_LOCK` is released.
+/// Runs safely on the game's script thread right before `RVA_NATIVES_LOCK` is released.
 /// Throttled to ~10 Hz (100 ms) unless an immediate command (`pending_*`) is queued.
 pub unsafe fn pump_script_thread_locked(now_ms: u64) {
     let Ok(mut st) = STATE.try_lock() else { return };
 
     let immediate = st.pending_start
+        || st.pending_adopt.is_some()
         || st.pending_dismiss
         || st.pending_abort
         || st.pending_enter_scene
@@ -1200,9 +1348,103 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
         }
     }
 
+    // 1b. Handle adopting a live world female ped recruited via native Club / Street Flirting!
+    if let Some((ped, display_name, is_club)) = st.pending_adopt.take() {
+        if !matches!(st.phase, Phase::Idle) {
+            unsafe { cleanup_all_locked(&mut st, true, "restarting for live flirt adoption") };
+            HAS_SCRIPT_WORK.store(true, Ordering::Release);
+        }
+        let Some(player) = local_player_ped().filter(|&p| is_ped_live(p)) else {
+            unsafe { reset_state_for_world_teardown_locked(&mut st, "no player on adopt") };
+            return;
+        };
+        let Some(protag) = active_protagonist() else {
+            unsafe { reset_state_for_world_teardown_locked(&mut st, "unknown protagonist on adopt") };
+            return;
+        };
+        if is_on_mission() || is_ped_dead_or_dying(player) || !is_ped_live(ped) || is_ped_dead_or_dying(ped) {
+            unsafe { cleanup_all_locked(&mut st, false, "ineligible state on adopt") };
+            return;
+        }
+        let (Some(mandy_handle), Some(model_key), Some(mpos), Some(ppos)) = (
+            entity_handle(ped),
+            ped_model_key64(ped),
+            entity_world_pos(ped),
+            entity_world_pos(player),
+        ) else {
+            unsafe { cleanup_all_locked(&mut st, false, "missing handle/model/pos on adopt") };
+            return;
+        };
+
+        let profile = crate::undress::detect_female_profile_for_ped(ped);
+        crate::undress::register_ped_nude_profile(ped, profile);
+        crate::undress::set_protected_companion_ped(ped);
+
+        let spec = CompanionSpec {
+            display_name,
+            model_key,
+            outfit_id: None,
+            prompt_name_hash: 0,
+            pickup_pos: mpos,
+            pickup_area_name: if is_club { "the club" } else { "Vice City" },
+            requires_pipework: false,
+            is_mandy_bootycall: false,
+            rate_usd: 0,
+            nude_profile: profile,
+            male_nude_profile: None,
+        };
+        st.owner_protagonist = protag;
+        st.active_spec = spec;
+        st.adopted_world_ped = true;
+        st.paid = true;
+        st.apt_exit_door = None;
+        st.floor_mismatch_since_ms = 0;
+        st.flee_sample_ms = 0;
+        st.flee_sample_dist = 0.0;
+        st.last_flee_recover_ms = 0;
+        ACTIVE_MODEL_KEY.store(model_key, Ordering::Release);
+        ACTIVE_MANDY_PED.store(ped, Ordering::Release);
+        ACTIVE_MANDY_HANDLE.store(mandy_handle, Ordering::Release);
+
+        unsafe {
+            crate::rva::clear_ped_tasks_real_locked(ped);
+        }
+        let group = unsafe { join_player_group_locked(player, ped, "flirt_adopt") };
+        let blip_id = unsafe { create_native_blip_at_coords_locked(mpos, BLIP_STYLE_OBJECTIVE, BLIP_SPRITE_PARTNER, display_name) };
+        let at_safe = is_in_any_safehouse_live(ppos);
+        let crib_blip_id = if !at_safe {
+            let (home_lbl, home_pos) = nearest_safehouse_for_gps(ppos, protag);
+            let cid = unsafe { create_native_blip_at_coords_locked(home_pos, BLIP_STYLE_OBJECTIVE, 0, home_lbl) };
+            if cid != 0 {
+                unsafe {
+                    add_native_blip_modifier_locked(cid, BLIP_MODIFIER_GPS_WAYPOINT);
+                    set_native_gps_blip_locked(cid);
+                    let _ = set_native_blip_route_locked(cid);
+                }
+            }
+            cid
+        } else {
+            0
+        };
+        st.phase = Phase::Following {
+            mandy: ped,
+            mandy_handle,
+            blip_id,
+            crib_blip_id,
+            group,
+            last_blip_ms: now_ms,
+            last_log_ms: now_ms,
+        };
+        tracing::info!(
+            "intimacy/bootycall: ADOPTED live world woman '{display_name}' (ped={ped:#x}, handle={mandy_handle:#x}, model={model_key:#018x}, is_club={is_club}, genitals={:#x}, blip={blip_id}, crib_blip={crib_blip_id})",
+            profile.genitals
+        );
+    }
+
     // 1. Handle a new bootycall / Fappages companion invite starting!
     if st.pending_start {
         st.pending_start = false;
+        st.adopted_world_ped = false;
         let next_spec = st.pending_spec.take().unwrap_or_else(CompanionSpec::mandy);
         // Clean up any previous companion session first so we never leak blips or duplicate peds.
         if !matches!(st.phase, Phase::Idle) {
@@ -1234,68 +1476,238 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
             unsafe { cleanup_all_locked(&mut st, false, "no player pos on invite") };
             return;
         };
-        let mode = select_spawn_mode_live(ppos);
-        st.apt_exit_door = None;
-        st.floor_mismatch_since_ms = 0;
-        st.flee_sample_ms = 0;
-        st.flee_sample_dist = 0.0;
-        st.last_flee_recover_ms = 0;
-        if should_defer_pickup_spawn_for(mode, ppos, next_spec.pickup_pos) {
-            let blip_id = unsafe {
-                create_companion_pickup_blip_locked(next_spec.pickup_pos, next_spec.display_name)
-            };
-            let pron = if next_spec.is_male() { "him" } else { "her" };
-            crate::undress::request_toast(
-                &next_spec.display_name.to_uppercase(),
-                &format!(
-                    "{} is waiting outside {} — go pick {pron} up.",
-                    next_spec.display_name, next_spec.pickup_area_name
-                ),
-                5.0,
-            );
-            st.phase = Phase::ApproachingPickup {
-                blip_id,
-                started_ms: now_ms,
-            };
-            tracing::info!(
-                "intimacy/bootycall: starting {mode:?} for '{}' — player is {:.1}m away (> {:.0}m), placing pickup blip_id={blip_id} and deferring spawn until nearby",
-                next_spec.display_name,
-                ppos.dist_2d(next_spec.pickup_pos),
-                PICKUP_SPAWN_RADIUS_M
-            );
-        } else {
-            let spawn_pos = match mode {
-                SpawnMode::PickupAtMandyHouse => next_spec.pickup_pos,
-                SpawnMode::WalkUpAtJasonsCrib => {
-                    let (pos, exit_door) = resolve_mode_b_spawn_live(ppos);
-                    st.apt_exit_door = exit_door;
-                    pos
+        // Anti-clone adoption for protagonist partners (Lucia / Jason): if the real world protagonist
+        // is already loaded in `CPedPool`, adopt them directly into `PLAYER_GROUP` instead of spawning a clone!
+        let mut adopted_protag = false;
+        if next_spec.model_key == LUCIA_MODEL_KEY || next_spec.model_key == JASON_MODEL_KEY {
+            let mut existing_live: Option<(usize, u32, Vec3)> = None;
+            let mut best_d = f32::MAX;
+            for_each_live_ped(player, |ped, pos, _| {
+                if !is_ped_dead_or_dying(ped) && is_ped_model(ped, next_spec.model_key) {
+                    if let Some(h) = entity_handle(ped) {
+                        let d = ppos.dist(pos);
+                        if d < best_d {
+                            best_d = d;
+                            existing_live = Some((ped, h, pos));
+                        }
+                    }
                 }
-            };
-            st.model_req = Some(PinnedPedModelReq::new_boxed());
-            st.phase = Phase::StreamingModel {
-                mode,
-                spawn_pos,
-                blip_id: 0,
-                started_ms: now_ms,
-                look_checked: false,
-                pipework_look: None,
-                look_wait_start_ms: 0,
-            };
-            tracing::info!(
-                "intimacy/bootycall: starting {mode:?} for '{}' — streaming model {:#018x} for spawn ({:.2}, {:.2}, {:.2})",
-                next_spec.display_name,
-                next_spec.model_key,
-                spawn_pos.x,
-                spawn_pos.y,
-                spawn_pos.z
-            );
+            });
+            if let Some((ped, mandy_handle, mpos)) = existing_live {
+                adopted_protag = true;
+                st.adopted_world_ped = true;
+                st.paid = true;
+                st.apt_exit_door = None;
+                st.floor_mismatch_since_ms = 0;
+                st.flee_sample_ms = 0;
+                st.flee_sample_dist = 0.0;
+                st.last_flee_recover_ms = 0;
+                if let Some(mp) = next_spec.male_nude_profile {
+                    crate::undress::register_ped_male_nude_profile(ped, mp);
+                } else {
+                    crate::undress::register_ped_nude_profile(ped, next_spec.nude_profile);
+                }
+                crate::undress::set_protected_companion_ped(ped);
+                ACTIVE_MANDY_PED.store(ped, Ordering::Release);
+                ACTIVE_MANDY_HANDLE.store(mandy_handle, Ordering::Release);
+                unsafe { crate::rva::clear_ped_tasks_real_locked(ped) };
+                let group = unsafe { join_player_group_locked(player, ped, "protag_whatup_adopt") };
+                let blip_id = unsafe {
+                    create_native_blip_at_coords_locked(
+                        mpos,
+                        BLIP_STYLE_OBJECTIVE,
+                        BLIP_SPRITE_PARTNER,
+                        next_spec.display_name,
+                    )
+                };
+                let at_safe = is_in_any_safehouse_live(ppos);
+                let crib_blip_id = if !at_safe {
+                    let (home_lbl, home_pos) = nearest_safehouse_for_gps(ppos, protag);
+                    let cid = unsafe { create_native_blip_at_coords_locked(home_pos, BLIP_STYLE_OBJECTIVE, 0, home_lbl) };
+                    if cid != 0 {
+                        unsafe {
+                            add_native_blip_modifier_locked(cid, BLIP_MODIFIER_GPS_WAYPOINT);
+                            set_native_gps_blip_locked(cid);
+                            let _ = set_native_blip_route_locked(cid);
+                        }
+                    }
+                    cid
+                } else {
+                    0
+                };
+                st.phase = Phase::Following {
+                    mandy: ped,
+                    mandy_handle,
+                    blip_id,
+                    crib_blip_id,
+                    group,
+                    last_blip_ms: now_ms,
+                    last_log_ms: now_ms,
+                };
+                tracing::info!(
+                    "intimacy/bootycall: anti-clone adopted live world protagonist '{}' (ped={ped:#x}, handle={mandy_handle:#x}, dist={best_d:.1}m)",
+                    next_spec.display_name
+                );
+            }
+        }
+        if !adopted_protag {
+            let mode = select_spawn_mode_live(ppos);
+            st.apt_exit_door = None;
+            st.floor_mismatch_since_ms = 0;
+            st.flee_sample_ms = 0;
+            st.flee_sample_dist = 0.0;
+            st.last_flee_recover_ms = 0;
+            if should_defer_pickup_spawn_for(mode, ppos, next_spec.pickup_pos) {
+                let blip_id = unsafe {
+                    create_companion_pickup_blip_locked(next_spec.pickup_pos, next_spec.display_name)
+                };
+                let pron = if next_spec.is_male() { "him" } else { "her" };
+                crate::undress::request_toast(
+                    &next_spec.display_name.to_uppercase(),
+                    &format!(
+                        "{} is waiting outside {} — go pick {pron} up.",
+                        next_spec.display_name, next_spec.pickup_area_name
+                    ),
+                    5.0,
+                );
+                st.phase = Phase::ApproachingPickup {
+                    blip_id,
+                    started_ms: now_ms,
+                };
+                tracing::info!(
+                    "intimacy/bootycall: starting {mode:?} for '{}' — player is {:.1}m away (> {:.0}m), placing pickup blip_id={blip_id} and deferring spawn until nearby",
+                    next_spec.display_name,
+                    ppos.dist_2d(next_spec.pickup_pos),
+                    PICKUP_SPAWN_RADIUS_M
+                );
+            } else {
+                let spawn_pos = match mode {
+                    SpawnMode::PickupAtMandyHouse => next_spec.pickup_pos,
+                    SpawnMode::WalkUpAtJasonsCrib => {
+                        let (pos, exit_door) = resolve_mode_b_spawn_live(ppos);
+                        st.apt_exit_door = exit_door;
+                        pos
+                    }
+                };
+                st.model_req = Some(PinnedPedModelReq::new_boxed());
+                st.phase = Phase::StreamingModel {
+                    mode,
+                    spawn_pos,
+                    blip_id: 0,
+                    started_ms: now_ms,
+                    look_checked: false,
+                    pipework_look: None,
+                    look_wait_start_ms: 0,
+                };
+                tracing::info!(
+                    "intimacy/bootycall: starting {mode:?} for '{}' — streaming model {:#018x} for spawn ({:.2}, {:.2}, {:.2})",
+                    next_spec.display_name,
+                    next_spec.model_key,
+                    spawn_pos.x,
+                    spawn_pos.y,
+                    spawn_pos.z
+                );
+            }
         }
     }
 
     // 2. Global runtime abort guards while active (except Idle).
     if matches!(st.phase, Phase::Idle) {
-        if st.pending_cash_verify.is_none() {
+        let live_partner = LIVE_PARTNER_PED.load(Ordering::Acquire);
+        let partner_is_male = LIVE_PARTNER_IS_MALE.load(Ordering::Acquire);
+        let mut keep_work = st.pending_cash_verify.is_some();
+        if live_partner != 0 && is_ped_live(live_partner) && !is_ped_dead_or_dying(live_partner) {
+            if let (Some(player), Some(mpos)) = (
+                local_player_ped().filter(|&p| is_ped_live(p) && !is_ped_dead_or_dying(p)),
+                entity_world_pos(live_partner),
+            ) {
+                if let Some(ppos) = entity_world_pos(player) {
+                    let pveh = ped_current_vehicle(player);
+                    let mveh = ped_current_vehicle(live_partner);
+                    let phone_open = crate::rva::is_cellphone_active();
+                    let modal_open = crate::native_ui::is_modal_open();
+                    let scene_active = crate::is_scene_active();
+                    let escort_busy = crate::escort::has_script_work();
+                    let at_safehouse = is_in_any_safehouse_live(ppos);
+                    let dist = ppos.dist(mpos);
+                    let partner_name = if partner_is_male { "Jason" } else { "Lucia" };
+                    let can_interact = !phone_open
+                        && !modal_open
+                        && !scene_active
+                        && !escort_busy
+                        && !is_on_mission()
+                        && ((pveh.is_some() && pveh == mveh)
+                            || (pveh.is_none() && mveh.is_none() && dist <= LIVE_PARTNER_PROMPT_DIST_M));
+                    if can_interact {
+                        keep_work = true;
+                        let player_yaw = crate::rva::entity_yaw(player);
+                        if let Some((prim, sec)) = crate::furniture::scan_context_targets(
+                            ppos,
+                            player_yaw,
+                            mpos,
+                            at_safehouse,
+                            pveh,
+                            mveh,
+                            now_ms,
+                        ) {
+                            CRIB_PROMPTS_VISIBLE.store(false, Ordering::Release);
+                            DISMISS_PROMPT_VISIBLE.store(false, Ordering::Release);
+                            FURNITURE_PROMPT_VISIBLE.store(true, Ordering::Release);
+                            let p_lbl = format!("Use {} with {partner_name}", prim.kind.prompt_noun());
+                            let s_lbl = sec.map(|t| format!("Use {} with {partner_name}", t.kind.prompt_noun()));
+                            crate::prompt::set_furniture_prompts(
+                                Some(&p_lbl),
+                                s_lbl.as_deref(),
+                                prim.kind.is_car(),
+                                None,
+                            );
+                        } else if pveh.is_none() && mveh.is_none() {
+                            FURNITURE_PROMPT_VISIBLE.store(false, Ordering::Release);
+                            CRIB_PROMPTS_VISIBLE.store(true, Ordering::Release);
+                            DISMISS_PROMPT_VISIBLE.store(false, Ordering::Release);
+                            let kb = crate::keybinds::current();
+                            let primary_bind = if crate::is_kbm_input_active() {
+                                crate::keybinds::crib_kb_to_icon_pad(kb.get(crate::keybinds::Action::SpendTime))
+                                    .unwrap_or(crate::keybinds::PadBind::NONE)
+                            } else {
+                                kb.get_pad(crate::keybinds::PadAction::SpendTime)
+                            };
+                            let p_lbl = format!("Spend Time With {partner_name}");
+                            crate::prompt::set_prompts_with_binds(
+                                Some(&p_lbl),
+                                primary_bind,
+                                None,
+                                crate::keybinds::PadBind::NONE,
+                            );
+                        } else {
+                            CRIB_PROMPTS_VISIBLE.store(false, Ordering::Release);
+                            DISMISS_PROMPT_VISIBLE.store(false, Ordering::Release);
+                            FURNITURE_PROMPT_VISIBLE.store(false, Ordering::Release);
+                            if !crate::fappages::wants_book_prompt() {
+                                crate::prompt::hide_all();
+                            }
+                        }
+                    } else if CRIB_PROMPTS_VISIBLE.swap(false, Ordering::AcqRel)
+                        || DISMISS_PROMPT_VISIBLE.swap(false, Ordering::AcqRel)
+                        || FURNITURE_PROMPT_VISIBLE.swap(false, Ordering::AcqRel)
+                    {
+                        crate::furniture::clear_active_target();
+                        if !crate::fappages::wants_book_prompt() {
+                            crate::prompt::hide_all();
+                        }
+                    }
+                }
+            }
+        } else if CRIB_PROMPTS_VISIBLE.swap(false, Ordering::AcqRel)
+            || DISMISS_PROMPT_VISIBLE.swap(false, Ordering::AcqRel)
+            || FURNITURE_PROMPT_VISIBLE.swap(false, Ordering::AcqRel)
+        {
+            crate::furniture::clear_active_target();
+            if !crate::fappages::wants_book_prompt() {
+                crate::prompt::hide_all();
+            }
+        }
+        if !keep_work {
             HAS_SCRIPT_WORK.store(false, Ordering::Release);
         }
         return;
@@ -1900,6 +2312,22 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
                     || (jason_veh.is_none() && mandy_veh.is_none() && dist <= CRIB_PROMPT_DIST_M));
 
             if can_scan_context {
+                let kb = crate::keybinds::current();
+                let (primary_bind, secondary_bind) = if crate::is_kbm_input_active() {
+                    (
+                        crate::keybinds::crib_kb_to_icon_pad(kb.get(crate::keybinds::Action::SpendTime))
+                            .unwrap_or(crate::keybinds::PadBind::NONE),
+                        crate::keybinds::crib_kb_to_icon_pad(kb.get(crate::keybinds::Action::SendHome))
+                            .unwrap_or(crate::keybinds::PadBind::NONE),
+                    )
+                } else {
+                    (
+                        kb.get_pad(crate::keybinds::PadAction::SpendTime),
+                        kb.get_pad(crate::keybinds::PadAction::SendHome),
+                    )
+                };
+                let s_dismiss_lbl = format!("Send {} Home", spec.display_name);
+                let on_foot_near = jason_veh.is_none() && mandy_veh.is_none() && dist <= CRIB_PROMPT_DIST_M;
                 let player_yaw = crate::rva::entity_yaw(player);
                 if let Some((prim, sec)) = crate::furniture::scan_context_targets(
                     ppos,
@@ -1910,33 +2338,40 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
                     mandy_veh,
                     now_ms,
                 ) {
+                    let show_dismiss = on_foot_near && !prim.kind.is_car();
                     CRIB_PROMPTS_VISIBLE.store(false, Ordering::Release);
+                    DISMISS_PROMPT_VISIBLE.store(show_dismiss, Ordering::Release);
                     FURNITURE_PROMPT_VISIBLE.store(true, Ordering::Release);
                     let p_lbl = format!("Use {} with {}", prim.kind.prompt_noun(), spec.display_name);
                     let s_lbl = sec.map(|t| format!("Use {} with {}", t.kind.prompt_noun(), spec.display_name));
-                    crate::prompt::set_furniture_prompts(Some(&p_lbl), s_lbl.as_deref(), prim.kind.is_car());
+                    let dismiss_arg = show_dismiss.then_some((s_dismiss_lbl.as_str(), secondary_bind));
+                    crate::prompt::set_furniture_prompts(Some(&p_lbl), s_lbl.as_deref(), prim.kind.is_car(), dismiss_arg);
                 } else if show_base_crib_prompts {
                     FURNITURE_PROMPT_VISIBLE.store(false, Ordering::Release);
                     CRIB_PROMPTS_VISIBLE.store(true, Ordering::Release);
-                    let kb = crate::keybinds::current();
-                    let (primary_bind, secondary_bind) = if crate::is_kbm_input_active() {
-                        (
-                            crate::keybinds::crib_kb_to_icon_pad(kb.get(crate::keybinds::Action::SpendTime))
-                                .unwrap_or(crate::keybinds::PadBind::NONE),
-                            crate::keybinds::crib_kb_to_icon_pad(kb.get(crate::keybinds::Action::SendHome))
-                                .unwrap_or(crate::keybinds::PadBind::NONE),
-                        )
-                    } else {
-                        (
-                            kb.get_pad(crate::keybinds::PadAction::SpendTime),
-                            kb.get_pad(crate::keybinds::PadAction::SendHome),
-                        )
-                    };
+                    DISMISS_PROMPT_VISIBLE.store(true, Ordering::Release);
                     let p_lbl = format!("Spend Time With {}", spec.display_name);
-                    let s_lbl = format!("Send {} Home", spec.display_name);
-                    crate::prompt::set_prompts_with_binds(Some(&p_lbl), primary_bind, Some(&s_lbl), secondary_bind);
+                    crate::prompt::set_prompts_with_binds(
+                        Some(&p_lbl),
+                        primary_bind,
+                        Some(&s_dismiss_lbl),
+                        secondary_bind,
+                    );
+                } else if on_foot_near {
+                    // Outdoors (or after finishing a truck-bed / car / wall scene) — always keep
+                    // native "Send <Name> Home" available so the player can dismiss their date anywhere!
+                    FURNITURE_PROMPT_VISIBLE.store(false, Ordering::Release);
+                    CRIB_PROMPTS_VISIBLE.store(false, Ordering::Release);
+                    DISMISS_PROMPT_VISIBLE.store(true, Ordering::Release);
+                    crate::prompt::set_prompts_with_binds(
+                        None,
+                        primary_bind,
+                        Some(&s_dismiss_lbl),
+                        secondary_bind,
+                    );
                 } else {
                     CRIB_PROMPTS_VISIBLE.store(false, Ordering::Release);
+                    DISMISS_PROMPT_VISIBLE.store(false, Ordering::Release);
                     FURNITURE_PROMPT_VISIBLE.store(false, Ordering::Release);
                     if !crate::fappages::wants_book_prompt() {
                         crate::prompt::hide_all();
@@ -1944,6 +2379,7 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
                 }
             } else {
                 CRIB_PROMPTS_VISIBLE.store(false, Ordering::Release);
+                DISMISS_PROMPT_VISIBLE.store(false, Ordering::Release);
                 FURNITURE_PROMPT_VISIBLE.store(false, Ordering::Release);
                 crate::furniture::clear_active_target();
                 if !crate::fappages::wants_book_prompt() {
@@ -2070,6 +2506,7 @@ fn start_dismissal_locked(
     }
     ACTIVE_MANDY_PED.store(0, Ordering::Release);
     ACTIVE_MANDY_HANDLE.store(0, Ordering::Release);
+    crate::undress::set_protected_companion_ped(0);
     unsafe { leave_player_group_locked(mandy, mandy_handle, spec.model_key, group, "dismiss") };
 
     let at_key_lento_crib = ppos.dist_2d(JASON_CRIB_CENTER) <= 45.0;
