@@ -326,6 +326,21 @@ pub const RVA_SET_PAD_SHAKE: usize = 0x04BD_F010;
 pub const ENTRY_SET_PAD_SHAKE: &[u8] =
     &[0x56, 0x57, 0x48, 0x83, 0xEC, 0x28, 0x41, 0x81, 0xF8, 0x00];
 
+/// GTA 6 `ioPad::ApplyEffects` (`0x140C16250`) and its `.rdata` vtable slot (`0x1465F1CF0`,
+/// patched by Vodka/Larp's PlayStation adaptive-trigger hook). `+0x48` / `+0x4C` hold L2 / R2
+/// after deadzone (`f32` in `0.0..=1.0`).
+pub const RVA_PAD_APPLY: usize = 0x00C1_6250;
+pub const ENTRY_PAD_APPLY: &[u8] = &[0x41, 0x57, 0x41, 0x56, 0x56];
+pub const RVA_PAD_APPLY_SLOT: usize = 0x065F_1CF0;
+pub const PAD_LEFT_TRIGGER_OFF: usize = 0x48;
+pub const PAD_RIGHT_TRIGGER_OFF: usize = 0x4C;
+
+/// Verified in-image `.rdata` `ioEffect` vtables whose `vtable[1]` returns the effect kind (`2`, `3`, `5`, `8`).
+pub const RVA_EFFECT_VTBL_OFF: usize = 0x065F_0AD0;
+pub const RVA_EFFECT_VTBL_FEEDBACK: usize = 0x065F_0AF0;
+pub const RVA_EFFECT_VTBL_VIBRATION: usize = 0x065F_0B30;
+pub const RVA_EFFECT_VTBL_SLOPE: usize = 0x065F_0B90;
+
 pub const RVA_APPLY_DAMAGE_TO_PED: usize = 0x04BE_15B0;
 pub const ENTRY_APPLY_DAMAGE_TO_PED: &[u8] =
     &[0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57];

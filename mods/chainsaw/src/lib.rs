@@ -7,13 +7,16 @@
 //! - Open the **native Weapon Wheel** and select **Chainsaw** (backed by Machete by default;
 //!   configurable under **Pause Menu -> Mod Settings -> Chainsaw**).
 //! - Pull-start cranks automatically on equip!
-//! - **Hold `RT` / `LMB`**: Rev & continuous forward chainsaw thrust (cuts peds with native damage,
-//!   ragdoll, blood spray VFX, controller rumble, and dynamic 2-stroke audio; sparks on vehicles!).
-//! - **Hold `LT + RT` / `RMB + LMB`**: Wide horizontal chainsaw crowd sweep!
+//! - **Hold `RT` / `R2` / `LMB`**: Rev & continuous forward chainsaw thrust (cuts peds with native damage,
+//!   ragdoll, blood spray VFX, controller rumble, DualSense adaptive triggers & USB HD haptics,
+//!   and dynamic 2-stroke audio; sparks on vehicles!).
+//! - **Hold `LT + RT` / `L2 + R2` / `RMB + LMB`**: Wide horizontal chainsaw crowd sweep!
 
 pub mod anim;
 pub mod audio;
 pub mod chainsaw;
+pub mod dualsense;
+pub mod haptics;
 pub mod icon;
 pub mod math;
 pub mod rva;
@@ -32,8 +35,9 @@ use crate::anim::{
     hook_skeleton_update,
 };
 use crate::chainsaw::{
-    AUTO_GRANT, ENABLED, EQUIP_NOW_REQ, GORE_VFX_ON, RUMBLE_ON, SLOT_CHOICE, SLOT_NAMES,
-    VOLUME_CHOICE, VOLUME_NAMES, WEDGE_CHOICE, WEDGE_NAMES,
+    AUTO_GRANT, DS_HAPTICS_CHOICE, DS_TRIGGERS_ON, ENABLED, EQUIP_NOW_REQ, GORE_VFX_ON,
+    HAPTICS_NAMES, RUMBLE_ON, SLOT_CHOICE, SLOT_NAMES, VOLUME_CHOICE, VOLUME_NAMES,
+    WEDGE_CHOICE, WEDGE_NAMES,
 };
 use crate::rva::{
     BASE, ENTRY_CR_SKELETON_POSE_UPDATE, ENTRY_CR_SKELETON_UPDATE, ENTRY_LOCALIZED_TEXT_RESOLVE,
@@ -195,6 +199,27 @@ extern "C" fn set_rumble(v: bool) {
     RUMBLE_ON.store(v, Ordering::Release);
 }
 
+extern "C" fn ds_haptics_values(ctx: *mut c_void, push: sdk::CValuesPush) {
+    for &name in HAPTICS_NAMES {
+        push(ctx, name.as_ptr(), name.len());
+    }
+}
+extern "C" fn get_ds_haptics_choice() -> usize {
+    DS_HAPTICS_CHOICE.load(Ordering::Acquire)
+}
+extern "C" fn set_ds_haptics_choice(idx: usize) {
+    DS_HAPTICS_CHOICE.store(idx.min(HAPTICS_NAMES.len() - 1), Ordering::Release);
+    chainsaw::apply_haptics_setting();
+}
+
+extern "C" fn get_ds_triggers() -> bool {
+    DS_TRIGGERS_ON.load(Ordering::Acquire)
+}
+extern "C" fn set_ds_triggers(v: bool) {
+    DS_TRIGGERS_ON.store(v, Ordering::Release);
+    chainsaw::on_ds_triggers_changed();
+}
+
 extern "C" fn volume_values(ctx: *mut c_void, push: sdk::CValuesPush) {
     for &name in VOLUME_NAMES {
         push(ctx, name.as_ptr(), name.len());
@@ -240,7 +265,7 @@ fn register_mod_settings() {
         "Chainsaw",
         "chainsaw.on",
         "Chainsaw Weapon",
-        "Enables the playable gas Chainsaw on the native Weapon Wheel. Hold RT/LMB to rev & saw; hold LT+RT / RMB+LMB for a wide horizontal sweep.",
+        "Enables the playable gas Chainsaw on the native Weapon Wheel. Hold R2 / RT / LMB to rev & saw; hold L2+R2 / LT+RT / RMB+LMB for a wide horizontal sweep.",
         get_enabled,
         set_enabled,
     );
@@ -303,6 +328,23 @@ fn register_mod_settings() {
         get_rumble,
         set_rumble,
     );
+    sdk::register_choice(
+        "Chainsaw",
+        "chainsaw.ds_haptics",
+        "DualSense HD Haptics",
+        "Strength of 48 kHz DualSense USB voice-coil haptic feedback for pull-start, engine throb, flesh cuts, and sparks.",
+        ds_haptics_values,
+        get_ds_haptics_choice,
+        set_ds_haptics_choice,
+    );
+    sdk::register_switch(
+        "Chainsaw",
+        "chainsaw.ds_triggers",
+        "DualSense Adaptive Triggers",
+        "Drives L2/R2 adaptive trigger resistance and throttle/cutting vibration on PlayStation DualSense controllers.",
+        get_ds_triggers,
+        set_ds_triggers,
+    );
 }
 
 #[unsafe(no_mangle)]
@@ -329,6 +371,7 @@ pub extern "C" fn bbc_mod_init(base: usize, tls_index: u32) {
 
         register_mod_settings();
         chainsaw::apply_volume_setting();
+        chainsaw::apply_haptics_setting();
         chainsaw::refresh_dynamic_labels();
 
         let mut hooks_ok = 0u32;
@@ -411,15 +454,17 @@ pub extern "C" fn bbc_mod_init(base: usize, tls_index: u32) {
         };
 
         let icon_ok = icon::install(base);
+        let (pad_ok, ds_trig_ok) = dualsense::install_pad_hook(base);
 
         let summary = format!(
-            "chainsaw plugin v{}: {hooks_ok}/4 core hooks (text={text_ok}) + cloth={}/2 + icon={icon_ok} (slot={}, wedge={}, vfx={}, rumble={})",
+            "chainsaw plugin v{}: {hooks_ok}/4 core hooks (text={text_ok}) + cloth={}/2 + icon={icon_ok} + pad={pad_ok} ds_trig={ds_trig_ok} (slot={}, wedge={}, vfx={}, rumble={}, ds_haptics={})",
             env!("CARGO_PKG_VERSION"),
             u32::from(cloth_sync_ok) + u32::from(cloth_init_ok),
             SLOT_NAMES[SLOT_CHOICE.load(Ordering::Acquire)],
             WEDGE_NAMES[WEDGE_CHOICE.load(Ordering::Acquire)],
             GORE_VFX_ON.load(Ordering::Acquire),
             RUMBLE_ON.load(Ordering::Acquire),
+            HAPTICS_NAMES[DS_HAPTICS_CHOICE.load(Ordering::Acquire)],
         );
         tracing::info!("{summary}");
         sdk::log_host(&summary);
