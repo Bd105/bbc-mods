@@ -1,3 +1,23 @@
+## BBC Mods v0.7.36 + BBC Mod Manager v0.3.36 — Patch Notes
+
+### Chainsaw Weapon (WIP) v0.1.5 (`mods/chainsaw.dll` — DualSense Support, Adaptive Triggers & USB HD Haptics, PR #38 by @Bd105)
+- **Native PlayStation DualSense & DualShock Trigger Input (`R2` / `L2`):**
+  - Pre-samples `CControl` attack/aim before vanilla melee suppression and adds a soft-verified `ioPad::ApplyEffects` detour (`0x00C1_6250`) to read analog `R2` (`+0x4C`) and `L2` (`+0x48`) directly when VODKA/LARP routes PlayStation controllers over HID.
+- **DualSense Adaptive Triggers (`L2` / `R2`):**
+  - Submits verified in-image `ioEffect` states (`Off`, `Feedback`, `Vibration`, `Slope`) for pull-start cranking, progressive idle `Slope` tension, RPM-scaled `Vibration` (`24–51 Hz`) during revving and `L2 + R2` wide sweeps, heavy `19 Hz` bogged resistance while cutting flesh, and `40–42 Hz` chatter when grinding vehicle metal — releasing cleanly on pause, unequip, or toggle-off.
+- **48 kHz DualSense USB HD Haptic Feedback:**
+  - Adds a dedicated WASAPI shared-mode `chainsaw-haptics` thread targeting the 4-channel USB DualSense endpoint (`channels 3 & 4` voice-coil actuators only, keeping speaker `channels 1 & 2` silent) with physically modeled starter-cord pawl ratchets, ignition bark, 2-stroke firing pulses, wide-sweep stereo grip panning, flesh/metal bite grit, and a 95 ms dismemberment recoil kick. Automatically defers standard `set_pad_shake` rumble while USB HD haptics are active (keeping standard rumble on Xbox, DualShock 4, and Bluetooth).
+- **Pause Menu → `Mod Settings` → `Chainsaw`:**
+  - Added **DualSense HD Haptics** (`Off`, `Low`, `Medium` [default], `High`) and **DualSense Adaptive Triggers** (`On` [default] / `Off`), and updated help text to list `R2 / RT / LMB` and `L2+R2 / LT+RT / RMB+LMB`.
+
+### Mod Settings & VISF (`bbc_mods.dll` — PR #31 by @Bd105)
+- **Device-Filtered Intimacy Keybinds:** Added a session-only **Show Keybinds** (`Keyboard & Mouse` / `Controller`) selector at the top of **Pause Menu → Mod Settings → Intimacy** so only the selected device's keybinds are listed at once.
+
+### BBC Mod Manager v0.3.36
+- Updated built-in catalog (`v0.7.36`) for **Chainsaw Weapon (WIP) v0.1.5** (including the **DualSense Adaptive Triggers** toggle).
+
+---
+
 ## BBC Mods v0.7.35 + BBC Mod Manager v0.3.35 — Patch Notes
 
 ### Car Trunk Wardrobe v1.0.0 (`mods/car_wardrobe.dll`) — **NEW Native Car Trunk Wardrobe**
