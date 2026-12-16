@@ -185,6 +185,38 @@ enum OutfitChoice {
 }
 
 static SCENE_ACTIVE: AtomicBool = AtomicBool::new(false);
+/// Post-press delay after tapping the End Scene combination before stopping the animation.
+const USER_EXIT_DELAY_MS: u64 = 1500;
+static PENDING_USER_EXIT_AT_MS: AtomicU64 = AtomicU64::new(0);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PendingExitStep {
+    Idle,
+    Armed { exit_at_ms: u64 },
+    Waiting,
+    Fire,
+}
+
+/// Advances the post-press delayed scene exit countdown:
+/// - When idle (`pending_exit_at_ms == 0`) and `exit_pressed` is true, arms a `USER_EXIT_DELAY_MS`
+///   countdown (`1500 ms`).
+/// - While armed, ignores duplicate exit presses and returns `Fire` once `now_ms >= pending_exit_at_ms`.
+#[inline]
+fn step_pending_user_exit(now_ms: u64, pending_exit_at_ms: u64, exit_pressed: bool) -> PendingExitStep {
+    if pending_exit_at_ms != 0 {
+        if now_ms >= pending_exit_at_ms {
+            PendingExitStep::Fire
+        } else {
+            PendingExitStep::Waiting
+        }
+    } else if exit_pressed {
+        PendingExitStep::Armed {
+            exit_at_ms: now_ms.saturating_add(USER_EXIT_DELAY_MS).max(1),
+        }
+    } else {
+        PendingExitStep::Idle
+    }
+}
 
 pub(crate) fn is_enabled() -> bool {
     ENABLED.load(Ordering::Relaxed)
@@ -811,6 +843,7 @@ fn start_scene(
 
     SELECTED_STAGE.store(0, Ordering::Relaxed);
     NUDGE_MODE.store(2, Ordering::Relaxed);
+    PENDING_USER_EXIT_AT_MS.store(0, Ordering::Release);
     SCENE_ACTIVE.store(true, Ordering::Release);
     if let Ok(mut s) = SESSION.lock() {
         *s = SceneSession {
@@ -1107,6 +1140,7 @@ fn switch_stage(delta: isize) {
 
 fn stop_scene(reason: &str) {
     SCENE_ACTIVE.store(false, Ordering::Release);
+    PENDING_USER_EXIT_AT_MS.store(0, Ordering::Release);
     mute_dualsense_outputs();
     let (was_active, was_from_mandy_sink, a0, a1) = {
         let Ok(mut s) = SESSION.lock() else { return };
@@ -1716,11 +1750,26 @@ fn tick_frame() {
         }
         hit
     };
-    if check_kb_scene(keybinds::Action::EndScene, &mut wheel_consumed)
-        || pad_act_ex(keybinds::PadAction::EndScene, scene_mods)
-    {
-        stop_scene("user exit");
-        return;
+    let exit_pressed = check_kb_scene(keybinds::Action::EndScene, &mut wheel_consumed)
+        || pad_act_ex(keybinds::PadAction::EndScene, scene_mods);
+    match step_pending_user_exit(
+        now,
+        PENDING_USER_EXIT_AT_MS.load(Ordering::Acquire),
+        exit_pressed,
+    ) {
+        PendingExitStep::Fire => {
+            PENDING_USER_EXIT_AT_MS.store(0, Ordering::Release);
+            stop_scene("user exit");
+            return;
+        }
+        PendingExitStep::Armed { exit_at_ms } => {
+            PENDING_USER_EXIT_AT_MS.store(exit_at_ms, Ordering::Release);
+            scene_toast("INTIMACY", "Ending scene...", 1.5);
+            tracing::info!(
+                "intimacy: user exit requested -> ending scene in {USER_EXIT_DELAY_MS}ms"
+            );
+        }
+        PendingExitStep::Waiting | PendingExitStep::Idle => {}
     }
     if check_kb_scene(keybinds::Action::NextStage, &mut wheel_consumed)
         || pad_act_ex(keybinds::PadAction::NextStage, scene_mods)
@@ -3259,5 +3308,33 @@ mod tests {
         let k_w = KeyLatch::from_test_state(&[], &[], 120);
         assert!(k_w.chord_pressed_ex(bare_wheel, &mods));
         assert!(!k_w.chord_pressed_ex(ctrl_wheel, &mods));
+    }
+
+    #[test]
+    fn user_exit_waits_for_post_press_delay_before_stopping() {
+        use super::{PendingExitStep, USER_EXIT_DELAY_MS, step_pending_user_exit};
+
+        assert_eq!(step_pending_user_exit(1000, 0, false), PendingExitStep::Idle);
+        let armed = step_pending_user_exit(1000, 0, true);
+        assert_eq!(
+            armed,
+            PendingExitStep::Armed {
+                exit_at_ms: 1000 + USER_EXIT_DELAY_MS,
+            }
+        );
+        let exit_at = 1000 + USER_EXIT_DELAY_MS;
+        // Mid-countdown frames wait and ignore duplicate presses without extending the timer.
+        assert_eq!(step_pending_user_exit(1500, exit_at, false), PendingExitStep::Waiting);
+        assert_eq!(step_pending_user_exit(2000, exit_at, true), PendingExitStep::Waiting);
+        assert_eq!(
+            step_pending_user_exit(exit_at - 1, exit_at, false),
+            PendingExitStep::Waiting
+        );
+        // Once the 1.5s delay elapses, exit fires cleanly.
+        assert_eq!(step_pending_user_exit(exit_at, exit_at, false), PendingExitStep::Fire);
+        assert_eq!(
+            step_pending_user_exit(exit_at + 40, exit_at, false),
+            PendingExitStep::Fire
+        );
     }
 }
