@@ -1,15 +1,15 @@
 //! Standalone 1-click Mandy Skin/Areola Texture Patcher (`Mandy-Areola-Patcher.exe`).
 //!
 //! Double-click (GUI mode):
-//!   - Auto-detects the GTA 6 folder from a sibling `game-dir.txt` if present, otherwise opens a
-//!     native Windows folder picker for your `GTA 6` folder.
+//!   - Auto-detects the the Xbox title folder from a sibling `game-dir.txt` if present, otherwise opens a
+//!     native Windows folder picker for your `the Xbox title` folder.
 //!   - If stock: backs up `ttdb_peds_1_3.ttpf.bbc-orig` and applies the Mandy areola patch.
 //!   - If already patched: offers 1-click Restore to stock.
 //!
 //! CLI mode:
-//!   Mandy-Areola-Patcher.exe --status <gta6-folder-or-ttpf>
-//!   Mandy-Areola-Patcher.exe --patch <gta6-folder-or-ttpf>
-//!   Mandy-Areola-Patcher.exe --restore <gta6-folder-or-ttpf>
+//!   Mandy-Areola-Patcher.exe --status <the Xbox title-folder-or-ttpf>
+//!   Mandy-Areola-Patcher.exe --patch <the Xbox title-folder-or-ttpf>
+//!   Mandy-Areola-Patcher.exe --restore <the Xbox title-folder-or-ttpf>
 
 use std::path::{Path, PathBuf};
 use std::time::Instant;
@@ -127,7 +127,7 @@ fn run_gui() -> i32 {
             let ans = rfd::MessageDialog::new()
                 .set_title("BBC Mods — Mandy Skin/Areola Patcher")
                 .set_description(&format!(
-                    "Detected GTA 6 folder:\n{}\n\nUse this folder? (Click No to pick a different folder.)",
+                    "Detected the Xbox title folder:\n{}\n\nUse this folder? (Click No to pick a different folder.)",
                     p.display()
                 ))
                 .set_buttons(rfd::MessageButtons::YesNoCancel)
@@ -135,7 +135,7 @@ fn run_gui() -> i32 {
             match ans {
                 rfd::MessageDialogResult::Yes => p,
                 rfd::MessageDialogResult::No => match rfd::FileDialog::new()
-                    .set_title("Select your GTA 6 game folder (containing data\\ttdb\\peds\\ttdb_peds_1_3.ttpf)")
+                    .set_title("Select your the Xbox title game folder (containing data\\ttdb\\peds\\ttdb_peds_1_3.ttpf)")
                     .pick_folder()
                 {
                     Some(d) => d,
@@ -145,7 +145,7 @@ fn run_gui() -> i32 {
             }
         }
         None => match rfd::FileDialog::new()
-            .set_title("Select your GTA 6 game folder (containing data\\ttdb\\peds\\ttdb_peds_1_3.ttpf)")
+            .set_title("Select your the Xbox title game folder (containing data\\ttdb\\peds\\ttdb_peds_1_3.ttpf)")
             .pick_folder()
         {
             Some(d) => d,
@@ -159,7 +159,7 @@ fn run_gui() -> i32 {
             let ok = rfd::MessageDialog::new()
                 .set_title("Apply Mandy Skin/Areola Patch?")
                 .set_description(&format!(
-                    "Found stock GTA 6 texture:\n{}\n\nThis will:\n• Back up your original file to ttdb_peds_1_3.ttpf.bbc-orig\n• Patch ONLY Mandy's chest diffuse texture (#988) with tone-matched rosy-tan areolas\n• Leave Lucia, Vicki, and all other textures untouched\n\nMake sure GTA 6 is closed. Continue?",
+                    "Found stock game texture:\n{}\n\nThis will:\n• Back up your original file to ttdb_peds_1_3.ttpf.bbc-orig\n• Patch ONLY Mandy's chest diffuse texture (#988) with tone-matched rosy-tan areolas\n• Leave Lucia, Vicki, and all other textures untouched\n\nMake sure the Xbox title is closed. Continue?",
                     info.ttpf_path.display()
                 ))
                 .set_buttons(rfd::MessageButtons::YesNo)
@@ -174,7 +174,7 @@ fn run_gui() -> i32 {
                     rfd::MessageDialog::new()
                         .set_title("Mandy Areola Patch Complete")
                         .set_description(&format!(
-                            "Successfully patched in {:.1}s!\n\nFile: {}\nChanged blocks: {} (mip0) / {} (mip1)\nOriginal backup saved as ttdb_peds_1_3.ttpf.bbc-orig.\n\nLaunch GTA 6 normally — Mandy's areolas will now appear in-game.",
+                            "Successfully patched in {:.1}s!\n\nFile: {}\nChanged blocks: {} (mip0) / {} (mip1)\nOriginal backup saved as ttdb_peds_1_3.ttpf.bbc-orig.\n\nLaunch the Xbox title normally — Mandy's areolas will now appear in-game.",
                             t0.elapsed().as_secs_f64(),
                             info.ttpf_path.display(),
                             rep.mip0_blocks_changed,
@@ -242,7 +242,7 @@ fn run_gui() -> i32 {
                 .set_level(rfd::MessageLevel::Error)
                 .set_title("Cannot Patch Folder")
                 .set_description(&format!(
-                    "{}\n\nPlease pick your GTA 6 game folder (the folder containing data\\ttdb\\peds\\ttdb_peds_1_3.ttpf).",
+                    "{}\n\nPlease pick your the Xbox title game folder (the folder containing data\\ttdb\\peds\\ttdb_peds_1_3.ttpf).",
                     info.detail
                 ))
                 .set_buttons(rfd::MessageButtons::Ok)

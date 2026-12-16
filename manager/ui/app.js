@@ -627,8 +627,8 @@ function renderMods() {
     const pStatusText = pp.state === "patched"
       ? "Patched — 20 Pester AI profile portraits + custom Pester (flame) & Fappages (\"FP\") phone icons installed."
       : pp.state === "stock"
-        ? "Not patched — stock GTA 6 has placeholder icons/cards. Click Apply below (takes ~0.4s, backs up original automatically)."
-        : pp.detail || "Pick your GTA 6 game folder to patch Pester portraits & custom phone app icons.";
+        ? "Not patched — stock game has placeholder icons/cards. Click Apply below (takes ~0.4s, backs up original automatically)."
+        : pp.detail || "Pick your the Xbox title game folder to patch Pester portraits & custom phone app icons.";
     pCard.append(el("div", "patch-status", pStatusText));
     if (pp.game_dir) {
       pCard.append(el("div", "patch-path", pp.game_dir));
@@ -668,8 +668,8 @@ function renderMods() {
     const statusText = mp.state === "patched"
       ? "Patched — Mandy's chest skin has tone-matched rosy-tan areolas."
       : mp.state === "stock"
-        ? "Not patched — stock GTA 6 has no painted areolas on Mandy. Click Apply below (backs up original automatically)."
-        : mp.detail || "Pick your GTA 6 game folder to patch Mandy's chest texture.";
+        ? "Not patched — stock game has no painted areolas on Mandy. Click Apply below (backs up original automatically)."
+        : mp.detail || "Pick your the Xbox title game folder to patch Mandy's chest texture.";
     card.append(el("div", "patch-status", statusText));
     if (mp.game_dir) {
       card.append(el("div", "patch-path", mp.game_dir));
@@ -700,13 +700,13 @@ function renderMods() {
         disabled: restBtn.disabled,
       });
     }
-    const dirBtn = el("button", "btn", mp.game_dir ? "Change GTA 6 Folder" : "Pick GTA 6 Folder");
+    const dirBtn = el("button", "btn", mp.game_dir ? "Change the Xbox title Folder" : "Pick the Xbox title Folder");
     dirBtn.disabled = busy || S.running;
     dirBtn.onclick = pickGameDir;
     actions.append(dirBtn);
     zones[1].push({
       el: dirBtn,
-      help: "Pick your GTA 6 game folder (the folder containing data\\ttdb\\peds\\ttdb_peds_1_3.ttpf).",
+      help: "Pick your the Xbox title game folder (the folder containing data\\ttdb\\peds\\ttdb_peds_1_3.ttpf).",
       act: pickGameDir,
       disabled: dirBtn.disabled,
     });
@@ -1420,12 +1420,12 @@ async function pickGameDir() {
   if (busy || (S && S.running)) return;
   try { S = await call("pick_game_dir"); } catch { return; }
   render();
-  if (S.mandy_patch && S.mandy_patch.game_dir) toast("GTA 6 game folder set.", true);
+  if (S.mandy_patch && S.mandy_patch.game_dir) toast("the Xbox title game folder set.", true);
 }
 
 async function applyMandyPatch() {
   if (busy || !S) return;
-  if (S.running) { toast("Close GTA 6 first before patching the texture file."); return; }
+  if (S.running) { toast("Close the Xbox title first before patching the texture file."); return; }
   const ok = await confirmBox(
     "Apply Mandy Skin/Areola Patch?",
     "Backs up data\\ttdb\\peds\\ttdb_peds_1_3.ttpf to ttdb_peds_1_3.ttpf.bbc-orig and patches ONLY Mandy's chest diffuse (#988) with tone-matched rosy-tan areolas (takes ~2 seconds). Lucia, Vicki, and all other textures stay untouched.",
@@ -1439,7 +1439,7 @@ async function applyMandyPatch() {
     if (S.mandy_patch && S.mandy_patch.state === "patched") {
       banner("Mandy Areola Patch Applied", "Original backed up as ttdb_peds_1_3.ttpf.bbc-orig.");
     } else {
-      toast("Patch cancelled — no GTA 6 folder selected.", true);
+      toast("Patch cancelled — no the Xbox title folder selected.", true);
     }
   } catch {
     banner("Mandy Patch Failed", "See the message on the right.", true);
@@ -1451,7 +1451,7 @@ async function applyMandyPatch() {
 
 async function restoreMandyPatch() {
   if (busy || !S) return;
-  if (S.running) { toast("Close GTA 6 first before restoring the texture file."); return; }
+  if (S.running) { toast("Close the Xbox title first before restoring the texture file."); return; }
   const ok = await confirmBox(
     "Restore Original Texture?",
     "Restores the untouched stock ttdb_peds_1_3.ttpf from ttdb_peds_1_3.ttpf.bbc-orig.",
@@ -1473,7 +1473,7 @@ async function restoreMandyPatch() {
 
 async function applyPesterPatch(skipConfirm) {
   if (busy || !S) return false;
-  if (S.running) { toast("Close GTA 6 first before patching the UI archive."); return false; }
+  if (S.running) { toast("Close the Xbox title first before patching the UI archive."); return false; }
   if (skipConfirm !== true) {
     const ok = await confirmBox(
       "Apply Pester & Fappages UI Art Patch?",
@@ -1490,7 +1490,7 @@ async function applyPesterPatch(skipConfirm) {
       banner("Pester & Fappages UI Patch Applied", "Original backed up as ttdb_ui.ttpf.bbc-orig.");
       return true;
     } else {
-      toast("Patch cancelled — no GTA 6 folder selected.", true);
+      toast("Patch cancelled — no the Xbox title folder selected.", true);
       return false;
     }
   } catch {
@@ -1504,7 +1504,7 @@ async function applyPesterPatch(skipConfirm) {
 
 async function restorePesterPatch() {
   if (busy || !S) return;
-  if (S.running) { toast("Close GTA 6 first before restoring the UI archive."); return; }
+  if (S.running) { toast("Close the Xbox title first before restoring the UI archive."); return; }
   const ok = await confirmBox(
     "Restore Original UI Archive?",
     "Restores the untouched stock ttdb_ui.ttpf from ttdb_ui.ttpf.bbc-orig.",

@@ -3,14 +3,14 @@
 //! smoothing**, and **exact `0x144DA5740`-matching object-matrix rebuild** (`part0` + `part1+`
 //! clothing/attachment bones).
 //!
-//! Hooked into GTA 6's `crSkeleton::PoseAndUpdateFused` (`0x04DA_5740`) and `crSkeleton::Update`
+//! Hooked into the game's `crSkeleton::PoseAndUpdateFused` (`0x04DA_5740`) and `crSkeleton::Update`
 //! (`0x04DA_4DB0`):
 //! - Runs the full posture measurement, additive spine/clavicle/head deltas, 2-bone arm IK, and
 //!   shoulder/elbow/wrist helper cleanup **once per frame inside `PoseAndUpdateFused`** on the
 //!   untouched vanilla pose, caching the resulting absolute local quaternions.
 //! - Makes subsequent `crSkeleton::Update` calls in the same frame **100% idempotent** (re-writes
 //!   the cached local quaternions — zero cumulative spine/clavicle stacking!).
-//! - Rebuilds object matrices using GTA 6's exact `0x144DA5740` algorithm (`get_bone_parent` +
+//! - Rebuilds object matrices using the game's exact `0x144DA5740` algorithm (`get_bone_parent` +
 //!   `RVA_COMPUTE_BONE_OBJ` `0x04DA_5AE0` for `parent_slot == -1`) instead of `0x04DA_4DB0`, so
 //!   `part1+` clothing/shirt/attachment bones never snap to entity origin `(0, 0, 0)`.
 
@@ -734,7 +734,7 @@ unsafe fn solve_and_apply_chainsaw_pose(skel: usize) {
     }
 
     // 9. Final exact object-matrix rebuild over ALL `0..total_bones` (`part0` + `part1+` clothing!)
-    //    right before `fwAnimDirector::UpdateSecondaryMotion` runs GTA 6's native cloth pass!
+    //    right before `fwAnimDirector::UpdateSecondaryMotion` runs the game's native cloth pass!
     unsafe { rebuild_object_matrices_range(skel, 0, total_bones) };
 }
 

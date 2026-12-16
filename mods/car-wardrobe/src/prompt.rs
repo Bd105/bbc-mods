@@ -1,6 +1,6 @@
-//! Native GTA 6 3D World-Space Floating `CUiPrompt` (`"Wardrobe"` on `INPUT_CONTEXT_X`).
+//! native in-game 3D World-Space Floating `CUiPrompt` (`"Wardrobe"` on `INPUT_CONTEXT_X`).
 //!
-//! Uses GTA 6's exact 3D floating world-space prompt pipeline — the SAME system that floats
+//! Uses the game's exact 3D floating world-space prompt pipeline — the SAME system that floats
 //! `[Tab] LOADOUT`, `[R] STORAGE (0/4)`, and `[F] CLOSE` directly on the back of your vehicle:
 //! - `FLAG_WORLD_SPACE = 26` (`[prompt + 0xC3] |= 0x04`)
 //! - `FLAG_USE_WORLD_POINT = 73` (`[prompt + 0xC8]` bit 9 -> `CWorldPoint::GetPos(prompt + 0x60)`)
@@ -298,7 +298,7 @@ fn ensure_init(st: &mut PromptState, b: usize, initial_pos: Vec3) -> bool {
 
 /// Shows or hides the 3D floating `"Wardrobe"` prompt at `world_pos` on the back of the car
 /// and returns `true` on the rising edge when pressed.
-/// Must be called on GTA 6's script thread under `RVA_NATIVES_LOCK`.
+/// Must be called on the Xbox title's script thread under `RVA_NATIVES_LOCK`.
 pub fn update_and_poll(world_pos: Option<Vec3>) -> bool {
     let b = base();
     if b == 0 {

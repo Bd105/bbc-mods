@@ -1,4 +1,4 @@
-﻿//! Non-Premium & Zero-Setup Spotify integration (works with BOTH Spotify Free Web Player at
+//! Non-Premium & Zero-Setup Spotify integration (works with BOTH Spotify Free Web Player at
 //! `open.spotify.com` in Chrome/Edge/Brave/Firefox/Opera/Vivaldi AND the Spotify Desktop app):
 //!
 //! Dual-layer architecture so Spotify ALWAYS works even if Windows' `NPSMSvc` (SMTC) service hangs:
@@ -11,7 +11,7 @@
 //!    hard 50ms `SMTO_ABORTIFHUNG` timeout ONLY on that process's window, and sends Play/Pause/Skip via
 //!    `PostMessageW(WM_APPCOMMAND)` (Spotify Desktop) or state-aware hardware media keys (Web Player)!
 //! 3. **Volume & Live Ducking — WASAPI `IAudioSessionManager2` -> `ISimpleAudioVolume`:**
-//!    Smoothly matches GTA 6 car radio loudness, Pause Menu sliders, car-exit auto-pause, and Lucia
+//!    Smoothly matches the Xbox title car radio loudness, Pause Menu sliders, car-exit auto-pause, and Lucia
 //!    phone-call / cutscene ducking without touching `NPSMSvc`.
 
 use std::cell::OnceCell;

@@ -1,4 +1,4 @@
-﻿param(
+param(
     [string]$RadioDir = (Split-Path -Parent $PSScriptRoot)
 )
 
@@ -148,7 +148,7 @@ function Load-RadioConfig {
 function Save-RadioConfig($cfg) {
     $sb = New-Object System.Text.StringBuilder
     [void]$sb.AppendLine('; ============================================================================')
-    [void]$sb.AppendLine('; GTA 6 Custom Radio & Free Spotify Mod - stations.ini')
+    [void]$sb.AppendLine('; the Xbox title Custom Radio & Free Spotify Mod - stations.ini')
     [void]$sb.AppendLine('; Managed by Edit-Radio-Stations.cmd (safe to edit here too!)')
     [void]$sb.AppendLine('; ============================================================================')
     [void]$sb.AppendLine('')
@@ -365,7 +365,7 @@ function Show-StationDialog([string]$Mode, $Existing = $null) {
     $nameLabel = if ($Mode -eq 'youtube') {
         '2. Station Name (auto-filled from YouTube — edit if you want):'
     } else {
-        'Station Name (shown on GTA 6 Radio Wheel):'
+        'Station Name (shown on the Xbox title Radio Wheel):'
     }
 
     # For YouTube, put Link FIRST so pasting immediately auto-fills Station Name below it!
@@ -618,7 +618,7 @@ $fieldsMarkup
 $xaml = @'
 <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="GTA 6 Custom Radio &amp; Free Spotify Editor" Width="820" Height="620" MinWidth="760" MinHeight="560"
+        Title="the Xbox title Custom Radio &amp; Free Spotify Editor" Width="820" Height="620" MinWidth="760" MinHeight="560"
         WindowStartupLocation="CenterScreen" Background="#101017" Foreground="#F2F2F7" FontFamily="Segoe UI">
   <Window.Resources>
     <Style TargetType="Button" x:Key="PillBtn">
@@ -650,7 +650,7 @@ $xaml = @'
     <!-- Header -->
     <DockPanel Grid.Row="0" Margin="0,0,0,14">
       <StackPanel>
-        <TextBlock Text="GTA 6 CUSTOM RADIO &amp; FREE SPOTIFY" FontSize="21" FontWeight="Bold" Foreground="#FFFFFF"/>
+        <TextBlock Text="the Xbox title CUSTOM RADIO &amp; FREE SPOTIFY" FontSize="21" FontWeight="Bold" Foreground="#FFFFFF"/>
         <TextBlock Text="Add YouTube playlists, local MP3 folders, or connect Free Spotify Web Player — no config editing required." Foreground="#9E9EB5" FontSize="12.5" Margin="0,3,0,0"/>
       </StackPanel>
       <Button x:Name="SaveTopBtn" DockPanel.Dock="Right" Content="Save All Changes" Style="{StaticResource PillBtn}" Background="#1DB954" Height="38" VerticalAlignment="Center"/>
@@ -716,7 +716,7 @@ $xaml = @'
           <StackPanel Grid.Row="2" Orientation="Horizontal" Margin="0,10,0,8">
             <Button x:Name="EditBtn" Content="Edit Selected" Style="{StaticResource PillBtn}" Background="#363650" Margin="0,0,10,0"/>
             <Button x:Name="RemoveBtn" Content="Remove Selected" Style="{StaticResource PillBtn}" Background="#6B2230" Margin="0,0,14,0"/>
-            <TextBlock x:Name="HintLbl" Text="Tip: After saving, you can reload live in GTA 6 via Pause -> Mod Settings -> Custom Radio -> Reload Stations." Foreground="#8C8CA4" VerticalAlignment="Center" FontSize="12"/>
+            <TextBlock x:Name="HintLbl" Text="Tip: After saving, you can reload live in the game via Pause -> Mod Settings -> Custom Radio -> Reload Stations." Foreground="#8C8CA4" VerticalAlignment="Center" FontSize="12"/>
           </StackPanel>
 
           <!-- YouTube Tools Checker -->
@@ -760,14 +760,14 @@ $xaml = @'
             <Border Background="#1D1D2B" CornerRadius="7" Padding="14" Margin="0,0,0,10">
               <StackPanel>
                 <TextBlock Text="2. Start a playlist or song once" FontWeight="Bold" FontSize="13.5" Foreground="#FFFFFF"/>
-                <TextBlock Text="Click Play on any playlist, album, or radio mix in Spotify Web Player (you can press Pause right after). This registers Spotify with Windows Media Controls so GTA 6 can see the song name, artist, and control play/pause/volume." Foreground="#C5C5D6" FontSize="12.5" Margin="0,4,0,0" TextWrapping="Wrap"/>
+                <TextBlock Text="Click Play on any playlist, album, or radio mix in Spotify Web Player (you can press Pause right after). This registers Spotify with Windows Media Controls so the Xbox title can see the song name, artist, and control play/pause/volume." Foreground="#C5C5D6" FontSize="12.5" Margin="0,4,0,0" TextWrapping="Wrap"/>
               </StackPanel>
             </Border>
 
             <Border Background="#1D1D2B" CornerRadius="7" Padding="14" Margin="0,0,0,10">
               <StackPanel>
                 <TextBlock Text="3. Keep that tab open &amp; unmuted, then tune in-game!" FontWeight="Bold" FontSize="13.5" Foreground="#FFFFFF"/>
-                <TextBlock Text="Leave the Spotify browser tab open in the background (make sure the browser tab isn't muted). Jump into GTA 6, get in any car, open the Radio Wheel, and pick the green Spotify icon! Volume matching, auto-pause when leaving your car, and ducking during phone calls &amp; cutscenes all happen automatically." Foreground="#C5C5D6" FontSize="12.5" Margin="0,4,0,0" TextWrapping="Wrap"/>
+                <TextBlock Text="Leave the Spotify browser tab open in the background (make sure the browser tab isn't muted). Jump into the game, get in any car, open the Radio Wheel, and pick the green Spotify icon! Volume matching, auto-pause when leaving your car, and ducking during phone calls &amp; cutscenes all happen automatically." Foreground="#C5C5D6" FontSize="12.5" Margin="0,4,0,0" TextWrapping="Wrap"/>
               </StackPanel>
             </Border>
 
@@ -789,7 +789,7 @@ $xaml = @'
 
           <CheckBox x:Name="OnFootChk" Content="Headphones Mode (keep music playing even when you get out of your car)" Foreground="#E5E5F0" FontSize="13.5" Margin="0,0,0,10"/>
           <CheckBox x:Name="DuckChk" Content="Auto-Duck Volume during Lucia phone calls, NPC dialogue &amp; cutscenes (Recommended)" Foreground="#E5E5F0" FontSize="13.5" Margin="0,0,0,10"/>
-          <CheckBox x:Name="PauseMenuChk" Content="Auto-Pause music while GTA 6 Pause Menu is open" Foreground="#E5E5F0" FontSize="13.5" Margin="0,0,0,10"/>
+          <CheckBox x:Name="PauseMenuChk" Content="Auto-Pause music while the Xbox title Pause Menu is open" Foreground="#E5E5F0" FontSize="13.5" Margin="0,0,0,10"/>
           <CheckBox x:Name="NotifyTrackFootChk" Content="Show the new track's title &amp; artist on foot (Headphones Mode)" Foreground="#E5E5F0" FontSize="13.5" Margin="0,0,0,10"/>
           <CheckBox x:Name="NotifyTrackVehicleChk" Content="Show the new track's title &amp; artist in vehicles" Foreground="#E5E5F0" FontSize="13.5" Margin="0,0,0,10"/>
           <CheckBox x:Name="NotifyVolumeFootChk" Content="Show the volume after RB + R3 on foot (Headphones Mode)" Foreground="#E5E5F0" FontSize="13.5" Margin="0,0,0,10"/>
@@ -1035,8 +1035,8 @@ $RemoveBtn.Add_Click({
 $SaveTopBtn.Add_Click({
     Sync-SettingsFromUI
     Save-RadioConfig $script:Cfg
-    $StatusLbl.Text = "Saved stations.ini! (If GTA 6 is open: Pause -> Mod Settings -> Custom Radio -> Reload Stations)"
-    [System.Windows.MessageBox]::Show($Window, "Saved your stations and settings!`n`nIf GTA 6 is already running, open Pause Menu -> Mod Settings -> Custom Radio -> Reload Stations to apply immediately.", 'Saved', 'OK', 'Information') | Out-Null
+    $StatusLbl.Text = "Saved stations.ini! (If the Xbox title is open: Pause -> Mod Settings -> Custom Radio -> Reload Stations)"
+    [System.Windows.MessageBox]::Show($Window, "Saved your stations and settings!`n`nIf the Xbox title is already running, open Pause Menu -> Mod Settings -> Custom Radio -> Reload Stations to apply immediately.", 'Saved', 'OK', 'Information') | Out-Null
 })
 
 $InstallToolsBtn.Add_Click({
@@ -1053,11 +1053,11 @@ $TestSpotifyBtn.Add_Click({
     $browsers = Get-Process -Name 'chrome','msedge','brave','firefox','opera','vivaldi','arc','zen' -ErrorAction SilentlyContinue |
         Where-Object { $_.MainWindowTitle -and ($_.MainWindowTitle -match '(?i)spotify' -or $_.MainWindowTitle -match '\u2022') }
     if ($spProc) {
-        $SpotifyTestLbl.Text = 'Detected Spotify Desktop running! Just press Play once on any song and tune to Spotify in GTA 6.'
+        $SpotifyTestLbl.Text = 'Detected Spotify Desktop running! Just press Play once on any song and tune to Spotify in the game.'
         $SpotifyTestLbl.Foreground = [System.Windows.Media.Brushes]::LightGreen
     } elseif ($browsers) {
         $bNames = ($browsers | Select-Object -ExpandProperty ProcessName -Unique) -join ', '
-        $SpotifyTestLbl.Text = "Detected Spotify Web Player tab open in $bNames! Press Play once on any song and tune to Spotify in GTA 6."
+        $SpotifyTestLbl.Text = "Detected Spotify Web Player tab open in $bNames! Press Play once on any song and tune to Spotify in the game."
         $SpotifyTestLbl.Foreground = [System.Windows.Media.Brushes]::LightGreen
     } else {
         $SpotifyTestLbl.Text = 'Spotify not detected yet — open https://open.spotify.com in your browser (or open Spotify Desktop) and press Play on a song!'
@@ -1084,11 +1084,11 @@ $TestSpotifyBtn.Add_Click({
         [System.IO.File]::AppendAllText($logFile, "$errText`r`n", (New-Object System.Text.UTF8Encoding($false)))
     } catch {}
     try {
-        [System.Windows.MessageBox]::Show("Radio Editor error:`n$($_.Exception.Message)", 'GTA 6 Custom Radio Editor', 'OK', 'Error') | Out-Null
+        [System.Windows.MessageBox]::Show("Radio Editor error:`n$($_.Exception.Message)", 'the Xbox title Custom Radio Editor', 'OK', 'Error') | Out-Null
     } catch {
         try {
             Add-Type -AssemblyName System.Windows.Forms -ErrorAction SilentlyContinue
-            [System.Windows.Forms.MessageBox]::Show("Radio Editor error:`n$($_.Exception.Message)", 'GTA 6 Custom Radio Editor') | Out-Null
+            [System.Windows.Forms.MessageBox]::Show("Radio Editor error:`n$($_.Exception.Message)", 'the Xbox title Custom Radio Editor') | Out-Null
         } catch {}
     }
     exit 1

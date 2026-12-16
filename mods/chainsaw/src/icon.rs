@@ -1,4 +1,4 @@
-//! Native GTA 6 Weapon Wheel & HUD Chainsaw Icon Injection via Scaleform `RawImage`.
+//! native in-game Weapon Wheel & HUD Chainsaw Icon Injection via Scaleform `RawImage`.
 //!
 //! Disassembly-verified against `game_scarlett_master.exe` (build 1.0.2.1, ImageBase `0x140000000`):
 //! - `g_ItemDefDb` (`base + 0x0ABB_75A0`) owns a sorted `atBinaryMap<u32 item_hash, CItemUiMetadata>`

@@ -1,10 +1,10 @@
-//! 100% Native GTA 6 Safehouse Wardrobe `"Body Studio"` Tab (`SHOP_MENU`, `0x4CE0_2008`).
+//! 100% native in-game Safehouse Wardrobe `"Body Studio"` Tab (`SHOP_MENU`, `0x4CE0_2008`).
 //!
 //! Injects a native `"Body Studio"` tab (`0xBEBE_6000`, disjoint from `wardrobe.rs`'s `0xBEBE_3000`/`4000`)
-//! into GTA 6's actual Safehouse Wardrobe (`NODE_WARDROBE = 0x8B4A_FEEF`, `CAT_WARDROBE = 0xD1F7_F979`)
+//! into the game's actual Safehouse Wardrobe (`NODE_WARDROBE = 0x8B4A_FEEF`, `CAT_WARDROBE = 0xD1F7_F979`)
 //! for **Mandy, Vicky, Lucia, AND Jason**.
 //!
-//! While standing in front of GTA 6's real Wardrobe camera (with native 360° character rotation,
+//! While standing in front of the game's real Wardrobe camera (with native 360° character rotation,
 //! native inspect zoom, real lighting, real skin, and real clothes/nude state):
 //! - Up/Down (D-Pad / Arrows / Mouse): focus any body slider or preset row.
 //! - Left/Right (`ADJUST_STEPPER` / `Cycle` / D-Pad Left-Right / Arrow Left-Right): scrub the
@@ -32,7 +32,7 @@ use crate::rva::{self, base, is_valid_ptr, rd};
 use crate::state;
 use crate::wardrobe_naked;
 
-// Verified GTA 6 (1.0.2.1) Wardrobe / SHOP_MENU RVAs & prologues (proven live in `wardrobe.rs` & `undress.rs`).
+// Verified the Xbox title (1.0.2.1) Wardrobe / SHOP_MENU RVAs & prologues (proven live in `wardrobe.rs` & `undress.rs`).
 const RVA_CATALOG_TREE: usize = 0x0ABB_8E50;
 const RVA_CAT_FIND_ROOT: usize = 0x05EB_BD30;
 const RVA_CAT_SUBCATS: usize = 0x03E9_B500;
@@ -62,7 +62,7 @@ const NATIVES_UNLOCK_ENTRY: &[u8] = &[0x48, 0x8B, 0x01, 0xFF, 0x49, 0x10];
 pub(crate) const SHOP_ROOT: u32 = 0x37A2_5411;
 
 // Catalog & SHOP_MENU hashes (verified live from `CatalogTree` `[base + 0x0ABB_8E50]`).
-// GTA 6 maintains separate Safehouse Wardrobe `CatalogRoot`s for Lucia and Jason:
+// the Xbox title maintains separate Safehouse Wardrobe `CatalogRoot`s for Lucia and Jason:
 //   - `0xD1F7_F979`: Lucia / Mandy / Vicki full Safehouse Wardrobe (`NODE_WARDROBE`, 6 base tabs)
 //   - `0x5843_69CB`: Jason full Safehouse Wardrobe (`NODE_WARDROBE`, 6 base tabs, 5 visible)
 const CAT_WARDROBE_LUCIA: u32 = 0xD1F7_F979;
@@ -1223,7 +1223,7 @@ extern "C" fn on_ui_list_cb(root_hash: u32, list_obj: usize, index: u32, op: u32
     }
 }
 
-/// Looks up `SHOP_ROOT` (`0x37A2_5411`) directly in GTA 6's global UI binding manager
+/// Looks up `SHOP_ROOT` (`0x37A2_5411`) directly in the game's global UI binding manager
 /// (`[base + 0x09E2_4DA8]`, verified from `0x140787A40` / `0x140787B50` / `0x1456B6C80`),
 /// reads the GC-tracked handle at `binding + 0x4C0` (`ScriptRootNode + 0x4C8`, verified from
 /// `0x141CB7F30` & `0x1459D443C`), and resolves its **current live GC address** via
@@ -1292,7 +1292,7 @@ pub(crate) fn resolve_live_shop_root(ctx_hint: usize) -> Option<(usize, usize, u
 }
 
 /// Resolves the **current live GC address** of `SHOP_ROOT` (`shop_controller_menu`) directly from
-/// GTA 6's global UI binding table (`RVA_UI_MGR_PTR`), scores each candidate list independently,
+/// the game's global UI binding table (`RVA_UI_MGR_PTR`), scores each candidate list independently,
 /// and commits **only** the winning primary `ItemSource` list (`mask & 0x400` at `+0x28`) into
 /// `LIVE_ITEMS`. 100% read-only (`ReadProcessMemory`, never mutates `LIVE_ITEMS` mid-walk).
 fn rescan_shop_root_for_rows(ctx_hint: usize, trigger_redraw: bool) -> usize {
@@ -2031,7 +2031,7 @@ fn save_target_name(slot: CharacterSlot, selected_slug: Option<&str>, draft_name
 
 fn format_row_label(row: WardrobeRowKind, view: &LabelView, draft: &BodyPreset) -> String {
     let slot = view.slot;
-    // Never wrap text in `< ... >`: GTA 6's Scaleform text parser treats `<...>` as HTML/XML tags!
+    // Never wrap text in `< ... >`: the game's Scaleform text parser treats `<...>` as HTML/XML tags!
     match row {
         WardrobeRowKind::PresetCycle => {
             if view.saved_flash {
@@ -2462,7 +2462,7 @@ fn select_row(idx: usize, now_ms: u64) {
         .map(|s| s.active_slot)
         .unwrap_or_else(|_| active_player_slot());
     let Some(&row) = rows_for_slot(slot).get(idx) else { return };
-    // Debounce because GTA 6 fires both `EV_ITEM_SELECTED` and `EV_SCREEN_HOTKEY(Select)` on one press!
+    // Debounce because the Xbox title fires both `EV_ITEM_SELECTED` and `EV_SCREEN_HOTKEY(Select)` on one press!
     {
         let mut s = SESSION.lock().unwrap_or_else(|e| e.into_inner());
         if now_ms.saturating_sub(s.last_select_ms) < 180 {
@@ -2895,7 +2895,7 @@ fn enter_body_tab(now_ms: u64) {
         }
         wardrobe_naked::on_body_tab_entered(now_ms);
         // Schedule a one-shot safe `SHOP_ROOT` / `ItemSource` scan 220ms after entering
-        // `Body Studio` (once GTA 6 finishes populating the subcategory row objects).
+        // `Body Studio` (once the Xbox title finishes populating the subcategory row objects).
         RESCAN_AFTER_MS.store(now_ms.saturating_add(220), Ordering::Release);
         tracing::info!("vi_body: entered native Wardrobe 'Body Studio' tab for {}", slot.display_name());
     }
@@ -3503,7 +3503,7 @@ fn inject_or_sync_root(
 }
 
 /// Lazily injects our native `"Body Studio"` tab (`0xBEBE_6000`) and `OUTFITS -> Naked` into BOTH
-/// GTA 6 Safehouse Wardrobe `CatalogRoot`s: `0xD1F7_F979` (Lucia/Mandy/Vicki) and `0x5843_69CB` (Jason).
+/// the Xbox title Safehouse Wardrobe `CatalogRoot`s: `0xD1F7_F979` (Lucia/Mandy/Vicki) and `0x5843_69CB` (Jason).
 fn ensure_wardrobe_tab_injected() {
     let mut tree = TREE.lock().unwrap_or_else(|e| e.into_inner());
     let b = base();
@@ -3593,7 +3593,7 @@ unsafe extern "win64" fn hook_cat_subcats(catalog: u32, path_arr: usize, flags: 
             }
         } else if count == 2 && elems[0] == NODE_WARDROBE && elems[1] != TXT_TAB_BODY {
             let bidx = TREE.lock().map(|t| t.body_tab_idx).unwrap_or(u32::MAX);
-            // Never kick the user out of `Body Studio` due to GTA 6 pre-fetching an adjacent tab
+            // Never kick the user out of `Body Studio` due to the Xbox title pre-fetching an adjacent tab
             // (e.g. `OUTFITS`/`ACCESSORIES`) 9ms after switching onto `Body Studio`!
             let from_switch = SESSION.lock().is_ok_and(|s| {
                 s.in_wardrobe

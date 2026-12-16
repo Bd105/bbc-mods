@@ -1,11 +1,11 @@
-//! `vi_body.dll` — Native CBBE / BodySlide Runtime Plugin for GTA 6 (LARP + VISF + BBC Mods).
+//! `vi_body.dll` — Native CBBE / BodySlide Runtime Plugin for an Xbox title (LARP + VISF + BBC Mods).
 //!
-//! Loaded automatically by `xinput1_4.dll` from `<larp_root>\mods\vi_body.dll` right before GTA 6's
+//! Loaded automatically by `xinput1_4.dll` from `<larp_root>\mods\vi_body.dll` right before the game's
 //! entry point executes. Safely chains onto VISF & BBC Mods hooks with zero conflicts.
 //!
 //! Native in-game UI (Keyboard, Mouse, Xbox & DualSense — zero toast hacks):
 //! 1. **Safehouse Wardrobe → `Body Studio` tab** (`wardrobe_studio.rs`): live body sliders & preset
-//!    browser directly alongside GTA 6's real rendered 3D player model and native Wardrobe camera.
+//!    browser directly alongside the game's real rendered 3D player model and native Wardrobe camera.
 //! 2. **Pause Menu → `Mod Settings` → `Body Studio`** (`mod_settings.rs`): 4 tabs of native Rockstar
 //!    sliders & toggles for all 4 characters (`Mandy`, `Vicky`, `Lucia`, `Jason`) from anywhere.
 
@@ -186,7 +186,7 @@ unsafe extern "system" fn hook_scr_update_all(ins_count: u32) {
                     }
                 }
             } else if prev_st.morphed {
-                // Cleanly restore each ped's exact native vanilla GTA 6 body shape!
+                // Cleanly restore each ped's exact native vanilla the Xbox title body shape!
                 let _ = morphs::restore_vanilla_bodyshape(row.ped, row.is_male, row.story_slot);
                 next.applied_gen = cur_gen;
                 next.morphed = false;
@@ -276,7 +276,7 @@ unsafe extern "system" fn hook_scr_update_all(ins_count: u32) {
     }
 }
 
-/// Entry point invoked automatically by `xinput1_4.dll` right before GTA 6's `mainCRTStartup`.
+/// Entry point invoked automatically by `xinput1_4.dll` right before the game's `mainCRTStartup`.
 #[unsafe(no_mangle)]
 pub extern "C" fn bbc_mod_init(base: usize, tls_index: u32) {
     INIT_ONCE.call_once(|| {

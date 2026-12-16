@@ -3,7 +3,7 @@ name = "car_wardrobe"
 version = "1.0.0"
 edition = "2024"
 license = "GPL-3.0-or-later"
-description = "GTA 6 Native Car Trunk Wardrobe plugin DLL (universal bbc-mods plugin)"
+description = "the Xbox title Native Car Trunk Wardrobe plugin DLL (universal bbc-mods plugin)"
 
 [lib]
 name = "car_wardrobe"

@@ -1,13 +1,13 @@
-//! Native GTA 6 GPU Skin Overlays (Cellulite, Stretchmarks, Tanlines) & 3D Body Hair Color/Length hooks.
+//! native in-game GPU Skin Overlays (Cellulite, Stretchmarks, Tanlines) & 3D Body Hair Color/Length hooks.
 //!
 //! 100% native engine integration verified directly against `game_scarlett_master.exe` (1.0.2.1),
 //! `skin_overlays.json`, `hair_tables.json`, and `packs.rpf`:
 //! - `RVA_STREAM_SKIN_OV_BATCH` (`0x0278_AA20`): injects active Zone 1 (upper) / Zone 2 (lower)
-//!   skin-overlay preset hashes into GTA 6's streaming batch so all mask/normal textures load
+//!   skin-overlay preset hashes into the game's streaming batch so all mask/normal textures load
 //!   automatically without touching any game files.
 //! - `RVA_COLLECT_SKIN_OVERLAYS` (`0x027B_EDF0`) + `RVA_BUILD_SKIN_OVERLAYS` (`0x027B_F6C0`) and
 //!   alt path `RVA_COLLECT_SKIN_OVERLAYS_ALT` (`0x00FA_1350`) + `RVA_BUILD_SKIN_OVERLAYS_ALT`
-//!   (`0x00FA_1B30`): appends active `(preset_hash, opacity_0_to_100)` pairs to GTA 6's GPU skin
+//!   (`0x00FA_1B30`): appends active `(preset_hash, opacity_0_to_100)` pairs to the game's GPU skin
 //!   overlay descriptor builder (`PS_DeferredPedTexturedNC`).
 //! - `RVA_RESOLVE_STRAND_HAIR` (`0x053F_FD00`): overrides `color_set_hash` and `length_preset_hash`
 //!   for native 3D pubic hair (`0x8C8F_5410` / `0xA228_CC57`) and armpit hair (`0x13CF_4B00`)
@@ -343,7 +343,7 @@ fn target_armpit_length_hash(slot: CharacterSlot, style: ArmpitHairStyle) -> u32
     }
 }
 
-/// Resolves `lod_presets` thickness category for armpit hair styles so `0x13CF_4B00` (which GTA 6's
+/// Resolves `lod_presets` thickness category for armpit hair styles so `0x13CF_4B00` (which the game's
 /// `0x1453FFD41` category switch leaves unset!) renders with clear, style-appropriate strand thickness.
 fn target_armpit_lod_hash(style: ArmpitHairStyle) -> u32 {
     match style {
@@ -355,7 +355,7 @@ fn target_armpit_lod_hash(style: ArmpitHairStyle) -> u32 {
 }
 
 /// Reads the live runtime `[melanin, melanin_blend, hemoglobin]` triple for `tone_hash` from
-/// GTA 6's `CSkinTone` (`0x1427BE5E0`) and `CSkinBase` (`0x1427BE570`) tables, matching `0x141922500`.
+/// the game's `CSkinTone` (`0x1427BE5E0`) and `CSkinBase` (`0x1427BE570`) tables, matching `0x141922500`.
 fn read_live_skin_chromo(tone_hash: u32) -> Option<[f32; 3]> {
     let b = base();
     if b == 0 || tone_hash == 0 {
@@ -758,7 +758,7 @@ unsafe extern "system" fn hook_collect_skin_overlays_alt(out_obj: usize, ped_var
     CURRENT_SKINOV_SLOT.with(|c| c.set(prev));
 }
 
-/// Shared helper to merge our active `(preset_hash, opacity_pct)` entries into GTA 6's `AtArrU32`/`AtArrI32`.
+/// Shared helper to merge our active `(preset_hash, opacity_pct)` entries into the game's `AtArrU32`/`AtArrI32`.
 /// Preserves every original entry's opacity (defaulting to `100` if `preset_ops` was null/mismatched).
 unsafe fn merge_overlay_arrays(
     presets: *const AtArrU32,
@@ -929,7 +929,7 @@ unsafe extern "system" fn hook_build_skin_overlays_alt(
 }
 
 // --- Hook 6: PackMode4Overlays (`0x00AD_13A0`) ---
-// Patches GTA 6's hardcoded `[+0.19, -2.0, 0.0]` tanline chromophore delta inside the per-ped
+// Patches the game's hardcoded `[+0.19, -2.0, 0.0]` tanline chromophore delta inside the per-ped
 // Mode 4 GPU constant buffer so tanlines & sunburn respect Mandy, Lucia, Vicky, and Jason's real
 // skintone and natural melanin_blend undertone instead of slamming every character to dark orange-brown.
 unsafe extern "system" fn hook_pack_mode4_overlays(
@@ -1162,7 +1162,7 @@ unsafe extern "system" fn hook_pack_mode7_overlays(
 }
 
 // --- Hook 9: UpdatePedShaderInstance (`0x050B_59F0`) ---
-// Per-frame updater of GTA 6's `3b316b01` GPU ped shader instance record (`owner + 0x20`).
+// Per-frame updater of the game's `3b316b01` GPU ped shader instance record (`owner + 0x20`).
 // `owner + 0x8C` (`buf + 0x6C`) holds native ped sweat (`0.0..=1.0`), which drives:
 // - `MS_PedTransformPreSkinD` vertex-masked sweat (`attr0.z`) & global sweat (`attr0.w`)
 // - `PS_DeferredPedTexturedNC` Mode 9 anatomical sweat zones (`cb_243ebef2`, automatically bound
@@ -1237,7 +1237,7 @@ unsafe extern "system" fn hook_resolve_strand_hair(
     let orig: unsafe extern "system" fn(usize, i32, usize, usize, *mut HairResolveOut) =
         unsafe { std::mem::transmute(orig_addr) };
 
-    // Always let GTA 6 resolve matmap, category, parent index, and defaults first.
+    // Always let the Xbox title resolve matmap, category, parent index, and defaults first.
     unsafe { orig(strand_list, idx, ped, var_data, out_params) };
 
     if out_params.is_null() || idx < 0 || !is_valid_ptr(strand_list) || !is_valid_ptr(ped) {
@@ -1269,7 +1269,7 @@ unsafe extern "system" fn hook_resolve_strand_hair(
             || (!slot.is_male() && (piece_cat == SLOT_BODYHAIR || orig_cat == SLOT_BODYHAIR)));
 
     // Cache the character's live head-hair color/matmap so `"Match Head Hair"` on armpit/pubic
-    // items always resolves to a real color set even if GTA 6's default lookup returns 0!
+    // items always resolves to a real color set even if the game's default lookup returns 0!
     if !is_pubic && !is_armpit {
         let si = slot_idx(slot);
         if orig_color != 0 {

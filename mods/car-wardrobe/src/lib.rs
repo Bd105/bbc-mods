@@ -1,8 +1,8 @@
-//! GTA 6 Native Car Trunk Wardrobe (`car_wardrobe.dll`, BBC Mods C-ABI SDK plugin).
+//! the Xbox title Native Car Trunk Wardrobe (`car_wardrobe.dll`, BBC Mods C-ABI SDK plugin).
 //!
 //! Stand behind your Personal Vehicle OR the last vehicle you drove to see a native 3D floating
 //! `"Wardrobe"` button prompt (`INPUT_CONTEXT_X`, works on KB+M, Xbox, and DualSense). Pressing it
-//! invokes GTA 6's actual Safehouse Wardrobe controller (`08d17348:0x167c57` `IWardrobe::Open` on
+//! invokes the game's actual Safehouse Wardrobe controller (`08d17348:0x167c57` `IWardrobe::Open` on
 //! `5b5eeffe`'s live `type=0x1bff` singleton) directly at the player's current position — opening
 //! Rockstar's real Safehouse Wardrobe UI, camera, icons, color swatches, savegame persistence,
 //! `Mandy and Vicki`, and `Body Studio` natively with zero custom UI reimplementation.
@@ -41,7 +41,7 @@ extern "C" fn set_enabled(on: bool) {
     log(&format!("setting: Car Trunk Wardrobe = {}", if on { "On" } else { "Off" }));
 }
 
-/// Runs on GTA 6's script thread while `RVA_NATIVES_LOCK` is held (before `orig_unlock`).
+/// Runs on the Xbox title's script thread while `RVA_NATIVES_LOCK` is held (before `orig_unlock`).
 fn pump_script_thread_locked() {
     let now = now_ms();
     let prev = LAST_PUMP_MS.load(Ordering::Relaxed);
@@ -135,7 +135,7 @@ pub extern "C" fn bbc_mod_init(game_base: usize, tls_index: u32) -> i32 {
             "Car Trunk Wardrobe",
             "car_wardrobe.enabled",
             "Car Trunk Wardrobe",
-            "Show a native 3D Wardrobe prompt at the back of your Personal Vehicle or last-driven car to open GTA 6's Safehouse Wardrobe.",
+            "Show a native 3D Wardrobe prompt at the back of your Personal Vehicle or last-driven car to open the game's Safehouse Wardrobe.",
             get_enabled,
             set_enabled,
         );

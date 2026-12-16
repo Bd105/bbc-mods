@@ -1,5 +1,5 @@
 ====================================================================
-  GTA 6 CUSTOM RADIO & FREE SPOTIFY - QUICK GUIDE
+  the Xbox title CUSTOM RADIO & FREE SPOTIFY - QUICK GUIDE
 ====================================================================
 
 EASIEST WAY TO ADD PLAYLISTS & MUSIC:
@@ -16,7 +16,7 @@ EASIEST WAY TO ADD PLAYLISTS & MUSIC:
      (you can press Pause right after if you want).
   3. Keep that browser tab open in the background and make sure the
      tab is NOT muted.
-  4. In GTA 6, get in any car, open the Radio Wheel, and select the
+  4. in the game, get in any car, open the Radio Wheel, and select the
      green Spotify icon!
      - Song title, artist, volume matching, car-exit auto-pause,
        and phone-call / cutscene ducking all work automatically.
@@ -34,7 +34,7 @@ EASIEST WAY TO ADD PLAYLISTS & MUSIC:
   4. If the bottom bar says YouTube tools are missing, click the
      "Install YouTube Tools" button once.
   5. Click "Save All Changes".
-     (If GTA 6 is already open: Pause -> Mod Settings -> Custom Radio
+     (If the Xbox title is already open: Pause -> Mod Settings -> Custom Radio
      -> Reload Stations!)
 
 --------------------------------------------------------------------

@@ -73,7 +73,7 @@ fn alloc_slot(target: usize) -> Result<(usize, usize), String> {
 /// or `FF 25 00 00 00 00 abs64` detour already installed by `bbc_mods.dll` / VISF.
 ///
 /// # Safety
-/// Must be called on the main thread during `bbc_mod_init` before GTA 6 executes its entry point.
+/// Must be called on the main thread during `bbc_mod_init` before the Xbox title executes its entry point.
 pub unsafe fn detour_or_chain(
     target: usize,
     displaced: &[u8],
@@ -138,7 +138,7 @@ pub unsafe fn detour_or_chain(
         return Ok("chained-ff25");
     }
 
-    // Case 3: Pristine GTA 6 prologue -> verify exact entry bytes before placing fresh detour.
+    // Case 3: Pristine the Xbox title prologue -> verify exact entry bytes before placing fresh detour.
     if cur != displaced {
         return Err(format!(
             "entry bytes differ at {target:#x} (got {:02x?})",

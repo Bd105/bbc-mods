@@ -1,7 +1,7 @@
-﻿//! Internet Radio streamer (Icecast / Shoutcast / HTTP MP3 / AAC / OGG) with live ICY metadata extraction!
+//! Internet Radio streamer (Icecast / Shoutcast / HTTP MP3 / AAC / OGG) with live ICY metadata extraction!
 //!
 //! Opens the stream via WinHTTP with `Icy-MetaData: 1`, parses `icy-metaint` and `icy-name` headers, strips
-//! out-of-band ICY metadata blocks (`StreamTitle='Artist - Title';`) to update GTA 6's Radio Wheel live, and
+//! out-of-band ICY metadata blocks (`StreamTitle='Artist - Title';`) to update the game's Radio Wheel live, and
 //! feeds the clean audio byte stream into `ffmpeg.exe` -> WASAPI, or — if `ffmpeg.exe` is not installed — into the
 //! built-in `symphonia` decoder (MP3 / AAC / OGG Vorbis; works under Wine/Proton), with Media Foundation as last resort.
 
@@ -96,7 +96,7 @@ pub fn stream_internet_radio(
     }
 
     let parsed = parse_url(url).ok_or_else(|| format!("invalid stream URL: {url}"))?;
-    let ua = to_wide("GTA6-CustomRadio/1.0");
+    let ua = to_wide("the Xbox title-CustomRadio/1.0");
     let host = to_wide(&parsed.host);
     let verb = to_wide("GET");
     let path = to_wide(&parsed.path);

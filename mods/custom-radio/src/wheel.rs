@@ -1,4 +1,4 @@
-//! Native GTA 6 Radio Wheel (`SUB_Audio` inside `WeaponWheelRoot` / `WeaponWheelController`) integration
+//! native in-game Radio Wheel (`SUB_Audio` inside `WeaponWheelRoot` / `WeaponWheelController`) integration
 //! plus standalone minimal `ui_event` / `ui_reply` / `natives_lock` hooks for `custom_radio.dll`.
 
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicU64, AtomicUsize, Ordering};

@@ -1,4 +1,4 @@
-//! Standalone GTA 6 Native Playable Chainsaw Weapon Plugin DLL (`mods\chainsaw.dll`).
+//! Standalone the Xbox title Native Playable Chainsaw Weapon Plugin DLL (`mods\chainsaw.dll`).
 //!
 //! Loaded automatically by universal `bin\xinput1_4.dll` alongside `bin\bbc_mods.dll`.
 //! Zero edits to `larp.exe`, `bbc_mods.dll`, `official\`, or any existing mod.
@@ -316,7 +316,7 @@ fn register_mod_settings() {
         "Chainsaw",
         "chainsaw.vfx",
         "Blood & Spark VFX",
-        "Triggers native GTA 6 blood spray, wound decals, vehicle metal sparks, and 2-stroke exhaust smoke.",
+        "Triggers native in-game blood spray, wound decals, vehicle metal sparks, and 2-stroke exhaust smoke.",
         get_gore_vfx,
         set_gore_vfx,
     );

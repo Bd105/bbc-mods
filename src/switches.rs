@@ -403,16 +403,16 @@ mod tests {
 
     #[test]
     fn launcher_root_supports_vodka_flat_and_larp_bin_layouts() {
-        let vodka_exe = Path::new(r"C:\Games\gta 6\test-builds\vodka-fappages-test\vodka.exe");
+        let vodka_exe = Path::new(r"C:\Games\XboxTitle\test-builds\vodka-fappages-test\vodka.exe");
         assert_eq!(
             launcher_root_from_exe(vodka_exe),
-            Some(PathBuf::from(r"C:\Games\gta 6\test-builds\vodka-fappages-test"))
+            Some(PathBuf::from(r"C:\Games\XboxTitle\test-builds\vodka-fappages-test"))
         );
 
-        let larp_exe = Path::new(r"C:\Games\gta 6\test-builds\visf-fappages-test\Larp\bin\larp.exe");
+        let larp_exe = Path::new(r"C:\Games\XboxTitle\test-builds\visf-fappages-test\Larp\bin\larp.exe");
         assert_eq!(
             launcher_root_from_exe(larp_exe),
-            Some(PathBuf::from(r"C:\Games\gta 6\test-builds\visf-fappages-test\Larp"))
+            Some(PathBuf::from(r"C:\Games\XboxTitle\test-builds\visf-fappages-test\Larp"))
         );
     }
 }

@@ -2,7 +2,7 @@
 //!
 //! Designed specifically to **compose cleanly on top of VISF (VI Sex Framework)**:
 //! - Chains onto `0x04DA_5740` (`PoseAndUpdateFused`) and `0x04DA_4DB0` (`Update`) via `detour_or_chain`.
-//! - Calls `orig(...)` FIRST so GTA 6 AND VISF complete their full skeleton pose, erect penis posing
+//! - Calls `orig(...)` FIRST so the Xbox title AND VISF complete their full skeleton pose, erect penis posing
 //!   (`[1.45, 1.15, 1.15]`), oral mouth-lock, and breast/butt jiggle physics.
 //! - Then multiplies the user's preset bone scales cleanly onto the live local transforms and
 //!   re-propagates exact parent -> child object transforms (`obj_base`) ONLY for the touched bones!
@@ -65,7 +65,7 @@ const CALF_CHILD_R_TAGS: [u32; 4] = [
     0x34BE_9009, // BM_R_AnkleCounter
 ];
 
-// Verified joaat32 hashes of GTA 6 garment surface helper bones (`GM_U01_*` / `GM_L01_*`),
+// Verified joaat32 hashes of the Xbox title garment surface helper bones (`GM_U01_*` / `GM_L01_*`),
 // extracted directly from Tier-0 Mandy, Vicky, Lucia & Jason drawables.
 const GM_CHEST_TAGS: [u32; 14] = [
     0x08DB_422A, // GM_U01_C_Spine3_CB
@@ -555,7 +555,7 @@ unsafe fn push_gm_bone_radially(
     }
 }
 
-/// Applies multiplicative bone scaling to a tracked skeleton right after GTA 6 (and VISF) finish posing.
+/// Applies multiplicative bone scaling to a tracked skeleton right after the Xbox title (and VISF) finish posing.
 unsafe fn apply_bones_to_skel(skel: usize, entry: &TrackedSkel) {
     let (Some(pose_buf), Some(part0_count), Some(total_bones), Some(active_slots)) = (
         unsafe { rd::<usize>(skel) },

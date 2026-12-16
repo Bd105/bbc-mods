@@ -545,7 +545,7 @@ pub const ENTRY_FREEZE_ENTITY: &[u8] = &[0x41, 0x56, 0x56, 0x57, 0x55, 0x53, 0x4
 pub const RVA_SET_ENTITY_COLLISION: usize = 0x0208_33E0;
 pub const ENTRY_SET_ENTITY_COLLISION: &[u8] = &[0x56, 0x57, 0x55, 0x53, 0x48, 0x83, 0xEC, 0x28];
 
-/// GTA 6 native synchronous physics `WorldProbe` raycast primitives (verified by disassembly of
+/// the Xbox title native synchronous physics `WorldProbe` raycast primitives (verified by disassembly of
 /// `0x144B9C030` and `0x140FDBA70` in `game_scarlett_master.exe` 1.0.2.1):
 /// - `CShapeTestProbeDesc::Ctor` (`0x1451AE520`): initializes 0x500-byte probe descriptor on stack.
 /// - `CShapeTestProbeDesc::GetProbe` (`0x144FEBB80`): returns `desc + 0x4A0` inner probe pointer.
@@ -627,13 +627,13 @@ pub const RVA_STOP_ANIM_TASK: usize = 0x044E_C5A0;
 pub const ENTRY_STOP_ANIM_TASK: &[u8] =
     &[0x41, 0x57, 0x41, 0x56, 0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x60];
 
-/// GTA 6 native Type 1 Feed Toast (`0x14225C6F0`, guard `0x1474F6B00`, feed ptr `0x1478AEF28`).
+/// the Xbox title native Type 1 Feed Toast (`0x14225C6F0`, guard `0x1474F6B00`, feed ptr `0x1478AEF28`).
 pub const RVA_FEED_POST_TYPE1: usize = 0x0225_C6F0;
 pub const ENTRY_FEED_POST_TYPE1: &[u8] = &[0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x20];
 pub const RVA_FEED_GUARD: usize = 0x074F_6B00;
 pub const RVA_FEED_OBJ_PTR: usize = 0x078A_EF28;
 
-/// GTA 6 native Modal Choice Dialog (`FeedsRoot.ModalDialogFeed`, Channel 7) verified against 1.0.2.1:
+/// the Xbox title native Modal Choice Dialog (`FeedsRoot.ModalDialogFeed`, Channel 7) verified against 1.0.2.1:
 /// - `ModalItemCtor(item_0xf8)` (`0x14237F610`): initializes the 0xF8-byte `ModalDialogItem` & 8 button slots.
 /// - `PostModalDialog(feed_mgr, item_0xf8) -> u32 handle` (`0x14225CCB0`): posts Channel 7 modal dialog.
 /// - `DismissFeedItem(feed_mgr, channel=7, handle)` (`0x14225D290`): dismisses the modal cleanly by handle.
@@ -691,7 +691,7 @@ pub const ENTRY_HAS_LOOK_LOADED: &[u8] =
     &[0x41, 0x56, 0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x38, 0x89, 0xC8, 0xF7];
 pub const MANDY_PIPEWORK_OUTFIT_ID: u32 = 0x181B_1544;
 
-/// Native GTA 6 `CEntityPromptNameComponent` (ECS slot `0x6a`, pool `0x1499AB020`, manager `0x14993C290`):
+/// native in-game `CEntityPromptNameComponent` (ECS slot `0x6a`, pool `0x1499AB020`, manager `0x14993C290`):
 /// read directly by `GetPedPromptDisplayName` (`0x142FF4F50` -> `0x1430454B0` -> `dword [comp + 0x20]`)
 /// and formatted through `CTheText` (`0x1436FA1C5` -> `0x1422DB5B0` -> `0x141816DD0`) so locking onto
 /// Mandy displays `"MANDY"` (`0x2CF6_1041`) instead of ambient `"LOCAL"`.
@@ -748,7 +748,7 @@ pub const ENTRY_GET_PED_VEHICLE: &[u8] = &[
     0x48, 0x83, 0xEC, 0x28, 0xE8, 0x27, 0x00, 0x00, 0x00, 0x48, 0x85, 0xC0, 0x74, 0x0F, 0xF6, 0x40,
 ];
 
-/// Verified native GTA 6 `CPedGroup` / `CPedGroups` companion follower implementations (called under `RVA_NATIVES_LOCK`):
+/// Verified native in-game `CPedGroup` / `CPedGroups` companion follower implementations (called under `RVA_NATIVES_LOCK`):
 /// - `PED::GET_PED_GROUP_INDEX` (`0x145E8F3B0`, wrapper `0x144BCC890`, hash `0x4B18598A0E9D1ECC`):
 ///   `(out_group_id: *mut GroupId16, ped: *const CPed)` — returns the ped's 16-byte `GroupId16` (for Jason,
 ///   converts his permanent `PLAYER_GROUP` index `[group + 0x12E0]` when `[group + 0x1260] == 6`).
@@ -782,9 +782,9 @@ pub const ENTRY_IS_PED_IN_GROUP_OF: &[u8] = &[0x56, 0x57, 0x55, 0x53, 0x48, 0x83
 pub const RVA_REMOVE_PED_FROM_GROUP: usize = 0x04BE_5690;
 pub const ENTRY_REMOVE_PED_FROM_GROUP: &[u8] = &[0x56, 0x57, 0x48, 0x83, 0xEC, 0x38, 0x48, 0x8B];
 
-/// Verified native GTA 6 companion relationship & non-temporary event blocking RVAs (1.0.2.1):
+/// Verified native in-game companion relationship & non-temporary event blocking RVAs (1.0.2.1):
 /// - `REL_PLAYER_ALLY_HASH = 0xA448_EF1C` (`joaat("REL_PLAYER_ALLY")`, `.rdata 0x1465B0328`):
-///   used by GTA 6's own `CPedGroup` companion recruitment (`0x1439A702C..0x1439A704E`) and
+///   used by the game's own `CPedGroup` companion recruitment (`0x1439A702C..0x1439A704E`) and
 ///   friendly-target checks (`0x1427FC97A`).
 /// - `RVA_SET_PED_REL_GROUP_HASH` (`0x141742AA0`): `fn(ped: CPed*, hash: *const u32, set_default: u8)` —
 ///   resolves `CRelationshipGroup*` (`0x140113960`), sets both current (`+0x50`) and default (`+0x40`)
@@ -815,7 +815,7 @@ pub const ENTRY_GET_PED_EVENT_BLOCKING_COMP: &[u8] = &[0x89, 0xC8, 0x25, 0x00, 0
 pub const RVA_SET_PED_EVENT_BLOCKING: usize = 0x0043_9150;
 pub const ENTRY_SET_PED_EVENT_BLOCKING: &[u8] = &[0x41, 0x57, 0x41, 0x56, 0x41, 0x54, 0x56, 0x57];
 
-/// Verified native GTA 6 `TASK_*` script-thread implementations (called under `RVA_NATIVES_LOCK`):
+/// Verified native in-game `TASK_*` script-thread implementations (called under `RVA_NATIVES_LOCK`):
 /// - `TASK_FOLLOW_NAV_MESH_TO_COORD` (`0x1444E80A0`, wrapper `0x1444C5780`, hash `0xB18F2271E4EB8ABE`, `tid=0x41`):
 ///   full RAGE navmesh pathfinder (`CTaskComplexControlMovement` `0x108` + `0x1434F0A30`, `m_fWarpTimer = timeout * 0.001`,
 ///   so `-1` disables warping) — walks cleanly around walls, furniture, doors, and down stairs on dismissal.
@@ -847,7 +847,7 @@ pub const TASK_ID_CONTROL_MOVEMENT: u32 = 0x108;
 /// Verified `TASK_TURN_PED_TO_FACE_ENTITY` script task ID (`0x1444EC41C: mov r8d, 5`).
 pub const TASK_ID_TURN_TO_FACE_ENTITY: u32 = 0x05;
 /// Verified `CTaskEnterVehicle` script task ID passed to `GivePedTask` (`0x1458039AA: mov r8d, 0x30`)
-/// and polled via `GET_SCRIPT_TASK_STATUS(ped, 0x30)` (`0x044F_5070`) in GTA 6's Taxi/RydeMe script (`d2601e252151e04b`).
+/// and polled via `GET_SCRIPT_TASK_STATUS(ped, 0x30)` (`0x044F_5070`) in the game's Taxi/RydeMe script (`d2601e252151e04b`).
 pub const TASK_ID_ENTER_VEHICLE: u32 = 0x30;
 /// Verified `CTaskVehicleGoToPointWithAvoidanceAutomobile` script task ID passed to `GiveVehicleDriveTask`
 /// (`0x145C3A770: mov dword ptr [rsp + 0x30], 0xcd`) and polled via `GET_SCRIPT_TASK_STATUS(ped, 0xCD)` (`0x044F_5070`).
@@ -870,7 +870,7 @@ pub const ENTRY_TASK_GO_STRAIGHT_TO_COORD: &[u8] = &[
     0x41, 0x56, 0x56, 0x57, 0x53, 0x48, 0x81, 0xEC, 0xE8, 0x03, 0x00, 0x00, 0xC5, 0xF8, 0x29, 0xBC,
 ];
 /// Verified real `TASK::TASK_ENTER_VEHICLE` (`0x145803700`, wrapper `0x144BFA020`,
-/// hash `0xB92F63573DF1AF55`, `tid = 0x30`) used by GTA 6's Taxi/RydeMe scripts (`d2601e252151e04b`).
+/// hash `0xB92F63573DF1AF55`, `tid = 0x30`) used by the game's Taxi/RydeMe scripts (`d2601e252151e04b`).
 /// Translates script seat indices directly (`inc ebp`: `-1` driver -> `0`, `0` front passenger -> `1`).
 pub const RVA_TASK_ENTER_VEHICLE: usize = 0x0580_3700;
 pub const ENTRY_TASK_ENTER_VEHICLE: &[u8] =
@@ -917,7 +917,7 @@ pub const ENTRY_SET_PED_PASSENGER_OPT: &[u8] =
 /// Verified Taxi/RydeMe driver relationship group hash (`d2601e252151e04b` `0x3d429a` & `0x4463dd`).
 pub const REL_GROUP_TAXI_DRIVER: u32 = 0x52F3_C299;
 
-/// Verified native GTA 6 `TASK_VEHICLE_*` driving & parking tasks (disassembled from `commands_task.cpp`
+/// Verified native in-game `TASK_VEHICLE_*` driving & parking tasks (disassembled from `commands_task.cpp`
 /// wrappers `0x1444C9250`, `0x1444C9390`, `0x1444C9C00`, `0x1444C9430`):
 /// - `TASK_VEHICLE_DRIVE_TO_COORD` (Taxi/RydeMe: `0x05C3_A530` -> `0x05C3_A5D0`, wrapper `0x1444C9250`,
 ///   hash `0xEBCABA7C80DBE5F2`, `tid = 0xCD`; returns allocated `CTask*` != 0 on acceptance).
@@ -941,7 +941,7 @@ pub const DRIVING_MODE_NORMAL: i32 = 0x0010_4083;
 /// Taxi/RydeMe road-following driving flags verified in `d2601e252151e04b` (`0x3f2641` & `0x3f290d`).
 pub const DRIVING_MODE_TAXI: i32 = 0x0010_4007;
 
-/// Verified native GTA 6 `STREAMING` Anim Dictionary & `TASK::TASK_SCRIPTED_ANIMATION` RVAs
+/// Verified native in-game `STREAMING` Anim Dictionary & `TASK::TASK_SCRIPTED_ANIMATION` RVAs
 /// (live-verified in `mod-burglary/src/rva.rs` on `game_scarlett_master.exe` 1.0.2.1).
 pub const RVA_GET_CURRENT_SCRIPT_HANDLER: usize = 0x00A5_4D90;
 pub const ENTRY_GET_CURRENT_SCRIPT_HANDLER: &[u8] =
@@ -979,7 +979,7 @@ pub const ENTRY_OBJ_SET_CACHED: &[u8] = &[0x56, 0x48, 0x83, 0xEC, 0x30, 0x48, 0x
 pub const RVA_OBJ_CLEAR_CACHED: usize = 0x0239_6E60;
 pub const ENTRY_OBJ_CLEAR_CACHED: &[u8] = &[0x80, 0xB9, 0x30, 0x03, 0x00, 0x00, 0x00, 0x74, 0x0F, 0x48];
 
-/// Verified native GTA 6 `CBlipManager` + `CGpsManager` (live-verified in `mod-burglary/src/rva.rs`).
+/// Verified native in-game `CBlipManager` + `CGpsManager` (live-verified in `mod-burglary/src/rva.rs`).
 pub const RVA_BLIP_GET_MGR: usize = 0x00C1_A840;
 pub const ENTRY_BLIP_GET_MGR: &[u8] = &[0x48, 0x8B, 0x05, 0x89, 0x03, 0xD8, 0x08, 0xC3, 0xCC, 0xCC];
 pub const RVA_BLIP_CREATE: usize = 0x00C1_C150;
@@ -1011,7 +1011,7 @@ const RVA_GPS_MGR_PTR: usize = 0x074F_C260;
 const RVA_GPS_ROUTE_MGR_PTR: usize = 0x07BC_7E88;
 pub const GPS_ROUTE_COLOR_MISSION: u32 = 0x0490_DEB3;
 
-/// Verified native GTA 6 `CInventory` cash removal & HUD refresh RVAs (`game_scarlett_master.exe` 1.0.2.1,
+/// Verified native in-game `CInventory` cash removal & HUD refresh RVAs (`game_scarlett_master.exe` 1.0.2.1,
 /// cross-verified with `mod-burglary/src/rva.rs` and `0x142EC18F0` / `0x142ED7155` / `0x142FA05C7`).
 pub const RVA_GET_LOCAL_INVENTORY: usize = 0x00D0_C870;
 pub const ENTRY_GET_LOCAL_INVENTORY: &[u8] = &[0x48, 0x8B, 0x05, 0xC1, 0xA5, 0xE4, 0x09, 0x48, 0x85, 0xC0];
@@ -1654,7 +1654,7 @@ pub fn preload_mandy_nude_files(target_ped: usize, is_mandy: bool, genitals_item
 /// streaming-safe `RVA_EVERY_FRAME_STREAM` tick (`0x140C4CE10`).
 ///
 /// Uses `flags = 0x22` (matching `CPedFactory::CreatePedDirect`) on the first 8 looks (covering
-/// `cs_boobie_ike`'s look #3 holding `0x557E_EA34`, plus John/Omar/Bert nude looks) so GTA 6
+/// `cs_boobie_ike`'s look #3 holding `0x557E_EA34`, plus John/Omar/Bert nude looks) so the Xbox title
 /// keeps the skin-tone diffuse resident in VRAM instead of evicting it to flat white mid-scene,
 /// and intentionally does NOT stream Jason's Caucasian looks onto non-Jason male NPCs.
 pub fn preload_male_nude_files(target_ped: usize, genitals_item: u32) {
@@ -2198,7 +2198,7 @@ pub unsafe fn clear_ped_tasks_immediately_locked(ped: usize) {
     unsafe { f(&r) };
 }
 
-/// Clears `CPed*`'s active primary/secondary/scripted task tree via GTA 6's real
+/// Clears `CPed*`'s active primary/secondary/scripted task tree via the game's real
 /// `TASK::CLEAR_PED_TASKS` (`0x044F_75D0`, wrapper `0x1444BD4D0`). Must hold `RVA_NATIVES_LOCK`.
 pub unsafe fn clear_ped_tasks_real_locked(ped: usize) -> bool {
     let b = base();
@@ -2212,7 +2212,7 @@ pub unsafe fn clear_ped_tasks_real_locked(ped: usize) -> bool {
 }
 
 /// Immediately flushes `CPed*`'s active `CTaskScriptedAnimation` / primary task tree and resets
-/// locomotion back to idle via GTA 6's real `TASK::CLEAR_PED_TASKS_IMMEDIATELY` (`0x01C9_7670`,
+/// locomotion back to idle via the game's real `TASK::CLEAR_PED_TASKS_IMMEDIATELY` (`0x01C9_7670`,
 /// wrapper `0x1444BD5C0` -> `0x141C97B40` + `MOTIONSTATE_IDLE`). Must hold `RVA_NATIVES_LOCK`.
 pub unsafe fn clear_ped_tasks_immediately_real_locked(ped: usize, force_idle_motion: bool) -> bool {
     let b = base();
@@ -2229,7 +2229,7 @@ pub unsafe fn clear_ped_tasks_immediately_real_locked(ped: usize, force_idle_mot
 }
 
 /// Cleanly stops a running `TASK_SCRIPTED_ANIMATION` matching `(dict_hash, clip_hash)` on `ped`
-/// via GTA 6's real `TASK::STOP_ANIM_TASK` (`0x044E_C5A0`). Must hold `RVA_NATIVES_LOCK`.
+/// via the game's real `TASK::STOP_ANIM_TASK` (`0x044E_C5A0`). Must hold `RVA_NATIVES_LOCK`.
 pub unsafe fn stop_anim_task_locked(ped: usize, dict_hash: u32, clip_hash: u32, blend_out_delta: f32) -> bool {
     let b = base();
     if b == 0 || !is_ped_live(ped) || dict_hash == 0 || clip_hash == 0 {
@@ -2276,7 +2276,7 @@ pub unsafe fn freeze_vehicle_locked(veh: usize, freeze: bool) {
     unsafe { f(&r, u8::from(freeze)) };
 }
 
-/// Synchronous native GTA 6 physics raycast (`0x144B9C030` / `0x14141ABE0` -> `0x140411760`).
+/// Synchronous native in-game physics raycast (`0x144B9C030` / `0x14141ABE0` -> `0x140411760`).
 /// Casts a segment from `start` to `end` against live `PHLEVEL` geometry matching `include_flags`
 /// (`WORLD_PROBE_FLAGS_MAP = 0x4` or `WORLD_PROBE_FLAGS_MAP_AND_PROPS = 0x2084`) and returns
 /// the first hit world position `(x, y, z)` if struck.
@@ -2340,7 +2340,7 @@ pub fn probe_world_ray(start: Vec3, end: Vec3, include_flags: u64) -> Option<Vec
 }
 
 /// Probes vertically downward from `(x, y, ref_standing_z + 0.30)` to `ref_standing_z - 1.75`
-/// against GTA 6's physical floor & furniture surfaces (`0x2084`, fallback `0x4`) to find the
+/// against the game's physical floor & furniture surfaces (`0x2084`, fallback `0x4`) to find the
 /// exact physical surface Z underneath the actors (floor, deck, bed mattress, couch cushion).
 pub fn probe_surface_z(x: f32, y: f32, ref_standing_z: f32) -> Option<f32> {
     let start = Vec3::new(x, y, ref_standing_z + 0.30);
@@ -2512,7 +2512,7 @@ pub fn scan_same_floor_doors(origin: Vec3, max_xy: f32, max_dz: f32) -> Vec<(Vec
     out
 }
 
-/// Refines a candidate scene anchor `(pos, yaw)` against GTA 6's real physics world boundaries:
+/// Refines a candidate scene anchor `(pos, yaw)` against the game's real physics world boundaries:
 /// 1. Snaps vertical anchor height cleanly to `surface_z + 0.96` (measured by downward `WorldProbe`)
 ///    so actors never sink below decks/floors when a partner is still on stairs.
 /// 2. Casts 8 radial horizontal probes at knee (`+0.35 m`) and waist (`+0.78 m`) heights against
@@ -2609,7 +2609,7 @@ pub unsafe fn set_entity_collision_locked(ped: usize, enable: bool) {
 }
 
 /// Hides or restores a live `CObject*` (and any attached children such as a hinged box lid)
-/// using GTA 6's real `CEntity::SetIsVisibleForModule` (`0x140B19CC0`, module bit 15).
+/// using the game's real `CEntity::SetIsVisibleForModule` (`0x140B19CC0`, module bit 15).
 /// Caller holds `RVA_NATIVES_LOCK`.
 pub unsafe fn set_object_visible_locked(obj: usize, visible: bool) {
     let b = base();
@@ -2639,7 +2639,7 @@ pub unsafe fn set_entity_coords_locked(ped: usize, pos: Vec3, yaw_rad: f32) {
     unsafe { f(&r, &coords, yaw_rad, 1, 1, 0.0) };
 }
 
-/// Posts a native GTA 6 Type 1 on-screen feed toast (`0x14225C6F0`, verified against `game_scarlett_master.exe`).
+/// Posts a native in-game Type 1 on-screen feed toast (`0x14225C6F0`, verified against `game_scarlett_master.exe`).
 /// Safe no-op if the game's feed system is not initialized yet.
 pub unsafe fn post_feed_toast_locked(title: &std::ffi::CStr, body: &std::ffi::CStr, duration_secs: f32) -> bool {
     let b = base();
@@ -2676,7 +2676,7 @@ pub unsafe fn post_feed_toast_locked(title: &std::ffi::CStr, body: &std::ffi::CS
     true
 }
 
-/// Posts a 100% native GTA 6 Modal Choice Dialog (`FeedsRoot.ModalDialogFeed`, Channel 7) using
+/// Posts a 100% native in-game Modal Choice Dialog (`FeedsRoot.ModalDialogFeed`, Channel 7) using
 /// `ModalItemCtor` (`0x14237F610`) and `PostModalDialog` (`0x14225CCB0`).
 /// Returns the live feed handle (> 0) on success, or 0 if the feed manager is not initialized yet.
 /// Every label hash is served natively through `bbc_mods::pause_entries::set_label` (or stock GXT2 hashes).
@@ -2741,7 +2741,7 @@ pub unsafe fn post_modal_dialog_locked(
     }
 }
 
-/// Dismisses a live GTA 6 native Modal Dialog (Channel 7) cleanly by handle (`0x14225D290`).
+/// Dismisses a live the Xbox title native Modal Dialog (Channel 7) cleanly by handle (`0x14225D290`).
 pub unsafe fn dismiss_modal_dialog_locked(handle: u32) {
     if handle == 0 {
         return;
@@ -2782,7 +2782,7 @@ pub fn get_progression_mgr() -> Option<usize> {
 }
 
 /// Returns true if Pipework (`COM_KBOS_NEIGHB`, `0xC851_3199`) has been completed in the active savegame,
-/// queried directly through GTA 6's native `uiUnlockEvaluatorMission::Evaluate(0, 0xC851_3199)` (`0x14238E4C0`).
+/// queried directly through the game's native `uiUnlockEvaluatorMission::Evaluate(0, 0xC851_3199)` (`0x14238E4C0`).
 pub fn is_pipework_completed() -> bool {
     let b = base();
     if b == 0 || get_progression_mgr().is_none() {
@@ -2814,7 +2814,7 @@ pub struct MissionProbeSnapshot {
 }
 
 /// Read-only probe of `CProgressionMgr` and adjacent `MISC` bool globals (`0x1498F84A8..0x1498F84AA`)
-/// to identify GTA 6's live active-mission indicator without guessing.
+/// to identify the game's live active-mission indicator without guessing.
 pub fn probe_mission_candidates() -> Option<MissionProbeSnapshot> {
     let b = base();
     let mgr = get_progression_mgr()?;
@@ -2848,7 +2848,7 @@ pub fn is_on_mission() -> bool {
     false
 }
 
-/// Read-only check whether GTA 6's native `cellphone` `UIApp` (`0xC44A_10D7`) is currently active.
+/// Read-only check whether the game's native `cellphone` `UIApp` (`0xC44A_10D7`) is currently active.
 /// Verified against `IsUIAppActive` (`0x14006E5D0` -> `0x14555BDF0` -> `0x145229600`):
 /// `add rcx, 0x18; movzx ecx, byte [rcx + 0x22]; cmp cl, 2; sete al` -> `byte [app + 0x3A] == 2`.
 pub fn is_cellphone_active() -> bool {
@@ -2884,7 +2884,7 @@ pub fn request_cellphone_transition(trans_hash: u32) -> bool {
     unsafe { f(CELLPHONE_APP_HASH, trans_hash) != 0 }
 }
 
-/// Plays GTA 6's authentic smartphone SMS chime (`Text_Alert` on `Phone_SoundSet_Default`) via
+/// Plays the game's authentic smartphone SMS chime (`Text_Alert` on `Phone_SoundSet_Default`) via
 /// `PlaySoundFrontend` (`0x1443DD870`).
 pub fn play_text_alert_sound() {
     let b = base();
@@ -2918,7 +2918,7 @@ pub struct Mat34V {
 }
 
 impl Mat34V {
-    /// Builds a clean upright GTA 6 world matrix (`+Y` forward at `yaw = 0`, matching `entity_yaw` / `atan2(-fwd.x, fwd.y)`).
+    /// Builds a clean upright the Xbox title world matrix (`+Y` forward at `yaw = 0`, matching `entity_yaw` / `atan2(-fwd.x, fwd.y)`).
     pub fn from_pos_yaw(pos: Vec3, yaw: f32) -> Self {
         let s = yaw.sin();
         let c = yaw.cos();
@@ -3136,7 +3136,7 @@ pub fn request_load_look_on_stream_thread(model_idx: u32, look12: [u8; 12]) -> (
     (final_look, loaded)
 }
 
-/// Attaches (if absent) GTA 6's native `CEntityPromptNameComponent` (ECS slot `0x6a`) onto `ped` and writes
+/// Attaches (if absent) the game's native `CEntityPromptNameComponent` (ECS slot `0x6a`) onto `ped` and writes
 /// `label_hash` at `+0x20` so lock-on HUD prompts display e.g. `"MANDY"` (`0x2CF6_1041`) instead of `"LOCAL"`.
 /// Verified against `0x142FF4F50` -> `0x1430454B0` -> `0x142751110` / `0x141A5CAE0`.
 /// Call on the script thread under `RVA_NATIVES_LOCK`.
@@ -3284,7 +3284,7 @@ pub unsafe fn entity_ptr_to_ref16_locked(ent: usize) -> Option<EntityRef16> {
     (r.0[0] != 0 || r.0[1] != 0).then_some(r)
 }
 
-/// 16-byte GTA 6 script `GroupId` handle returned by `PED::GET_PED_GROUP_INDEX` (`0x145E8F3B0`)
+/// 16-byte the Xbox title script `GroupId` handle returned by `PED::GET_PED_GROUP_INDEX` (`0x145E8F3B0`)
 /// and accepted by `SET_PED_AS_GROUP_MEMBER`, `SET_GROUP_SEPARATION_RANGE`, `SET_GROUP_FORMATION`,
 /// `SET_PED_NEVER_LEAVES_GROUP`, and `IS_PED_IN_GROUP_OF`.
 #[repr(C, align(16))]
@@ -3342,7 +3342,7 @@ pub unsafe fn set_group_formation_locked(group: &GroupId16, formation_type: i32)
 }
 
 /// Adds `ped` as a follower in `group` via `PED::SET_PED_AS_GROUP_MEMBER` (`0x144BE21E0`).
-/// Links `ped` into GTA 6's native `CPedGroupIntelligence` (`CTaskFollowLeaderInFormation` + vehicle sync).
+/// Links `ped` into the game's native `CPedGroupIntelligence` (`CTaskFollowLeaderInFormation` + vehicle sync).
 /// Must run on script thread under `RVA_NATIVES_LOCK`.
 pub unsafe fn set_ped_as_group_member_locked(ped: usize, group: &GroupId16) -> bool {
     let b = base();
@@ -3419,7 +3419,7 @@ pub fn ped_relationship_group_hash(ped: usize) -> Option<u32> {
 }
 
 /// Sets `ped`'s current (and optionally default) `CRelationshipGroup` via `0x141742AA0`.
-/// Verified against GTA 6's `CPedGroup` companion setup (`0x1439A702C..0x1439A7039`).
+/// Verified against the game's `CPedGroup` companion setup (`0x1439A702C..0x1439A7039`).
 /// Must run on script thread under `RVA_NATIVES_LOCK`.
 pub unsafe fn set_ped_relationship_group_hash_locked(ped: usize, rel_hash: u32, set_default: bool) -> bool {
     let b = base();
@@ -3446,7 +3446,7 @@ pub unsafe fn set_ped_config_flag_locked(ped: usize, flag_id: u32, enable: bool)
 }
 
 /// Enables or disables persistent blocking of ambient non-temporary events (fleeing, panic,
-/// shock witness reactions, 911/filming phone pulls) on `ped` via GTA 6's verified
+/// shock witness reactions, 911/filming phone pulls) on `ped` via the game's verified
 /// `CPedEventBlockingComponent::SetBlocking` (`0x140439150`, slot `source = 1`, `duration = -1.0`),
 /// flushing queued non-temporary events first (`0x1409C4A90`) just like `0x144BDFF80`.
 /// Preserves `CPedGroup` follow & vehicle-boarding AI. Must run on script thread under `RVA_NATIVES_LOCK`.
@@ -3480,7 +3480,7 @@ pub unsafe fn set_ped_blocking_non_temp_events_locked(ped: usize, block: bool) -
     true
 }
 
-/// Applies GTA 6's full native companion treatment to `ped`:
+/// Applies the game's full native companion treatment to `ped`:
 /// 1) `REL_PLAYER_ALLY` (`0xA448_EF1C`) relationship group (both current + default),
 /// 2) `PED_CONFIG_FLAG_PLAYER_ALLY_COMPANION` (`222`), matching `0x1439A702C..0x1439A704E`,
 /// 3) persistent `BlockNonTemporaryEvents` (`source = 1`, infinite duration) so companions never
@@ -3497,7 +3497,7 @@ pub unsafe fn configure_companion_ped_locked(ped: usize, enable_event_block: boo
     (before, after, block_ok)
 }
 
-/// Applies GTA 6's native Taxi/RydeMe neutral driver treatment (`d2601e252151e04b`) to a street escort
+/// Applies the game's native Taxi/RydeMe neutral driver treatment (`d2601e252151e04b`) to a street escort
 /// client: `REL_GROUP_TAXI_DRIVER` (`0x52F3_C299`, neutral to gangs & civilians and non-hostile to Lucia)
 /// + persistent `BlockNonTemporaryEvents(true)` so neither the client nor nearby neighborhood gang NPCs
 /// aggro when driving into a secluded area.
@@ -3541,7 +3541,7 @@ pub fn is_ped_task_active(ped: usize, task_id: u32) -> bool {
     active_id == (task_id & 0x7FF)
 }
 
-/// Tasks `ped` to pathfind along GTA 6's navmesh to `coord` via verified native
+/// Tasks `ped` to pathfind along the game's navmesh to `coord` via verified native
 /// `TASK_FOLLOW_NAV_MESH_TO_COORD` (`0x1444E80A0`, wrapper `0x1444C5780`, hash `0xB18F2271E4EB8ABE`, `tid=0x41`).
 /// Routes cleanly around walls, furniture, doorways, and up/down stairs.
 /// `timeout_ms` must be `-1` (infinite) or `> 0`; pass `DEFAULT_NAVMESH_FINAL_HEADING` (`40000.0`) for default heading.
@@ -3632,7 +3632,7 @@ pub unsafe fn task_go_straight_to_coord_locked(
 }
 
 /// Tasks `ped` to enter `veh` (e.g. `seat = 0` front passenger, `-1` driver, `timeout_ms = 20_000`,
-/// `move_speed = 1.0`, `flags = 0x41`) via GTA 6's real `TASK::TASK_ENTER_VEHICLE` (`0x145803700`,
+/// `move_speed = 1.0`, `flags = 0x41`) via the game's real `TASK::TASK_ENTER_VEHICLE` (`0x145803700`,
 /// wrapper `0x144BFA020`, `tid = 0x30`, verified from Taxi/RydeMe `d2601e252151e04b`).
 /// Must run on the script thread under `RVA_NATIVES_LOCK`.
 pub unsafe fn task_enter_vehicle_locked(
@@ -3756,7 +3756,7 @@ pub unsafe fn task_leave_vehicle_locked(ped: usize, veh: usize, flags: u32) -> b
     true
 }
 
-/// Creates a live native GTA 6 coordinate blip via `CBlipManager::Create` (`0x00C1_C150`), sets sprite & label.
+/// Creates a live native in-game coordinate blip via `CBlipManager::Create` (`0x00C1_C150`), sets sprite & label.
 /// Returns the native `blip_id` (`!= 0` on success). Must run on script thread under `RVA_NATIVES_LOCK`.
 pub unsafe fn create_native_blip_at_coords_locked(
     pos: Vec3,
@@ -3830,7 +3830,7 @@ pub unsafe fn create_native_blip_at_coords_locked(
     }
 }
 
-/// Updates an existing native GTA 6 coordinate blip (`0x044E_F2D0`).
+/// Updates an existing native in-game coordinate blip (`0x044E_F2D0`).
 pub unsafe fn set_native_blip_coords_locked(blip_id: i32, pos: Vec3) {
     let b = base();
     if b == 0 || blip_id == 0 || !pos.x.is_finite() || !pos.y.is_finite() || !pos.z.is_finite() {
@@ -3859,7 +3859,7 @@ pub unsafe fn add_native_blip_modifier_locked(blip_id: i32, modifier_hash: u32) 
     }
 }
 
-/// Sets or clears GTA 6's native minimap GPS focus blip (`0x022D_DFD0`, pass `0` to clear).
+/// Sets or clears the game's native minimap GPS focus blip (`0x022D_DFD0`, pass `0` to clear).
 pub unsafe fn set_native_gps_blip_locked(blip_id: i32) {
     let b = base();
     if b == 0 {
@@ -3874,7 +3874,7 @@ pub unsafe fn set_native_gps_blip_locked(blip_id: i32) {
     unsafe { f(gps_mgr, blip_id) };
 }
 
-/// Activates GTA 6's native Slot 1 GPS road route onto a live `blip_id` (`MAP::SET_BLIP_ROUTE` `0x02D1_EC70`).
+/// Activates the game's native Slot 1 GPS road route onto a live `blip_id` (`MAP::SET_BLIP_ROUTE` `0x02D1_EC70`).
 pub unsafe fn set_native_blip_route_locked(blip_id: i32) -> bool {
     let b = base();
     if b == 0 || blip_id == 0 {
@@ -3886,7 +3886,7 @@ pub unsafe fn set_native_blip_route_locked(blip_id: i32) -> bool {
     true
 }
 
-/// Clears GTA 6's Slot 1 GPS road route (`CGpsManager::ClearRoute(mgr, 1)` `0x02A7_8F40`).
+/// Clears the game's Slot 1 GPS road route (`CGpsManager::ClearRoute(mgr, 1)` `0x02A7_8F40`).
 pub unsafe fn clear_native_blip_route_locked() {
     let b = base();
     if b == 0 {
@@ -3901,7 +3901,7 @@ pub unsafe fn clear_native_blip_route_locked() {
     unsafe { f(mgr, 1) };
 }
 
-/// Destroys a native GTA 6 blip cleanly (`CBlipManager::Destroy` `0x001F_13D0`).
+/// Destroys a native in-game blip cleanly (`CBlipManager::Destroy` `0x001F_13D0`).
 pub unsafe fn remove_native_blip_locked(blip_id: i32) {
     let b = base();
     if b == 0 || blip_id == 0 {
@@ -3919,10 +3919,10 @@ pub unsafe fn remove_native_blip_locked(blip_id: i32) {
 }
 
 // ============================================================================
-// Real GTA 6 Player Cash Inspection & Deduction (`CInventory::RemoveItemAutoResolve`)
+// Real the Xbox title Player Cash Inspection & Deduction (`CInventory::RemoveItemAutoResolve`)
 // ============================================================================
 
-/// Snapshot of the local player's real spendable GTA 6 Green Wallet cash (`0x96F2_DE61`) and total cash.
+/// Snapshot of the local player's real spendable the Xbox title Green Wallet cash (`0x96F2_DE61`) and total cash.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct LiveCashSnapshot {
     pub total: i64,
@@ -3930,7 +3930,7 @@ pub struct LiveCashSnapshot {
     pub sp_96f2: i64,
 }
 
-/// Outcome of requesting a real GTA 6 `CInventory::RemoveItemAutoResolve` cash spend.
+/// Outcome of requesting a real the Xbox title `CInventory::RemoveItemAutoResolve` cash spend.
 #[derive(Clone, Copy, Debug)]
 pub struct CashDeductResult {
     pub before: LiveCashSnapshot,
@@ -3983,7 +3983,7 @@ unsafe fn item_def_mgr_find_locked(item_hash: u32) -> Option<usize> {
     is_valid_ptr(def).then_some(def)
 }
 
-/// Reads the local player's real spendable GTA 6 cash balances (`0x00B7_CA30`, `0x00B7_CB20`,
+/// Reads the local player's real spendable the Xbox title cash balances (`0x00B7_CA30`, `0x00B7_CB20`,
 /// `0x00B1_EF00`). Must be called on the script thread under `RVA_NATIVES_LOCK`.
 pub unsafe fn snapshot_player_cash_locked() -> Option<LiveCashSnapshot> {
     let b = base();
@@ -4011,7 +4011,7 @@ pub unsafe fn snapshot_player_cash_locked() -> Option<LiveCashSnapshot> {
     })
 }
 
-/// Fires GTA 6's native HUD cash refresh (`0x05B7_6B10` + `0x05A8_20C0`) so the top-right cash
+/// Fires the game's native HUD cash refresh (`0x05B7_6B10` + `0x05A8_20C0`) so the top-right cash
 /// counter reflects the updated wallet balance immediately. Script thread only.
 pub unsafe fn refresh_native_hud_cash_locked() {
     let b = base();
@@ -4028,7 +4028,7 @@ pub unsafe fn refresh_native_hud_cash_locked() {
     }
 }
 
-/// Removes up to `amount_usd` of real spendable cash from Jason's GTA 6 Green Wallet (`0x96F2_DE61`)
+/// Removes up to `amount_usd` of real spendable cash from Jason's the Xbox title Green Wallet (`0x96F2_DE61`)
 /// via Rockstar's native `CInventory::RemoveItemAutoResolve` (`0x02EC_18F0`), clamping cleanly to
 /// available wallet cash and refreshing the native HUD.
 /// Must be called on the script thread under `RVA_NATIVES_LOCK`.
@@ -4136,7 +4136,7 @@ const RVA_TIMER_PAUSE_COUNTS: usize = 0x0744_62F0;
 /// Rockstar's full control-disable reason bitmask (`0x46 | 1`, verified at `0x1408788CB` & `0x142233121`).
 const CTRL_DISABLE_ALL_REASON: u32 = 0x47;
 
-/// True when GTA 6's `fwTimer` has any active pause request (Pause Menu, Map, Mod Settings, etc.).
+/// True when the game's `fwTimer` has any active pause request (Pause Menu, Map, Mod Settings, etc.).
 /// Verified directly in `fwTimer::Update` (`0x1422264FB` / `0x142226571`).
 pub fn is_game_paused() -> bool {
     let b = base();
@@ -4160,7 +4160,7 @@ pub enum ControlLockMode {
 
 static LOGGED_SCENE_LOCK: AtomicBool = AtomicBool::new(false);
 
-/// Disables GTA 6 gameplay controls on `g_Control` (`0x14AB778D0`) right at the end of
+/// Disables the Xbox title gameplay controls on `g_Control` (`0x14AB778D0`) right at the end of
 /// `CControl::Update` (`0x142232FF0`) — BEFORE Weapon Wheel, Cellphone, HUD, Camera, Movement,
 /// or `scrThread` read any input for the current frame. Bypasses `Classic Mode`'s combat-unlock
 /// hooks on `0x144BED290`/`0x14198C8A0`/`0x140E77590` cleanly and yields whenever Pause Menu is open.
@@ -4301,7 +4301,7 @@ pub unsafe fn lock_gameplay_controls_for_frame(mode: ControlLockMode) {
 }
 
 // ============================================================================
-// Real GTA 6 Cash Payout (`CInventory::AddItemAutoResolve`), Native Mission
+// Real the Xbox title Cash Payout (`CInventory::AddItemAutoResolve`), Native Mission
 // Objective Bar (`uiObjectivesDataProvider`), Anim Dict Streaming & Playback
 // (`TASK_SCRIPTED_ANIMATION`), and NPC Vehicle Driving / Parking Tasks
 // ============================================================================
@@ -4315,7 +4315,7 @@ pub struct CashAddResult {
     pub op_id: u32,
 }
 
-/// Credits `amount_usd` of real persisted spendable cash into the local player's GTA 6 Green Wallet
+/// Credits `amount_usd` of real persisted spendable cash into the local player's the Xbox title Green Wallet
 /// (`0x96F2_DE61`) via `CInventory::AddItemAutoResolve` (`0x02EC_47E0`) and triggers the native HUD
 /// cash refresh (`0x05B7_6B10` + `0x05A8_20C0`). Must be called on the script thread under `RVA_NATIVES_LOCK`.
 pub unsafe fn add_player_cash_locked(amount_usd: u32) -> Option<CashAddResult> {
@@ -4364,7 +4364,7 @@ pub unsafe fn add_player_cash_locked(amount_usd: u32) -> Option<CashAddResult> {
     })
 }
 
-/// Sets and displays GTA 6's real bottom-center mission objective text (`HUD_OBJECTIVE_TEXT`) via
+/// Sets and displays the game's real bottom-center mission objective text (`HUD_OBJECTIVE_TEXT`) via
 /// `uiObjectivesDataProvider` (`0x09E2_4DE8`). Supports native rich-text color tags (`~COLOR_MISSION_SIDE~...~s~`).
 pub fn set_native_objective_text(text: &str, duration_ms: u32) -> bool {
     let b = base();
@@ -4398,7 +4398,7 @@ pub fn set_native_objective_text(text: &str, duration_ms: u32) -> bool {
     true
 }
 
-/// Hides and clears GTA 6's real bottom-center mission objective bar (`uiObjectivesDataProvider`).
+/// Hides and clears the game's real bottom-center mission objective bar (`uiObjectivesDataProvider`).
 pub fn clear_native_objective_text() {
     let b = base();
     if b == 0 {
@@ -4483,7 +4483,7 @@ struct ScriptedAnimParams {
     raw: [u8; 0x90],
 }
 
-/// Dispatches GTA 6's native `TASK::TASK_SCRIPTED_ANIMATION` (`0x044F_2930`) on `ped`.
+/// Dispatches the game's native `TASK::TASK_SCRIPTED_ANIMATION` (`0x044F_2930`) on `ped`.
 /// `flags1`: bit 0 (`1`) = looping. `flags2`: `0` = primary full-body task.
 /// Must be called on the script thread under `RVA_NATIVES_LOCK` after `has_anim_dict_loaded_locked`.
 pub unsafe fn task_scripted_anim_locked(
@@ -4530,7 +4530,7 @@ pub unsafe fn task_scripted_anim_locked(
 #[repr(C, align(16))]
 struct Align16Vec4([f32; 4]);
 
-/// Tasks an NPC driver `ped` in `veh` to drive along roads to `dest` via GTA 6's Taxi/RydeMe
+/// Tasks an NPC driver `ped` in `veh` to drive along roads to `dest` via the game's Taxi/RydeMe
 /// `TASK::TASK_VEHICLE_DRIVE_TO_COORD` (`0x05C3_A530` -> `0x05C3_A5D0`, wrapper `0x1444C9250`,
 /// `tid = 0xCD`). Returns `true` ONLY when `GiveVehicleDriveTask` (`0x141B7E490`) actually
 /// allocates and attaches a non-null `CTask*` to `ped`/`veh`. Script thread under `RVA_NATIVES_LOCK`.
@@ -4703,7 +4703,7 @@ pub unsafe fn task_vehicle_drive_wander_locked(
     true
 }
 
-/// Reads GTA 6's native `(species_hash, model_info_gender_flags, req_info_gender_flags)` for `ped`.
+/// Reads the game's native `(species_hash, model_info_gender_flags, req_info_gender_flags)` for `ped`.
 /// Verified directly against `0x1433AB070`, `0x1427BCD34`, `0x144EAD9E0`, and `0x141D25A40`.
 pub fn ped_gender_debug(ped: usize) -> Option<(u32, u8, Option<u8>)> {
     let b = base();
@@ -4729,7 +4729,7 @@ pub fn ped_gender_debug(ped: usize) -> Option<(u32, u8, Option<u8>)> {
     Some((species, mi_flags, req_flags))
 }
 
-/// Returns `true` iff `ped` is a live adult human male according to GTA 6's native engine checks:
+/// Returns `true` iff `ped` is a live adult human male according to the game's native engine checks:
 /// - Human species (`0x144EAD9E0` / `0x1433AB07D`): `species == 0 || species == 0xF6A7_0676` (`species_human`).
 /// - Male gender: per-instance `byte [GetReqInfo(handle) + 0x2B] & 0x08 != 0` (`0x141D25A60`),
 ///   falling back to archetype `byte [CPedModelInfo + 0x294] & 0x04 != 0` (`0x1433AB08E`, `0x1427BCD48`)
@@ -4750,7 +4750,7 @@ pub fn is_ped_male_human(ped: usize) -> bool {
 }
 
 /// 100% native, TLS-free lookup of the live `CPed*` seated in `veh`'s `seat` (`-1` = driver,
-/// `0` = front passenger, `1+` = rear seats), directly calling GTA 6's `GetSeatManager`
+/// `0` = front passenger, `1+` = rear seats), directly calling the game's `GetSeatManager`
 /// (`0x144EB3780`) + `CSeatManager::GetPedInSeat` (`0x144DB6390`) verified inside
 /// `VEHICLE::GET_PED_IN_VEHICLE_SEAT` (`0x144AAE900`).
 pub fn get_ped_in_vehicle_seat(veh: usize, seat: i32) -> Option<usize> {
@@ -4772,7 +4772,7 @@ pub fn get_ped_in_vehicle_seat(veh: usize, seat: i32) -> Option<usize> {
     (is_valid_ptr(ped) && is_ped_live(ped)).then_some(ped)
 }
 
-/// Returns `(front_driver, front_passenger)` for `veh` using GTA 6's native `CSeatManager` seat
+/// Returns `(front_driver, front_passenger)` for `veh` using the game's native `CSeatManager` seat
 /// slots (`seat = -1` driver, `seat = 0` front passenger).
 pub fn find_vehicle_front_occupants(veh: usize) -> (Option<usize>, Option<usize>) {
     (
@@ -4837,7 +4837,7 @@ pub fn vehicle_door_lock_state(veh: usize) -> Option<u32> {
     unsafe { rd::<u32>(vc + 0xF4C) }
 }
 
-/// Queries GTA 6's real `TASK::GET_SCRIPT_TASK_STATUS` (`0x044F_5070`, wrapper `0x1444BF470`) for
+/// Queries the game's real `TASK::GET_SCRIPT_TASK_STATUS` (`0x044F_5070`, wrapper `0x1444BF470`) for
 /// `script_task_id` (`0x05` turn-to-face, `0x30` enter-vehicle, `0xCD` vehicle-drive-to-coord).
 /// Returns `0` (Waiting) or `1` (Performing) while active, `7` when finished/not running.
 /// Must run on the script thread under `RVA_NATIVES_LOCK`.
@@ -4861,7 +4861,7 @@ pub unsafe fn is_script_task_active_locked(ped: usize, script_task_id: u32) -> b
 }
 
 /// Tasks `ped` to stand in place and turn smoothly to face `target_ent` for `duration_ms` via
-/// GTA 6's verified `TASK::TASK_TURN_PED_TO_FACE_ENTITY` (`0x044E_C280`, wrapper `0x1444C4340`,
+/// the game's verified `TASK::TASK_TURN_PED_TO_FACE_ENTITY` (`0x044E_C280`, wrapper `0x1444C4340`,
 /// `tid = 0x05`). Must run on the script thread under `RVA_NATIVES_LOCK`.
 pub unsafe fn task_turn_ped_to_face_entity_locked(
     ped: usize,

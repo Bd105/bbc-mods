@@ -1,11 +1,11 @@
-//! Native GTA 6 bottom-right `CUiPrompt` interaction button prompts for Mandy's crib hangout
+//! native in-game bottom-right `CUiPrompt` interaction button prompts for Mandy's crib hangout
 //! (`"Spend Time With Mandy"` on `INPUT_CONTEXT_Y` and `"Send Mandy Home"` on `INPUT_CONTEXT_X`).
 //!
-//! Uses GTA 6's exact native `CPromptSystem` (`0x09E2_5800`) + `CUiPrompt` (`0xD00` bytes allocated via
+//! Uses the game's exact native `CPromptSystem` (`0x09E2_5800`) + `CUiPrompt` (`0xD00` bytes allocated via
 //! `rage::operator new` `0x04F9_7130`), zero external overlays and zero `scrThread` dependency.
 //! Input activation is read directly from each prompt's own `CStandardPromptMode` (`[prompt + 0xC40]`),
-//! updated every frame by GTA 6's `CPromptSystem` (`0x14042D460` -> `0x14042D5D0` -> `0x14042D670`) from
-//! live `CControl` state — so whatever keycap or controller button GTA 6 displays (custom `controls.ini`
+//! updated every frame by the game's `CPromptSystem` (`0x14042D460` -> `0x14042D5D0` -> `0x14042D670`) from
+//! live `CControl` state — so whatever keycap or controller button the Xbox title displays (custom `controls.ini`
 //! `F`/`E`/`B`/`MOUSE3`, default keyboard, Xbox, or PlayStation DualSense) works natively.
 //! Disjoint unique IDs (`0xBEBE_5201..0xBEBE_5202`) avoid any collision with vanilla prompts or `mod-burglary`.
 
@@ -72,7 +72,7 @@ const SECONDARY_X_HASHES: &[(&str, u32)] = &[
     ("INPUT_FRONTEND_X", 0x6DB8_C62F),
 ];
 
-/// Active inside GTA 6's `PHONE` input context on Xbox (`A`), DualSense (`Cross`), and KB+M (`Enter`/`Click`).
+/// Active inside the game's `PHONE` input context on Xbox (`A`), DualSense (`Cross`), and KB+M (`Enter`/`Click`).
 const PHONE_ACCEPT_HASHES: &[(&str, u32)] = &[
     ("INPUT_CELLPHONE_SELECT", 0xDC26_4018),
     ("INPUT_FRONTEND_ACCEPT", 0xC7B5_340A),
@@ -129,7 +129,7 @@ const STD_MODE_PRESSED_BITS_OFF: usize = 0x10;
 const STD_MODE_PROGRESS_OFF: usize = 0x14;
 const FLAG_VISIBLE: u32 = 0;
 const FLAG_SCRIPT: u32 = 1;
-/// Native GTA 6 `CUiPrompt` flag bit 13 (`1ULL << 13 = 0x2000`, `0xC1 & 0x20`), verified in
+/// native in-game `CUiPrompt` flag bit 13 (`1ULL << 13 = 0x2000`, `0xC1 & 0x20`), verified in
 /// `CPromptSystem::AddCandidate -> 0x1406F9EE0` (`0x1406F9F0B`) & `ResolveControlBucket` (`0x1406FA844..0x1406FA871`):
 /// routes the prompt through `GetControlSlot` (`[prompt + 0xC7A]`) so slot `1` and slot `2` coexist natively
 /// in the same physical-button bucket while still competing against and evicting conflicting vanilla prompts.
@@ -151,7 +151,7 @@ fn effective_crib_pad(slot_idx: usize, bind: PadBind) -> PadBind {
 }
 
 /// True when the two simultaneous crib prompts share at least one physical controller button
-/// (e.g. `LB+Y` + `LB+X` sharing `LB`, or `LT+Y` + `Y` sharing `Y`), requiring GTA 6's native
+/// (e.g. `LB+Y` + `LB+X` sharing `LB`, or `LT+Y` + `Y` sharing `Y`), requiring the game's native
 /// 2-slot bucket coexistence (`FLAG_ALLOW_CONCURRENT_MODES` bit 13 + `CUiPrompt+0xC7A` = `1`/`2`)
 /// so `ResolveControlBucket` renders both full multi-button prompts together while evicting vanilla conflicts.
 #[inline]
@@ -181,7 +181,7 @@ struct PromptSlot {
     armed_release: bool,
     last_text: String,
     last_pad_bind: Option<PadBind>,
-    /// Whether GTA 6's native 2-slot coexistence (`FLAG_ALLOW_CONCURRENT_MODES` bit 13 + `0xC7A`) is active.
+    /// Whether the game's native 2-slot coexistence (`FLAG_ALLOW_CONCURRENT_MODES` bit 13 + `0xC7A`) is active.
     shared_control: bool,
     /// Number of active controls currently written at `[ptr + 0x30]` (`1` or `2`).
     ctrl_count: u8,
@@ -630,7 +630,7 @@ unsafe fn resolve_control_by_names(base: usize, names: &[&'static str]) -> Optio
 
 /// Live-updates `CUiPrompt::m_controls` (`[prompt + 0x30..0x44]`) to match the player's
 /// full native `PadBind` (or restores the default `INPUT_CONTEXT_Y`/`X` when `PadBind::NONE`),
-/// configures GTA 6's native 2-slot bucket coexistence (`FLAG_ALLOW_CONCURRENT_MODES` bit 13 +
+/// configures the game's native 2-slot bucket coexistence (`FLAG_ALLOW_CONCURRENT_MODES` bit 13 +
 /// `[prompt + 0xC7A] = 1`/`2`) whenever both crib prompts share a physical button, refreshes
 /// explicit HUD sort order, and marks `[prompt + 0xC7C] |= 0x02` so `CPromptSystem::BeginFrame`
 /// rebuilds control buckets cleanly.
@@ -745,7 +745,7 @@ fn eval_slot_down(ctrl_count: u8, bits: u8, progress: f32, kb_active: bool) -> b
     if ctrl_count >= 2 {
         if kb_active {
             // Physical keyboard key active with default Game Prompt (`spend_time = None`):
-            // GTA 6 maps control[1] (e.g. `INPUT_CONTEXT_Y` -> `F`, `INPUT_CONTEXT_X` -> `Space`).
+            // the Xbox title maps control[1] (e.g. `INPUT_CONTEXT_Y` -> `F`, `INPUT_CONTEXT_X` -> `Space`).
             let action_bit: u8 = 1u8 << (ctrl_count - 1);
             (bits & action_bit) != 0
         } else {
@@ -786,7 +786,7 @@ fn poll_slot_triggered(slot: &mut PromptSlot, label: &str, kb_active: bool) -> b
 }
 
 /// True when `slot_idx` (`0` = Spend Time, `1` = Send Home) successfully applied the player's
-/// rebound controller `PadBind` onto GTA 6's native `CUiPrompt::m_controls`.
+/// rebound controller `PadBind` onto the game's native `CUiPrompt::m_controls`.
 pub fn slot_pad_matched(slot_idx: usize) -> bool {
     if !READY.load(Ordering::Acquire) || slot_idx >= 2 {
         return false;
@@ -794,7 +794,7 @@ pub fn slot_pad_matched(slot_idx: usize) -> bool {
     PROMPTS.try_lock().map(|m| m.slots[slot_idx].pad_matched).unwrap_or(false)
 }
 
-/// Polls GTA 6's native `CStandardPromptMode` input state for both registered crib prompts.
+/// Polls the game's native `CStandardPromptMode` input state for both registered crib prompts.
 /// `kb_active` must be true ONLY when a physical keyboard key (not a controller button or its
 /// release-lag frame) is actively driving input.
 /// Returns `(primary_triggered, secondary_triggered)` on a clean rising edge after release.
@@ -810,7 +810,7 @@ pub fn poll_triggered(kb_active: bool) -> (bool, bool) {
     (primary, secondary)
 }
 
-/// Polls GTA 6's native `CStandardPromptMode` for the Fappages phone booking prompt (`slot[2]`).
+/// Polls the game's native `CStandardPromptMode` for the Fappages phone booking prompt (`slot[2]`).
 pub fn poll_phone_book_triggered() -> bool {
     if !READY.load(Ordering::Acquire) {
         return false;
@@ -865,7 +865,7 @@ pub fn reset_trigger_latches() {
     }
 }
 
-/// Polls GTA 6's native `CStandardPromptMode` for the context-specific furniture/wall/car prompts:
+/// Polls the game's native `CStandardPromptMode` for the context-specific furniture/wall/car prompts:
 /// - On-foot furniture/wall (`slot[3]`, `[Y / E]`)
 /// - Parked car primary (`slot[4]`, `[X / G]`: Front Seat / Car Hood / Car Trunk / Car Side)
 /// - Parked car secondary (`slot[5]`, `[B]`: Backseat)
@@ -935,7 +935,7 @@ pub fn set_furniture_prompts(primary: Option<&str>, secondary: Option<&str>, is_
     }
 }
 
-/// Updates GTA 6's native bottom-right `CUiPrompt` slots (must be called on the script thread under `RVA_NATIVES_LOCK`),
+/// Updates the game's native bottom-right `CUiPrompt` slots (must be called on the script thread under `RVA_NATIVES_LOCK`),
 /// dynamically syncing each slot's native button glyphs (`[prompt + 0x30]`) to the player's rebound `PadBind`
 /// and hiding any active furniture/wall/car slots (`slot[3..6]`).
 pub fn set_prompts_with_binds(
@@ -1005,7 +1005,7 @@ pub fn set_escort_prompts(primary: Option<&str>, secondary: Option<&str>, cancel
     apply_slot(base, &mut mgr.slots[8], cancel);
 }
 
-/// Polls GTA 6's native `CStandardPromptMode` for the Escort / Dance prompts (`slot[6..9]`):
+/// Polls the game's native `CStandardPromptMode` for the Escort / Dance prompts (`slot[6..9]`):
 /// returns `(primary_y, secondary_x, cancel_b)`.
 pub fn poll_escort_triggered() -> (bool, bool, bool) {
     if !READY.load(Ordering::Acquire) {

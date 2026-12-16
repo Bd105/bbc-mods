@@ -1,10 +1,10 @@
-//! Core Chainsaw Weapon controller running safely on GTA 6's script thread (`RVA_NATIVES_LOCK`).
+//! Core Chainsaw Weapon controller running safely on the Xbox title's script thread (`RVA_NATIVES_LOCK`).
 //!
-//! - **Classic GTA Vice City / San Andreas two-handed chainsaw stance**: carried low by the right hip
+//! - **Classic classic retro / San Andreas two-handed chainsaw stance**: carried low by the right hip
 //!   at idle/walk/run with left hand gripping the top wrap-around bar and right hand on the rear trigger
 //!   handle via exact 2-bone analytical arm IK (`anim.rs`), lifting smoothly to mid-torso forward thrust
 //!   when holding `RT` / `LMB`, and sweeping wide across crowds on `LT + RT` / `RMB + LMB`.
-//! - **Native GTA 6 Gore & Dismemberment**: probes the victim's live limb/head bone positions against
+//! - **native in-game Gore & Dismemberment**: probes the victim's live limb/head bone positions against
 //!   the spinning 52.3 cm blade bar, feeds real `WEAPON_SHOTGUN_DOUBLE` trauma + hit bone into
 //!   `APPLY_DAMAGE_TO_PED` (`0x04BE_15B0`), severs limbs via `dismember_ped_bone` (`CPedDamageCalculator`
 //!   `0x01F9_DE60 -> 0x01F9_ED70`) and decapitates via `EXPLODE_PED_HEAD` (`0x04BE_85F0`), plus triggers
@@ -101,7 +101,7 @@ fn xinput_get_state_fn() -> Option<XInputGetStateFn> {
 }
 
 /// Polls connected Xbox controllers (`RT`, `LT`, `B`) AND mouse (`LMB`, `RMB`) directly so
-/// revving & sawing work with zero latency even while GTA 6's native weapon/melee inputs are locked.
+/// revving & sawing work with zero latency even while the game's native weapon/melee inputs are locked.
 /// Caches the connected slot and only re-probes disconnected XInput slots every 500 ms so KB/M
 /// players never hit Windows' slow disconnected-HID enumeration on every frame.
 /// Returns `(connected, attack_0_1, aim_0_1)`.
@@ -776,7 +776,7 @@ pub fn tick_script_thread() -> bool {
     let presample_aim = get_control_normal(0, INPUT_AIM).max(get_control_normal(0, INPUT_ACCURATE_AIM));
 
     // 3. Hard-block ALL vanilla Machete/Knife firing, aim-throw (`RT Throw`), and melee actions
-    //    directly via GTA 6's internal `CControl` disable helper (`0x0198_C900`) so it works cleanly
+    //    directly via the game's internal `CControl` disable helper (`0x0198_C900`) so it works cleanly
     //    even when `classic_mode.free_combat = 1` (leaving Classic Mode 100% intact for all other weapons!).
     //    - `disable_related = true` ONLY on trigger/aim/throw/attack hashes so RT/LT/LMB/RMB never
     //      swing or show/trigger `RT Throw`, while Jump/Sprint/Crouch/Weapon Wheel stay untouched.
@@ -804,7 +804,7 @@ pub fn tick_script_thread() -> bool {
         disable_control_direct(0, ctrl, false);
     }
 
-    // Read real analog RT/LT/B + LMB/RMB via XInput/Win32, GTA 6's CControl, and DualSense/DualShock `ioPad`.
+    // Read real analog RT/LT/B + LMB/RMB via XInput/Win32, the game's CControl, and DualSense/DualShock `ioPad`.
     let (pad_conn, direct_atk, direct_aim) = poll_direct_pad_and_mouse(now);
     let (ps_pad, ps_r2, ps_l2) = dualsense::read_triggers();
     let poll_game = |ctrl: u32| -> f32 {
@@ -878,7 +878,7 @@ pub fn tick_script_thread() -> bool {
     };
 
     // =========================================================================
-    // 4. Classic GTA Vice City / San Andreas Two-Handed Chainsaw Choreography
+    // 4. Classic classic retro / San Andreas Two-Handed Chainsaw Choreography
     //    Anchored to live 3D shoulder midpoint (`sh_mid`) with smooth crouch adaptation
     //    so standing, crouching, stealth-walk, and Jason/Lucia all track with zero lag!
     // =========================================================================
@@ -948,7 +948,7 @@ pub fn tick_script_thread() -> bool {
             pole_r = Vec3::new(0.70, -0.80, 0.35).lerp(Vec3::new(0.85, -0.45, -0.65), settle);
         }
         SawAnimMode::HoldIdle => {
-            // Classic GTA Vice City `IDLE_csaw`: heavy low right-hip cross-body carry when standing,
+            // Classic classic retro `IDLE_csaw`: heavy low right-hip cross-body carry when standing,
             // smoothly tucking higher & forward clear of knees/ground when crouching!
             let breath = (t_s * 2.3).sin();
             let sway_x = rt.walk_phase.sin() * 0.026 * move_w * (1.0 - 0.35 * crouch_w);
@@ -975,7 +975,7 @@ pub fn tick_script_thread() -> bool {
             pole_r = Vec3::new(0.85, -0.45, -0.70 + 0.20 * aim_g);
         }
         SawAnimMode::StationaryCombo => {
-            // Classic GTA Vice City / San Andreas 3-beat weighted chainsaw combo (`CSAW_1 / 2 / 3`):
+            // Classic classic retro / San Andreas 3-beat weighted chainsaw combo (`CSAW_1 / 2 / 3`):
             // When crouched, keeps low wind-ups clear of knees & floor while slicing upward!
             let beat = rt.combo_t.floor() as i32;
             let f = rt.combo_t.fract();
@@ -1357,7 +1357,7 @@ pub fn tick_script_thread() -> bool {
                     false,
                 );
 
-                // 2. Direct GTA 6 `CDismembermentMgr::ExecuteDismemberment` (`0x033A_8E00`):
+                // 2. Direct the Xbox title `CDismembermentMgr::ExecuteDismemberment` (`0x033A_8E00`):
                 //    Physically severs limbs & explodes heads with real `vfx_gore_meshes` stumps,
                 //    flying severed chunks, and arterial blood!
                 if gore_vfx_on {

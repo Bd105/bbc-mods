@@ -1,7 +1,7 @@
 //! Mandy Bootycall Companion Spawner, Follower/Vehicle AI & Safehouse Hangout Controller
 //! (Milestones 3 & 4 of `notes/mandy-bootycall-plan.md`).
 //!
-//! 100% native GTA 6 integration — zero fake stand-ins, zero savegame mutation:
+//! 100% native in-game integration — zero fake stand-ins, zero savegame mutation:
 //! - Consumes `phone::take_invite_accepted()` after Jason texts Mandy via native WhatUp!.
 //! - Streams `cs_mandy` (`0x9546_0BFD_B390_7738`) via 2-stage TLS-free `CModelRequest` + `strModelRequest`.
 //! - Spawns `cs_mandy` in her stock default outfit via `CPedFactory::CreatePedDirect` (`[params+8] = 0x22`).
@@ -14,7 +14,7 @@
 //!   of Jason's crib stairs (`[-2356.7, -5524.9, 3.0]`, falling back to the south yard `[-2343.5, -5542.8, 2.9]`
 //!   if Jason is already standing downstairs near the stairs) and immediately joins Jason's native
 //!   `PLAYER_GROUP` so she walks right up the stairs to him in ~5 seconds via navmesh.
-//! - Inside Jason's Key Lento Safehouse (or any Leonida safehouse zone), displays GTA 6's native
+//! - Inside Jason's Key Lento Safehouse (or any Leonida safehouse zone), displays the game's native
 //!   bottom-right `CUiPrompt` prompts (`"Spend Time With Mandy"` `[Y/E]` and `"Send Mandy Home"` `[X/G]`).
 //! - Launches the existing paired intimacy scene with `from_mandy_sink = false` (zero Pipework pause hooks),
 //!   restores stock outfits atomically via `undress.rs`, and cleans up cleanly on dismissal or any abort.
@@ -53,7 +53,7 @@ pub struct CompanionSpec {
     pub pickup_area_name: &'static str,
     pub requires_pipework: bool,
     pub is_mandy_bootycall: bool,
-    /// Cash fee in USD deducted from the player's real GTA 6 Green Wallet on dismissal (`0` for story/Pester).
+    /// Cash fee in USD deducted from the player's real the Xbox title Green Wallet on dismissal (`0` for story/Pester).
     pub rate_usd: u32,
     pub nude_profile: FemaleNudeProfile,
     /// When `Some`, this companion is a male (`mr1`) ped and uses `MaleNudeProfile` instead of `nude_profile`.
@@ -132,7 +132,7 @@ const DISMISS_MAX_MS: u64 = 25_000;
 /// Distance Mandy walks away during dismissal before clean `QueueDestroy` (meters).
 const DISMISS_DESPAWN_DIST_M: f32 = 38.0;
 
-/// Verified player safehouses from `GTA 6\data.rpf/2e55b32423e42a7f.zmt` (`map_interiors_attr`)
+/// Verified player safehouses from `the Xbox title\data.rpf/2e55b32423e42a7f.zmt` (`map_interiors_attr`)
 /// plus all 5 verified story safehouses from `levels.rpf` / `common.rpf`.
 pub const PLAYER_SAFEHOUSE_ZONES: &[(&str, [f32; 3], f32)] = &[
     ("Jason's Key Lento Safehouse (Main)", [-2350.60, -5530.50, 7.90], 24.0),
@@ -152,7 +152,7 @@ pub const PLAYER_SAFEHOUSE_ZONES: &[(&str, [f32; 3], f32)] = &[
     ("Crosstown Story Apartment (nm16)", [-475.00, 1232.06, 11.10], 28.0),
 ];
 
-/// Exact 64-bit `CInteriorProxy[+0x00]` keys of player/story safehouses verified in `GTA 6\levels.rpf`.
+/// Exact 64-bit `CInteriorProxy[+0x00]` keys of player/story safehouses verified in `the Xbox title\levels.rpf`.
 pub const KNOWN_SAFEHOUSE_ARCH_KEYS: &[u64] = &[
     0x4F1C_E0D3_E649_D2BA, // ky35_hse_1_gfa_bespoke (Jason's Key Lento Safehouse)
     0x1566_A508_06E7_DA39, // nb15b_hot_1_gfa_bespoke (The Y Hotel Safehouse Lobby)
@@ -181,7 +181,7 @@ pub fn is_known_safehouse_arch_key(arch_key: u64) -> bool {
     arch_key != 0 && KNOWN_SAFEHOUSE_ARCH_KEYS.contains(&arch_key)
 }
 
-/// Verified native GTA 6 blip style, sprite & modifier hashes (`mod-burglary/src/burglary.rs` & `6d1cc0f2d54799bb.ztd`).
+/// Verified native in-game blip style, sprite & modifier hashes (`mod-burglary/src/burglary.rs` & `6d1cc0f2d54799bb.ztd`).
 const BLIP_STYLE_OBJECTIVE: u32 = joaat_ci("BLIP_STYLE_OBJECTIVE");
 const BLIP_SPRITE_PARTNER: u32 = joaat_ci("blip_ambient_partner");
 const BLIP_MODIFIER_GPS_WAYPOINT: u32 = 0x17A6_64B2;
@@ -962,9 +962,9 @@ unsafe fn create_companion_pickup_blip_locked(pos: Vec3, display_name: &str) -> 
     blip_id
 }
 
-/// Configures `mandy` as a genuine GTA 6 player ally (`REL_PLAYER_ALLY` + companion config flag +
+/// Configures `mandy` as a genuine the Xbox title player ally (`REL_PLAYER_ALLY` + companion config flag +
 /// persistent `BlockNonTemporaryEvents`) and adds them to `player`'s native `PLAYER_GROUP`
-/// (`CPedGroup` + `CPedGroupIntelligence` + `CTaskFollowLeaderInFormation`) so GTA 6 natively drives
+/// (`CPedGroup` + `CPedGroupIntelligence` + `CTaskFollowLeaderInFormation`) so the Xbox title natively drives
 /// on-foot navmesh following and vehicle boarding without ambient flee/panic/911-phone reactions.
 unsafe fn join_player_group_locked(player: usize, mandy: usize, context: &str) -> Option<GroupId16> {
     let (rel_before, rel_after, block_ok) = unsafe { configure_companion_ped_locked(mandy, true) };
@@ -1149,7 +1149,7 @@ unsafe fn reset_state_for_world_teardown_locked(st: &mut BootycallState, reason:
     tracing::info!("intimacy/bootycall: world teardown reset -> Idle ({reason})");
 }
 
-/// Runs safely on GTA 6's script thread right before `RVA_NATIVES_LOCK` is released.
+/// Runs safely on the Xbox title's script thread right before `RVA_NATIVES_LOCK` is released.
 /// Throttled to ~10 Hz (100 ms) unless an immediate command (`pending_*`) is queued.
 pub unsafe fn pump_script_thread_locked(now_ms: u64) {
     let Ok(mut st) = STATE.try_lock() else { return };
@@ -1849,7 +1849,7 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
             if now_ms.saturating_sub(last_log_ms) >= 5000 {
                 last_log_ms = now_ms;
                 let mut in_group = group.is_some_and(|g| unsafe { is_ped_in_group_of_locked(mandy, &g, false) });
-                // Self-heal if GTA 6 ever dropped group membership after a vehicle/physics event.
+                // Self-heal if the Xbox title ever dropped group membership after a vehicle/physics event.
                 if !in_group && !scene_active {
                     group = unsafe { join_player_group_locked(player, mandy, "rejoin_follow") };
                     in_group = group.is_some_and(|g| unsafe { is_ped_in_group_of_locked(mandy, &g, false) });

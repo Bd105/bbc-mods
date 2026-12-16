@@ -1,6 +1,6 @@
 //! Standalone Custom Radio & Dual-Mode Spotify plugin DLL (`mods\custom_radio.dll`).
 //!
-//! Loaded automatically by universal `bin\xinput1_4.dll` right before GTA 6's first instruction,
+//! Loaded automatically by universal `bin\xinput1_4.dll` right before the game's first instruction,
 //! communicating with `bin\bbc_mods.dll` through its stable C-ABI Plugin SDK.
 
 pub mod audio;

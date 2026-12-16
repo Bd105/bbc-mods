@@ -1,4 +1,4 @@
-//! Verified GTA 6 real furniture archetype catalog extracted from `levels.rpf`
+//! Verified the Xbox title real furniture archetype catalog extracted from `levels.rpf`
 //! (13 `am_*` furniture `.ityp` libraries + `ky_interiors` Key Lento safehouse MLOs).
 //!
 //! Sorted by 64-bit `mm3_64` archetype key (`[CBaseModelInfo + 0x60]`) for O(log N)
@@ -55,7 +55,7 @@ impl FurnitureKind {
         }
     }
 
-    /// Human-readable noun for native GTA 6 `CUiPrompt` labels (`"Use <Noun> with <Name>"`).
+    /// Human-readable noun for native in-game `CUiPrompt` labels (`"Use <Noun> with <Name>"`).
     #[inline]
     pub const fn prompt_noun(self) -> &'static str {
         match self {
@@ -90,7 +90,7 @@ impl FurnitureKind {
     }
 }
 
-/// Sorted `(mm3_64_key, FurnitureKind as u8)` table of real GTA 6 furniture models.
+/// Sorted `(mm3_64_key, FurnitureKind as u8)` table of real the Xbox title furniture models.
 pub const FURNITURE_CATALOG: &[(u64, u8)] = &[
     (0x002EBAAED8E1C07F, 4), // prop_am_table_console_03a [am_tables]
     (0x003D5E1436273BE3, 4), // prop_am_table_console_12a [am_tables]

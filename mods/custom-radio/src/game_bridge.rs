@@ -1,11 +1,11 @@
-//! Verified GTA 6 engine hooks & live audio/ducking state readers (build 1.0.2.1):
+//! Verified the Xbox title engine hooks & live audio/ducking state readers (build 1.0.2.1):
 //!
 //! 1. **Built-in Radio Submix Mute (`0x144EEDE30`, `audMixerSubmix::SetOutputVolumes`)**:
-//!    - Mutes ONLY GTA 6's 32 radio submixes (`RadioDjSc_*`, `RadioDSP_*`, `Radio_M_*`, `Radio_S_*`)
+//!    - Mutes ONLY the game's 32 radio submixes (`RadioDjSc_*`, `RadioDSP_*`, `Radio_M_*`, `Radio_S_*`)
 //!      while a custom or Spotify station is playing — engine, sirens, voices, phone calls, and SFX stay
 //!      100% untouched.
 //!
-//! 2. **Live GTA 6 Radio Volume Slider + Dynamic Mixer Ducking (Lucia phone calls, dialogue, cutscenes)**:
+//! 2. **Live the Xbox title Radio Volume Slider + Dynamic Mixer Ducking (Lucia phone calls, dialogue, cutscenes)**:
 //!    - **In-Game Audio Settings Sliders (`0x1453a58c0`)**:
 //!        - `base + 0x09F1_5E94 + 1 * 4`: `u32` Music / Radio Volume slider (`0..10`)
 //!        - `base + 0x09F1_5EAC`: `u32` Master Volume slider (`0..10`)
@@ -15,7 +15,7 @@
 //!          `BASE` -> `MUSIC` -> `RADIO` + all active **Dynamic Mixer** ducking scenes (phone calls like
 //!          Lucia calling, NPC speech/dialogue, cutscenes, pause menu, weapon wheel, underwater, etc.)!
 //!        - `g_RadioMusicCat = *(usize*)(base + 0x0759_4928)` (hash `0x3c496eed`, read directly by
-//!          GTA 6 at `0x1405dc0b8..0x1405dc0df`).
+//!          the Xbox title at `0x1405dc0b8..0x1405dc0df`).
 //!        - `g_RadioCat`: looked up by `JOAAT("radio") = 0x6e24e5b7` in `g_CategoryTable` (`base + 0x0AA2_82F8`,
 //!          count `base + 0x0AA2_82EC`, stride `16` bytes `{ audCategory* ptr, u32 hash }`).
 //!        - `g_RadioExtraCat = *(usize*)(base + 0x0759_4930)` (hash `0xa6a84701`).
@@ -127,7 +127,7 @@ pub struct GameSnapshot {
     pub game_station_ptr: usize,
     /// User's live Pause Menu > Settings > Audio (Music/Radio × Master) linear gain `[0.0..1.0]`.
     pub game_radio_slider: f32,
-    /// Live GTA 6 Dynamic Mixer ducking gain `[0.0..1.0]` (Lucia phone calls, NPC dialogue, cutscenes, etc.).
+    /// Live the Xbox title Dynamic Mixer ducking gain `[0.0..1.0]` (Lucia phone calls, NPC dialogue, cutscenes, etc.).
     pub game_dynamic_duck: f32,
 }
 
@@ -234,7 +234,7 @@ fn read_cat_dynamic_delta_db(cat_ptr: usize) -> f32 {
         .unwrap_or(0.0)
 }
 
-/// Polls GTA 6's live Audio Settings slider (`0..1`) and Dynamic Mixer radio ducking envelope (`0..1`).
+/// Polls the game's live Audio Settings slider (`0..1`) and Dynamic Mixer radio ducking envelope (`0..1`).
 /// Uses ONLY the live Dynamic Mixer deltas (`+0x70`) — never the static `-19 dB` XML base volume (`+0x00`)!
 /// Safe to call from any thread (uses `ReadProcessMemory`).
 pub fn poll_audio_ducking() {

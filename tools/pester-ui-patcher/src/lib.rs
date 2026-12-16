@@ -24,7 +24,7 @@ const PACK_BYTES: &[u8] = include_bytes!("../assets/pester_ui_pack.bin");
 const PACK_MAGIC: &[u8; 4] = b"PUIP";
 const PACK_VERSION: u32 = 1;
 
-/// Exact SHA-256 of the 22 target chunks in stock GTA 6 `data\ttdb\ui\ttdb_ui.ttpf`.
+/// Exact SHA-256 of the 22 target chunks in stock game `data\ttdb\ui\ttdb_ui.ttpf`.
 pub const STOCK_22_SHA256: &str =
     "fc6cad0b2c939a3c32d7685a04f6921fe8c540f2ad78c7843e98f012b05ba4e4";
 /// Exact SHA-256 of the 22 target chunks once patched with our 20 Pester portraits + 2 custom icons.
@@ -105,7 +105,7 @@ fn load_pack() -> Result<Vec<PackEntry<'static>>, String> {
     Ok(out)
 }
 
-/// Resolves either a GTA 6 game directory or a direct `ttdb_ui.ttpf` path to the file path.
+/// Resolves either a the Xbox title game directory or a direct `ttdb_ui.ttpf` path to the file path.
 pub fn resolve_ttpf(game_dir_or_file: &Path) -> PathBuf {
     if game_dir_or_file.is_file() {
         return game_dir_or_file.to_path_buf();
@@ -374,7 +374,7 @@ pub fn inspect(game_dir_or_file: &Path) -> InspectInfo {
             ttpf_path,
             backup_exists,
             chunks_sha256: Some(sha),
-            detail: "Stock GTA 6 UI archive ready for 1-click Pester & Fappages UI art patch."
+            detail: "stock game UI archive ready for 1-click Pester & Fappages UI art patch."
                 .into(),
         }
     } else {
@@ -542,7 +542,7 @@ pub fn apply_patch_in_place<F: FnMut(&str)>(
         fs::rename(&ttpf, &backup).map_err(|e| {
             let _ = fs::remove_file(&tmp);
             format!(
-                "Could not move ttdb_ui.ttpf to backup (is GTA 6 still running?): {e}"
+                "Could not move ttdb_ui.ttpf to backup (is the Xbox title still running?): {e}"
             )
         })?;
         backup_created = true;
@@ -550,7 +550,7 @@ pub fn apply_patch_in_place<F: FnMut(&str)>(
         fs::remove_file(&ttpf).map_err(|e| {
             let _ = fs::remove_file(&tmp);
             format!(
-                "Could not replace existing ttdb_ui.ttpf (is GTA 6 still running?): {e}"
+                "Could not replace existing ttdb_ui.ttpf (is the Xbox title still running?): {e}"
             )
         })?;
     }
@@ -585,7 +585,7 @@ pub fn restore_original<F: FnMut(&str)>(
     if ttpf.is_file() {
         fs::remove_file(&ttpf).map_err(|e| {
             format!(
-                "Could not remove patched ttdb_ui.ttpf (is GTA 6 still running?): {e}"
+                "Could not remove patched ttdb_ui.ttpf (is the Xbox title still running?): {e}"
             )
         })?;
     }
@@ -629,10 +629,10 @@ mod tests {
 
     #[test]
     fn resolve_and_backup_paths_are_well_formed() {
-        let dir = Path::new("C:\\Games\\GTA6");
+        let dir = Path::new("C:\\Games\\the Xbox title");
         assert_eq!(
             resolve_ttpf(dir),
-            PathBuf::from("C:\\Games\\GTA6\\data\\ttdb\\ui\\ttdb_ui.ttpf")
+            PathBuf::from("C:\\Games\\the Xbox title\\data\\ttdb\\ui\\ttdb_ui.ttpf")
         );
         let bak = backup_path_for(&resolve_ttpf(dir));
         assert!(bak.to_string_lossy().ends_with("ttdb_ui.ttpf.bbc-orig"));

@@ -19,7 +19,7 @@
       "version": "0.2.6",
       "tag": "AUDIO",
       "always_on": false,
-      "description": "Adds native Spotify, YouTube, and Local Music stations straight into GTA 6's Radio Wheel, a native Radio app on Jason's smartphone (full-screen player with album art, progress bar & native A/D-Pad/R3/B prompts, compatible with VISF Pester & Fappages), AND physical world radio sets (house/gym radios within 25 m with distance fade & native Y volume). Features dedicated custom icon tiles, native station names, headphones mode on foot (toggleable via phone app or RB + D-Pad Down), native help text notifications for track changes & volume (toggleable for on foot and in vehicles), 12 in-game languages matching GTA 6's language setting, live framed Spotify album art, car radio switch detection, stock-matched car volume, and automatic ducking during phone calls and cutscenes. Radio Wheel: LT/RT Skip, R3 Volume, X Pause — or anytime with RB + D-Pad Right/Left/Down/R3.",
+      "description": "Adds native Spotify, YouTube, and Local Music stations straight into the game's Radio Wheel, a native Radio app on Jason's smartphone (full-screen player with album art, progress bar & native A/D-Pad/R3/B prompts, compatible with VISF Pester & Fappages), AND physical world radio sets (house/gym radios within 25 m with distance fade & native Y volume). Features dedicated custom icon tiles, native station names, headphones mode on foot (toggleable via phone app or RB + D-Pad Down), native help text notifications for track changes & volume (toggleable for on foot and in vehicles), 12 in-game languages matching the game's language setting, live framed Spotify album art, car radio switch detection, stock-matched car volume, and automatic ducking during phone calls and cutscenes. Radio Wheel: LT/RT Skip, R3 Volume, X Pause — or anytime with RB + D-Pad Right/Left/Down/R3.",
       "switches": [
         {
           "key": "custom_radio.on",
@@ -60,12 +60,12 @@
       "version": "1.0.0",
       "tag": "WARDROBE",
       "always_on": false,
-      "description": "Stand behind your Personal Vehicle OR the last vehicle you drove to get a native 3D floating 'Wardrobe' button prompt (works on Keyboard/Mouse, Xbox, and DualSense). Pressing it instantly opens GTA 6's real Safehouse Wardrobe right at the back of your car — with background catalog pre-warming so it opens immediately with zero wait, full savegame persistence, camera, color swatches, VI CBBE Body Studio + Naked Wardrobe support, and the Mandy & Vicki tab for both Jason and Lucia.",
+      "description": "Stand behind your Personal Vehicle OR the last vehicle you drove to get a native 3D floating 'Wardrobe' button prompt (works on Keyboard/Mouse, Xbox, and DualSense). Pressing it instantly opens the game's real Safehouse Wardrobe right at the back of your car — with background catalog pre-warming so it opens immediately with zero wait, full savegame persistence, camera, color swatches, VI CBBE Body Studio + Naked Wardrobe support, and the Mandy & Vicki tab for both Jason and Lucia.",
       "switches": [
         {
           "key": "car_wardrobe.enabled",
           "label": "Car Trunk Wardrobe",
-          "help": "Show a native 3D Wardrobe prompt at the back of your Personal Vehicle or last-driven car to open GTA 6's Safehouse Wardrobe.",
+          "help": "Show a native 3D Wardrobe prompt at the back of your Personal Vehicle or last-driven car to open the game's Safehouse Wardrobe.",
           "needs": null,
           "default_on": true
         }
@@ -77,7 +77,7 @@
       "version": "0.2.3",
       "tag": "GAMEPLAY",
       "always_on": false,
-      "description": "Play it the old-school way. Guns work everywhere, steal any car (including neighborhood and locked cars) using vanilla GTA 6 break-in/minigame mechanics with full police alerts, nobody is protected by the story, your choices don't cost reputation, and you can reset bad Lucia/general reputation & relationship back to positive/max live in Pause Menu > Mod Settings > Classic Mode.",
+      "description": "Play it the old-school way. Guns work everywhere, steal any car (including neighborhood and locked cars) using vanilla the Xbox title break-in/minigame mechanics with full police alerts, nobody is protected by the story, your choices don't cost reputation, and you can reset bad Lucia/general reputation & relationship back to positive/max live in Pause Menu > Mod Settings > Classic Mode.",
       "switches": [
         {
           "key": "classic_mode.free_combat",
@@ -88,7 +88,7 @@
         {
           "key": "classic_mode.steal_any_car",
           "label": "Steal any car",
-          "help": "Steal any vehicle using vanilla GTA 6 break-in/minigame mechanics, including neighborhood and locked cars (also active with Free combat).",
+          "help": "Steal any vehicle using vanilla the Xbox title break-in/minigame mechanics, including neighborhood and locked cars (also active with Free combat).",
           "needs": null
         },
         {
@@ -139,7 +139,7 @@
       "version": "0.1.5",
       "tag": "WIP",
       "always_on": false,
-      "description": "WORK IN PROGRESS (WIP) — Adds a native playable gas Chainsaw weapon to GTA 6's Weapon Wheel (Melee wedge, coexisting alongside your Hunting Knife with a custom 256×256 icon and \"Chainsaw\" label). Features authentic Vice City 2-stroke pull-start, idle, and rev audio, two-handed procedural arm IK with pull-start crank, stationary swing combo, forward thrust (hold R2 / RT / LMB), wide horizontal crowd sweep (hold L2+R2 / LT+RT / RMB+LMB), crouch stance support, full PlayStation DualSense support (analog R2/L2, adaptive triggers, and 48 kHz USB HD haptic feedback), and native GTA 6 gore/dismemberment, arterial blood spray, vehicle sparks, and controller rumble. Configure slot, wedge, audio volume, DualSense HD Haptics, Adaptive Triggers, or Equip Now anytime under Pause Menu > Mod Settings > Chainsaw. WIP note: minor pinching on one arm is still being refined for a follow-up update.",
+      "description": "WORK IN PROGRESS (WIP) — Adds a native playable gas Chainsaw weapon to the game's Weapon Wheel (Melee wedge, coexisting alongside your Hunting Knife with a custom 256×256 icon and \"Chainsaw\" label). Features authentic Vice City 2-stroke pull-start, idle, and rev audio, two-handed procedural arm IK with pull-start crank, stationary swing combo, forward thrust (hold R2 / RT / LMB), wide horizontal crowd sweep (hold L2+R2 / LT+RT / RMB+LMB), crouch stance support, full PlayStation DualSense support (analog R2/L2, adaptive triggers, and 48 kHz USB HD haptic feedback), and native in-game gore/dismemberment, arterial blood spray, vehicle sparks, and controller rumble. Configure slot, wedge, audio volume, DualSense HD Haptics, Adaptive Triggers, or Equip Now anytime under Pause Menu > Mod Settings > Chainsaw. WIP note: minor pinching on one arm is still being refined for a follow-up update.",
       "switches": [
         {
           "key": "chainsaw.on",
@@ -158,7 +158,7 @@
         {
           "key": "chainsaw.vfx",
           "label": "Blood & Spark VFX",
-          "help": "Triggers native GTA 6 blood spray, wound decals, vehicle metal sparks, and 2-stroke exhaust smoke.",
+          "help": "Triggers native in-game blood spray, wound decals, vehicle metal sparks, and 2-stroke exhaust smoke.",
           "needs": "chainsaw.on",
           "default_on": true
         },
@@ -203,7 +203,7 @@
         {
           "key": "vi_body.obody.on",
           "label": "VI OBody Real-Time NPC Switcher (O / LB+Down)",
-          "help": "Stare at any female NPC and press O (keyboard) or LB + D-Pad Down (controller) to open GTA 6's native floating CBBE preset list window live in free-roam.",
+          "help": "Stare at any female NPC and press O (keyboard) or LB + D-Pad Down (controller) to open the game's native floating CBBE preset list window live in free-roam.",
           "needs": "vi_body.enabled",
           "default_on": true
         },
@@ -222,7 +222,7 @@
       "version": "0.1.11",
       "tag": "WIP",
       "always_on": false,
-      "description": "WORK IN PROGRESS (WIP) — Native paired-animation & intimacy framework for GTA 6 supporting BOTH playable protagonists (Jason & Lucia — including Character-Swapped Mandy & Vicki; standalone repo: github.com/fxceless/VISF). NEW [EXTREME WIP] Lucia Street Escort, Stripper Pole Dancing & Street Twerk: walk up to real stripper poles (including Lucia's apartment pole) to dance/strip with native CUiPrompts, OR press T (keyboard) / LB + D-Pad Down (controller) outdoors to twerk and attract a passing male client who pulls over, exits, negotiates ($200 Keep Outfit / $350 Nude), waits for you to board passenger ([Y / E]), and drives you to a secluded spot — once parked, start inside the car (Front Seat / Backseat / Truck Bed) OR step out so he follows you on foot for paid Car Hood, Trunk, Side, Wall, or Street scenes with real persisted cash payout (EXTREME WIP note: smaller cars can still clip in front-seat positions and several animations are still being refined; if also using VI OBody on controller, rebind OBody's combo under Mod Settings). Also includes Playable Lucia Support (6 story male contacts, Fappages Men's Edition, Pester Men's Edition, skin-tone-matched male genitals, 42-slot strip, Character-Swapped Mandy/Vicki anatomy), Jason's Mandy (Pipework + Bootycall), 20 female Pester dates & 10 female Fappages escorts, Real Crib Furniture across 15 safehouses, Public & Alley Walls, Parked Car Sex & Open Pickup Truck Beds, customizable KB+M & controller keybinds, and 135 paired positions across 14 .panim packs. WARNING: Having other mods enabled alongside VISF may potentially cause bugs or conflicts — if you hit issues, try disabling other mods while using VISF. 1-CLICK PATCHERS BELOW: Apply Pester & Fappages UI Patch + Apply Mandy Areola Patch.",
+      "description": "WORK IN PROGRESS (WIP) — Native paired-animation & intimacy framework for an Xbox title supporting BOTH playable protagonists (Jason & Lucia — including Character-Swapped Mandy & Vicki; standalone repo: github.com/fxceless/VISF). NEW [EXTREME WIP] Lucia Street Escort, Stripper Pole Dancing & Street Twerk: walk up to real stripper poles (including Lucia's apartment pole) to dance/strip with native CUiPrompts, OR press T (keyboard) / LB + D-Pad Down (controller) outdoors to twerk and attract a passing male client who pulls over, exits, negotiates ($200 Keep Outfit / $350 Nude), waits for you to board passenger ([Y / E]), and drives you to a secluded spot — once parked, start inside the car (Front Seat / Backseat / Truck Bed) OR step out so he follows you on foot for paid Car Hood, Trunk, Side, Wall, or Street scenes with real persisted cash payout (EXTREME WIP note: smaller cars can still clip in front-seat positions and several animations are still being refined; if also using VI OBody on controller, rebind OBody's combo under Mod Settings). Also includes Playable Lucia Support (6 story male contacts, Fappages Men's Edition, Pester Men's Edition, skin-tone-matched male genitals, 42-slot strip, Character-Swapped Mandy/Vicki anatomy), Jason's Mandy (Pipework + Bootycall), 20 female Pester dates & 10 female Fappages escorts, Real Crib Furniture across 15 safehouses, Public & Alley Walls, Parked Car Sex & Open Pickup Truck Beds, customizable KB+M & controller keybinds, and 135 paired positions across 14 .panim packs. WARNING: Having other mods enabled alongside VISF may potentially cause bugs or conflicts — if you hit issues, try disabling other mods while using VISF. 1-CLICK PATCHERS BELOW: Apply Pester & Fappages UI Patch + Apply Mandy Areola Patch.",
       "switches": [
         {
           "key": "intimacy.enabled",

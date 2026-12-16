@@ -1,5 +1,5 @@
-//! Shared GTA 6 CBBE / BodySlide schema:
-//! - All verified native GTA 6 `0x833288fb` expression & `0x2deefadd` rig morph channels
+//! Shared the Xbox title CBBE / BodySlide schema:
+//! - All verified native in-game `0x833288fb` expression & `0x2deefadd` rig morph channels
 //!   (extracted directly from `anim.rpf@0x106153000` & `anim.rpf@0x105b45010`).
 //! - Runtime skeleton bone-sculpting parameters (male penis length/girth/glans/scrotum + optional
 //!   hyper breast/butt/waist/thigh multipliers).
@@ -87,7 +87,7 @@ impl BodyGender {
     }
 }
 
-/// Native GTA 6 `0x31266ed5` body normal/cavity map definition tier.
+/// native in-game `0x31266ed5` body normal/cavity map definition tier.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum NormalTier {
@@ -140,7 +140,7 @@ impl NormalTier {
     }
 }
 
-/// Native GTA 6 `skin_overlays.json` stretchmark placement style (`mode=6`, pure normal maps).
+/// native in-game `skin_overlays.json` stretchmark placement style (`mode=6`, pure normal maps).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum StretchmarksStyle {
@@ -185,7 +185,7 @@ impl StretchmarksStyle {
     }
 }
 
-/// Native GTA 6 `skin_overlays.json` `mode=4` chromophore tanline & sunburn presets.
+/// native in-game `skin_overlays.json` `mode=4` chromophore tanline & sunburn presets.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TanlinesStyle {
@@ -247,7 +247,7 @@ impl TanlinesStyle {
     }
 }
 
-/// Native GTA 6 3D strand pubic hair styles (`0x8C8F_5410` / `0xA228_CC57`).
+/// native in-game 3D strand pubic hair styles (`0x8C8F_5410` / `0xA228_CC57`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PubicHairStyle {
@@ -299,7 +299,7 @@ impl PubicHairStyle {
     }
 }
 
-/// Native GTA 6 3D strand armpit hair styles (`0x13CF_4B00` + `Shave_Bodyhair_001..003`).
+/// native in-game 3D strand armpit hair styles (`0x13CF_4B00` + `Shave_Bodyhair_001..003`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ArmpitHairStyle {
@@ -356,7 +356,7 @@ impl ArmpitHairStyle {
     }
 }
 
-/// Verified native GTA 6 `hair_tables.json` `colour_sets` choices for body/pubic/armpit hair.
+/// Verified native in-game `hair_tables.json` `colour_sets` choices for body/pubic/armpit hair.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum HairColorChoice {
@@ -520,7 +520,7 @@ impl HairColorChoice {
     }
 }
 
-/// Native GTA 6 skin overlays (cellulite, stretchmarks, tanlines, body oil), native ped sweat,
+/// native in-game skin overlays (cellulite, stretchmarks, tanlines, body oil), native ped sweat,
 /// & 3D body hair settings.
 #[derive(Clone, Copy, Debug, PartialEq, Default, Serialize, Deserialize)]
 #[serde(default)]
@@ -534,9 +534,9 @@ pub struct BodyDetails {
     pub pubic_hair_color: HairColorChoice,
     pub armpit_hair_style: ArmpitHairStyle,
     pub armpit_hair_color: HairColorChoice,
-    /// Native GTA 6 Skin Overlay Mode 7 glossy body oil film (`0.0..=1.0`, skin only).
+    /// native in-game Skin Overlay Mode 7 glossy body oil film (`0.0..=1.0`, skin only).
     pub body_oil: f32,
-    /// Native GTA 6 ped sweat & Mode 9 anatomical sweat sheen (`0.0..=1.0`).
+    /// native in-game ped sweat & Mode 9 anatomical sweat sheen (`0.0..=1.0`).
     pub body_sweat: f32,
 }
 
@@ -657,7 +657,7 @@ impl SliderCategory {
     }
 }
 
-/// Native GTA 6 `0x833288fb` expression -> `0x2deefadd` rig channel descriptor.
+/// native in-game `0x833288fb` expression -> `0x2deefadd` rig channel descriptor.
 #[derive(Clone, Copy, Debug)]
 pub struct NativeMorphChannel {
     pub id: &'static str,
@@ -676,7 +676,7 @@ pub struct NativeMorphChannel {
     pub ext_max: f32,
 }
 
-/// All 36 verified native GTA 6 `Body_Shapes` expression/rig channels (extracted from `anim.rpf@0x106153000`
+/// All 36 verified native in-game `Body_Shapes` expression/rig channels (extracted from `anim.rpf@0x106153000`
 /// and verified against `LOD0_Body_Shapes_Female` & `LOD0_Body_Shapes_Male` at `anim.rpf@0x105b45010`).
 pub const NATIVE_MORPH_CHANNELS: &[NativeMorphChannel] = &[
     // --- Breasts & Chest ---
@@ -1190,7 +1190,7 @@ pub const NATIVE_MORPH_CHANNELS: &[NativeMorphChannel] = &[
     },
 ];
 
-/// Bone-level sculpting multipliers (multiplicative on top of GTA 6 & VISF poses!).
+/// Bone-level sculpting multipliers (multiplicative on top of the Xbox title & VISF poses!).
 /// `1.0` = neutral / stock (no bone-scale override).
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -1304,16 +1304,16 @@ impl BodyPreset {
         }
     }
 
-    /// Exact literal GTA 6 Look 0 `0DRP` body-shape preset for each playable character
+    /// Exact literal the Xbox title Look 0 `0DRP` body-shape preset for each playable character
     /// (extracted directly from `packs.rpf` `0DRP` `tag[0x6b3fb5a6]` / `0x36313cc7` -> `real_expr_psin.json`).
     pub fn vanilla_character(slot: CharacterSlot) -> Self {
         let gender = if slot.is_male() { BodyGender::Male } else { BodyGender::Female };
         let mut p = Self::stock(format!("{} Stock (Look 0)", slot.display_name()), gender);
-        p.author = "Rockstar GTA 6 Look 0".into();
+        p.author = "Rockstar the Xbox title Look 0".into();
         match slot {
             CharacterSlot::Mandy => {
                 // Mandy Look 0 (0xde172cc1) exact 0DRP body-shape channels
-                p.description = "Literal GTA 6 Mandy Look 0 (0xde172cc1) native body-shape preset.".into();
+                p.description = "Literal the Xbox title Mandy Look 0 (0xde172cc1) native body-shape preset.".into();
                 p.set_morph("gchipwidth", 0.60);
                 p.set_morph("gcbreasts", 0.40);
                 p.set_morph("gcmusclebutt", 0.40);
@@ -1342,7 +1342,7 @@ impl BodyPreset {
             }
             CharacterSlot::Vicky => {
                 // Vicky Look 0 (0x4858a4fc) exact 0DRP body-shape channels
-                p.description = "Literal GTA 6 Vicky Look 0 (0x4858a4fc) native body-shape preset.".into();
+                p.description = "Literal the Xbox title Vicky Look 0 (0x4858a4fc) native body-shape preset.".into();
                 p.set_morph("gcbreasts", 0.70);
                 p.set_morph("gcweightbutt", 0.40);
                 p.set_morph("gcweighthip", -0.40);
@@ -1354,10 +1354,10 @@ impl BodyPreset {
                 p.set_morph("gcheadscale", 0.08);
             }
             CharacterSlot::Lucia => {
-                p.description = "Literal GTA 6 Lucia Look 0 (0x04ae0608) native fr1 (1.72m) reference shape.".into();
+                p.description = "Literal the Xbox title Lucia Look 0 (0x04ae0608) native fr1 (1.72m) reference shape.".into();
             }
             CharacterSlot::Jason => {
-                p.description = "Literal GTA 6 Jason Look 0 (0xd9d8598e) native mr1 (1.82m) reference shape.".into();
+                p.description = "Literal the Xbox title Jason Look 0 (0xd9d8598e) native mr1 (1.82m) reference shape.".into();
             }
         }
         p
@@ -1525,7 +1525,7 @@ pub fn builtin_starter_presets() -> Vec<(String, BodyPreset)> {
     let mut out = Vec::new();
 
     // 1. CBBE Curvy Hourglass (Female)
-    // Tuned strictly inside GTA 6's clean `LOD0_Body_Shapes_Female` + `Garment_Shapes` envelope:
+    // Tuned strictly inside the game's clean `LOD0_Body_Shapes_Female` + `Garment_Shapes` envelope:
     // builds round, lifted glutes & wide hips via `gcmusclebutt` + `gchipwidth` + `gcweighthip` +
     // moderate `gcweightbutt`/`gcbutt` (avoiding high `gcbutt` + `gcweightbutt` + deep negative
     // `gcweightmuffin` stacking, which creates a hard 90° upper-pelvis shelf in RAGE's rig).
@@ -1576,8 +1576,8 @@ pub fn builtin_starter_presets() -> Vec<(String, BodyPreset)> {
     // 2b. Lucia Steroid Bodybuilder (Lv5 — exact retail Chapter 4 "Making Gainz" kit 0x60b2aa8f / 0x71d41a06)
     {
         let mut p = BodyPreset::stock("Lucia Steroid Bodybuilder (Lv5)", BodyGender::Female);
-        p.author = "Rockstar GTA 6 (Lv5 Steroid Kit)".into();
-        p.description = "Exact retail GTA 6 Chapter 4 'Making Gainz' Muscle Level 5 steroid physique (kit 0x60b2aa8f) + native 0x88b37d85 Bodybuilder vascular normal maps.".into();
+        p.author = "Rockstar the Xbox title (Lv5 Steroid Kit)".into();
+        p.description = "Exact retail the Xbox title Chapter 4 'Making Gainz' Muscle Level 5 steroid physique (kit 0x60b2aa8f) + native 0x88b37d85 Bodybuilder vascular normal maps.".into();
         p.normal_tier = NormalTier::Bodybuilder;
         p.set_morph("gcbreasts", -0.30);
         p.set_morph("gcbreastheight", 0.40);
@@ -1636,7 +1636,7 @@ pub fn builtin_starter_presets() -> Vec<(String, BodyPreset)> {
     // 3. Bombshell Voluptuous (Female — Uncapped)
     {
         let mut p = BodyPreset::stock("Bombshell Voluptuous", BodyGender::Female);
-        p.description = "Ultra-curvy bombshell preset pushing GTA 6's native rig cleanly without pelvis shelf distortion.".into();
+        p.description = "Ultra-curvy bombshell preset pushing the game's native rig cleanly without pelvis shelf distortion.".into();
         p.uncapped = true;
         p.normal_tier = NormalTier::Auto;
         p.set_morph("gcbreasts", 1.10);
@@ -1677,7 +1677,7 @@ pub fn builtin_starter_presets() -> Vec<(String, BodyPreset)> {
     // 5. Thick & Soft BBW (Female)
     {
         let mut p = BodyPreset::stock("Thick & Soft Curves", BodyGender::Female);
-        p.description = "Full-figured curvy preset using GTA 6's heavy female morphs & normal maps cleanly.".into();
+        p.description = "Full-figured curvy preset using the game's heavy female morphs & normal maps cleanly.".into();
         p.uncapped = true;
         p.normal_tier = NormalTier::Heavy;
         p.set_morph("gcbreasts", 1.05);
@@ -1727,7 +1727,7 @@ pub fn builtin_starter_presets() -> Vec<(String, BodyPreset)> {
     // 7. Vicky Custom (Female)
     {
         let mut p = BodyPreset::stock("Vicky Custom", BodyGender::Female);
-        p.description = "Ultra-curvy bombshell preset pushing GTA 6's native rig cleanly without pelvis shelf distortion.".into();
+        p.description = "Ultra-curvy bombshell preset pushing the game's native rig cleanly without pelvis shelf distortion.".into();
         p.normal_tier = NormalTier::Smooth;
         p.set_morph("gcbreastheight", 0.35);
         p.set_morph("gcbreasts", 1.9);
@@ -1830,7 +1830,7 @@ pub fn builtin_starter_presets() -> Vec<(String, BodyPreset)> {
     // 11. Jason Heavy Brawler (Male)
     {
         let mut p = BodyPreset::stock("Jason Heavy Brawler", BodyGender::Male);
-        p.description = "Thick powerlifter / brawler frame for Jason using GTA 6's native heavy male normal maps.".into();
+        p.description = "Thick powerlifter / brawler frame for Jason using the game's native heavy male normal maps.".into();
         p.normal_tier = NormalTier::Heavy;
         p.set_morph("gcmusclechest", 0.70);
         p.set_morph("gcweightchest", 0.75);

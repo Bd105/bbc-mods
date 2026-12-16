@@ -1,9 +1,9 @@
-//! 100% Native GTA 6 In-Game Choice Dialog (`FeedsRoot.ModalDialogFeed`, Channel 7).
+//! 100% native in-game In-Game Choice Dialog (`FeedsRoot.ModalDialogFeed`, Channel 7).
 //!
 //! Uses the game's own `modal_dialogue_template` (`11f05000_bin.dat`):
 //! - `ModalItemCtor` (`0x14237F610`), `PostModalDialog` (`0x14225CCB0`), `DismissFeedItem` (`0x14225D290`).
 //! - Labels served natively through `bbc_mods::pause_entries::set_label` (`0xBEBE_5000..0xBEBE_5004`).
-//! - Input handled natively by GTA 6's own `uiScreenHotkeyBehavior` (`AcceptButton`, `OptionButton`,
+//! - Input handled natively by the game's own `uiScreenHotkeyBehavior` (`AcceptButton`, `OptionButton`,
 //!   `BackButton`), which automatically displays Keyboard key caps / Xbox glyphs / PlayStation glyphs
 //!   via `larp-game::prompts` and works seamlessly on Keyboard+Mouse AND Controller.
 //! - Button events observed cleanly via `UIEventBus::Dispatch` (`0x14224CD60`, channel `0` =
@@ -107,7 +107,7 @@ pub fn is_modal_open() -> bool {
     MODAL_HANDLE.load(Ordering::Acquire) != 0 || MODAL_PENDING_OPEN.load(Ordering::Acquire)
 }
 
-/// Queues opening GTA 6's native Modal Choice Dialog on the next script-thread pump.
+/// Queues opening the game's native Modal Choice Dialog on the next script-thread pump.
 pub fn open_kitchen_choice_modal(from_mission: bool) {
     if is_modal_open() {
         return;
@@ -123,10 +123,10 @@ pub fn open_kitchen_choice_modal(from_mission: bool) {
         TXT_CHOICE_NUDE,
         TXT_CHOICE_DECLINE,
     );
-    tracing::info!("intimacy: queued native GTA 6 modal choice dialog (from_mission={from_mission})");
+    tracing::info!("intimacy: queued native in-game modal choice dialog (from_mission={from_mission})");
 }
 
-/// Queues opening GTA 6's native Modal Choice Dialog for any companion safehouse hangout (`from_mission = false`).
+/// Queues opening the game's native Modal Choice Dialog for any companion safehouse hangout (`from_mission = false`).
 pub fn open_companion_crib_choice_modal(display_name: &str, is_mandy: bool, is_male_partner: bool) {
     if is_mandy {
         open_crib_choice_modal();
@@ -157,11 +157,11 @@ pub fn open_companion_crib_choice_modal(display_name: &str, is_mandy: bool, is_m
         TXT_CHOICE_DECLINE,
     );
     tracing::info!(
-        "intimacy: queued native GTA 6 companion crib modal choice dialog ({display_name}, male={is_male_partner})"
+        "intimacy: queued native in-game companion crib modal choice dialog ({display_name}, male={is_male_partner})"
     );
 }
 
-/// Queues opening GTA 6's native Modal Choice Dialog for Street Escort client negotiation.
+/// Queues opening the game's native Modal Choice Dialog for Street Escort client negotiation.
 pub fn open_street_escort_modal(keep_outfit_usd: u32, naked_usd: u32) {
     if is_modal_open() {
         return;
@@ -184,11 +184,11 @@ pub fn open_street_escort_modal(keep_outfit_usd: u32, naked_usd: u32) {
         TXT_STREET_DECLINE,
     );
     tracing::info!(
-        "intimacy: queued native GTA 6 street escort negotiation modal (${keep_outfit_usd} / ${naked_usd})"
+        "intimacy: queued native in-game street escort negotiation modal (${keep_outfit_usd} / ${naked_usd})"
     );
 }
 
-/// Queues opening GTA 6's native Modal Choice Dialog for Mandy's safehouse hangout (`from_mission = false`).
+/// Queues opening the game's native Modal Choice Dialog for Mandy's safehouse hangout (`from_mission = false`).
 pub fn open_crib_choice_modal() {
     if is_modal_open() {
         return;
@@ -204,7 +204,7 @@ pub fn open_crib_choice_modal() {
         TXT_CHOICE_NUDE,
         TXT_CHOICE_DECLINE,
     );
-    tracing::info!("intimacy: queued native GTA 6 crib hangout modal choice dialog");
+    tracing::info!("intimacy: queued native in-game crib hangout modal choice dialog");
 }
 
 /// Called by `undress.rs` on the script thread right after `post_modal_dialog_locked` returns.
@@ -212,7 +212,7 @@ pub(crate) fn on_modal_posted(handle: u32) {
     MODAL_PENDING_OPEN.store(false, Ordering::Release);
     if handle != 0 {
         MODAL_HANDLE.store(handle, Ordering::Release);
-        tracing::info!("intimacy: native GTA 6 modal choice dialog opened (handle={handle})");
+        tracing::info!("intimacy: native in-game modal choice dialog opened (handle={handle})");
         if MODAL_FROM_MISSION.load(Ordering::Acquire) {
             crate::mandy_sink::acquire_modal_pause_token();
         }

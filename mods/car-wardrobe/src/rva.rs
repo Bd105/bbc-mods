@@ -327,7 +327,7 @@ pub fn entity_axes(ent: usize) -> Option<(Vec3, Vec3, Vec3)> {
     }
 }
 
-/// Calls GTA 6's `GetPedVehicle(ped_handle: u32) -> CVehicle*` (`0x144DD7510`).
+/// Calls the game's `GetPedVehicle(ped_handle: u32) -> CVehicle*` (`0x144DD7510`).
 pub fn ped_current_vehicle(ped: usize) -> usize {
     let b = base();
     if b == 0 || !is_valid_ptr(ped) {

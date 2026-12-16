@@ -1,4 +1,4 @@
-﻿//! Self-contained utilities for Custom Radio & Spotify:
+//! Self-contained utilities for Custom Radio & Spotify:
 //! - SHA-256 & Base64url (OAuth 2.0 PKCE S256)
 //! - URL encoding & query-string parsing
 //! - Compact RFC-8259 JSON parser & serializer (Spotify Web API + yt-dlp JSON)
@@ -491,7 +491,7 @@ pub fn http_request(
     timeout_ms: i32,
 ) -> Result<HttpResponse, String> {
     let parsed = parse_url(url).ok_or_else(|| format!("invalid URL: {url}"))?;
-    let ua = to_wide("GTA6-CustomRadio/1.0");
+    let ua = to_wide("the Xbox title-CustomRadio/1.0");
     let host = to_wide(&parsed.host);
     let verb = to_wide(method);
     let path = to_wide(&parsed.path);

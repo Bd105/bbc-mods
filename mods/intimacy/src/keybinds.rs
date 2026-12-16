@@ -505,7 +505,7 @@ impl Bindings {
         keys[Action::OpenModal.idx()] = KeyPair::single(0x76); // F7
         keys[Action::QuickStart.idx()] = KeyPair::single(0x77); // F8
         keys[Action::EndScene.idx()] = KeyPair::dual(0x08, 0x79); // Backspace, F10
-        // Bootycall hangout prompts: None = use GTA 6 native CUiPrompt button ([Y/F] and [X/R]);
+        // Bootycall hangout prompts: None = use the Xbox title native CUiPrompt button ([Y/F] and [X/R]);
         // bind any key here (e.g. E / G) to also trigger with a custom keyboard hotkey.
         keys[Action::SpendTime.idx()] = KeyPair::NONE;
         keys[Action::SendHome.idx()] = KeyPair::NONE;
@@ -576,8 +576,8 @@ impl Bindings {
         let act = if swapped { gamepad::BTN_RB } else { gamepad::BTN_LB };
         let mv = if swapped { gamepad::BTN_LB } else { gamepad::BTN_RB };
         let mut pad = [PadBind::NONE; PadAction::ALL.len()];
-        pad[PadAction::SpendTime.idx()] = PadBind::NONE; // Uses GTA 6 native [Y] CUiPrompt unless customized
-        pad[PadAction::SendHome.idx()] = PadBind::NONE; // Uses GTA 6 native [X] CUiPrompt unless customized
+        pad[PadAction::SpendTime.idx()] = PadBind::NONE; // Uses the Xbox title native [Y] CUiPrompt unless customized
+        pad[PadAction::SendHome.idx()] = PadBind::NONE; // Uses the Xbox title native [X] CUiPrompt unless customized
         pad[PadAction::OpenModal.idx()] = PadBind::NONE;
         pad[PadAction::QuickStart.idx()] = PadBind::combo(act, gamepad::BTN_DPAD_UP);
         pad[PadAction::EndScene.idx()] = PadBind::combo(act, gamepad::BTN_B);
@@ -801,12 +801,12 @@ impl Bindings {
     }
 }
 
-/// Live reverse map of the 16 native GTA 6 UI icon-movie slots (`PadControl`) to their
+/// Live reverse map of the 16 native in-game UI icon-movie slots (`PadControl`) to their
 /// rendered PC keycap virtual-key codes (parsed from VODKA's `bindings.ini` or LARP's defaults).
 ///
 /// VODKA / LARP redraws each of the 16 Xbox gamepad icon sprites using the FIRST key bound to
 /// that button in `bindings.ini`. Mapping a KB+M crib bind (`SpendTime` / `SendHome`) through
-/// this table lets GTA 6's native `CUiPrompt` draw exact real keycap icons (`(Ctrl) (E)`,
+/// this table lets the game's native `CUiPrompt` draw exact real keycap icons (`(Ctrl) (E)`,
 /// `(Ctrl) (R)`, `(F)`, `(Space)`, etc.) with zero fake bracket text.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct KbmIconMap {
@@ -959,7 +959,7 @@ impl KbmIconMap {
     }
 
     /// Maps a KB+M `KeyPair` for a crib prompt (`SpendTime` / `SendHome`) into the exact native
-    /// `PadBind` whose keycap icon(s) GTA 6's `CUiPrompt` renders on screen:
+    /// `PadBind` whose keycap icon(s) the game's `CUiPrompt` renders on screen:
     /// - `KeyPair::NONE` -> `Some(PadBind::NONE)` (default Game Prompt: single `Y`/`X` -> `F`/`Space`).
     /// - Single key or 2-key combo whose key(s) exist in the icon movie -> `Some(PadBind)`.
     /// - Any key without a native keycap sprite (e.g. `Alt`, `G`, `F5`) -> `None`.
@@ -1228,7 +1228,7 @@ pub fn current() -> Bindings {
     g.bindings.clone()
 }
 
-/// Maps a KB+M crib prompt bind (`SpendTime` / `SendHome`) to its native GTA 6 `CUiPrompt` icon `PadBind`.
+/// Maps a KB+M crib prompt bind (`SpendTime` / `SendHome`) to its native in-game `CUiPrompt` icon `PadBind`.
 pub fn crib_kb_to_icon_pad(kp: KeyPair) -> Option<PadBind> {
     let _ = current();
     let Ok(g) = state().lock() else {
@@ -1292,7 +1292,7 @@ pub fn set_controller_swap(swap: bool) {
 /// Curated candidate KB+M bindings for native Pause Menu > Mod Settings > Intimacy choice rows
 /// (single keys, `Alt+`/`Ctrl+`/`Shift+` combos, and mouse buttons/wheel — matching Controller parity).
 pub fn choice_options_for(action: Action) -> &'static [KeyPair] {
-    // Crib prompt KB+M options ONLY use keys with real native GTA 6 keycap icons in `bindings.ini`
+    // Crib prompt KB+M options ONLY use keys with real native in-game keycap icons in `bindings.ini`
     // (`F`, `Space`, `Shift`, `R`, `Tab`, `Q`, `Ctrl`, `C`, `LMB`, `RMB`, `V`, `E`, arrows) so
     // `CUiPrompt` renders authentic native keycaps (e.g. `(Ctrl) (E)`, `(Ctrl) (R)`) with zero fake text.
     const SPEND_TIME: &[KeyPair] = &[

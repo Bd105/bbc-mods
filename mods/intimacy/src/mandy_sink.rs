@@ -14,7 +14,7 @@
 //!   - Pre-sink & bedroom-area cues (`gottoolbox1`, `ig6_flirt_ent`, `ig6_flirt_m`, `flirt_j`, `ig5_finger`,
 //!     `mandybedilo`, `bedroomdoor`, `returnbedroom`) explicitly DO NOT trigger the modal — it ONLY
 //!     appears after fixing the sink during the kitchen cigar-box outro.
-//!   - When triggered in Mandy's kitchen, opens GTA 6's native `ModalDialogFeed` choice UI
+//!   - When triggered in Mandy's kitchen, opens the game's native `ModalDialogFeed` choice UI
 //!     (`Have Sex (Her Bikini)` / `Have Sex (Completely Nude)` / `Not Now`) working natively on
 //!     Keyboard+Mouse and Controller.
 //!   - Vanilla rejection cues suppressed once the player accepts Mandy:
@@ -995,7 +995,7 @@ pub fn poll_pending_modal() {
                     crate::undress::request_freeze_for_modal(player, mandy);
                     set_mission_paused(true);
                     crate::native_ui::open_kitchen_choice_modal(true);
-                    tracing::info!("intimacy: COM_KBOS_NEIGHB cigar-box open beat reached -> paused all mission scripts, froze actors & opened native GTA 6 choice modal");
+                    tracing::info!("intimacy: COM_KBOS_NEIGHB cigar-box open beat reached -> paused all mission scripts, froze actors & opened native in-game choice modal");
                 }
             }
         }
@@ -1131,7 +1131,7 @@ pub extern "system" fn hook_speech_line_play(line: usize, params: usize) -> u8 {
                 {
                     PENDING_MODAL_AT_MS.store(now.saturating_add(CIGAR_BOX_OPEN_DELAY_MS), Ordering::Release);
                     tracing::info!(
-                        "intimacy: COM_KBOS_NEIGHB cigar-box cue ({s0} / {s1}) -> scheduled native GTA 6 choice modal in {:.1}s",
+                        "intimacy: COM_KBOS_NEIGHB cigar-box cue ({s0} / {s1}) -> scheduled native in-game choice modal in {:.1}s",
                         CIGAR_BOX_OPEN_DELAY_MS as f32 / 1000.0
                     );
                 }
@@ -1157,7 +1157,7 @@ pub extern "system" fn hook_speech_line_play(line: usize, params: usize) -> u8 {
                                     set_mission_paused(true);
                                     crate::native_ui::open_kitchen_choice_modal(true);
                                     tracing::info!(
-                                        "intimacy: COM_KBOS_NEIGHB kitchen/box cue ({s0} / {s1}) -> paused all mission scripts, froze actors & opened native GTA 6 choice modal"
+                                        "intimacy: COM_KBOS_NEIGHB kitchen/box cue ({s0} / {s1}) -> paused all mission scripts, froze actors & opened native in-game choice modal"
                                     );
                                 }
                             }

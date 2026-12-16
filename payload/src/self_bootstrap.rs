@@ -6,7 +6,7 @@
 //! - Otherwise (e.g., user dropped `bbc_mods.dll` straight into `<vodka_root>\mods\`), `DllMain`
 //!   patches the host runner's IAT `LoadLibraryExW` slot (zero `LoadLibraryW` in `DllMain`),
 //!   captures `title_base` and `title_tls_index` before `tls::redirect`, arms a one-shot 14-byte
-//!   trampoline at GTA 6's `mainCRTStartup`, and runs `bbc_mod_init(base, tls_index)` right before
+//!   trampoline at the game's `mainCRTStartup`, and runs `bbc_mod_init(base, tls_index)` right before
 //!   the title executes its first instruction.
 
 use std::ffi::c_void;

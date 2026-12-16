@@ -1,4 +1,4 @@
-//! 100% Native GTA 6 Floating Scrollable OBody Preset Window (`generic_dynamic_list`, `0x2848_F83F`).
+//! 100% native in-game Floating Scrollable OBody Preset Window (`generic_dynamic_list`, `0x2848_F83F`).
 //!
 //! Uses Rockstar's own `MV_Generic_Dynamic_List_Host` (`MENU_BLADE` floating translucent side window)
 //! + `generic_dynamic_list_main` (`SV_List` + `SBAR_ScrollBar` + `TXT_ItemCount_X / Y`,
@@ -611,7 +611,7 @@ fn classify_gdl_event(ev: [u32; 6]) -> GdlAction {
         return GdlAction::Ignore;
     }
 
-    // Check Back / Exit BEFORE EV_TYPE_ITEM_SELECTED: GTA 6's `uiScreenHotkeyBehavior` emits
+    // Check Back / Exit BEFORE EV_TYPE_ITEM_SELECTED: the game's `uiScreenHotkeyBehavior` emits
     // `ev[0] == EV_TYPE_ITEM_SELECTED` with `ev[2] == Back` when the user presses B / Esc!
     if is_back_or_exit(p2) || is_back_or_exit(p1) || is_back_or_exit(ev_type) {
         return GdlAction::Back;
@@ -629,7 +629,7 @@ fn classify_gdl_event(ev: [u32; 6]) -> GdlAction {
     GdlAction::Ignore
 }
 
-/// Called from `wardrobe_studio::hook_ui_push_event` on GTA 6's UI thread whenever an event fires
+/// Called from `wardrobe_studio::hook_ui_push_event` on the Xbox title's UI thread whenever an event fires
 /// on channel `GENERIC_DYNAMIC_LIST` (`0x2848_F83F`). Returns `true` if swallowed.
 pub(crate) fn on_gdl_push_event(ev: [u32; 6]) -> bool {
     if !OPEN.load(Ordering::Acquire) {
@@ -1658,7 +1658,7 @@ mod tests {
             classify_gdl_event([EV_TYPE_ITEM_FOCUSED, 0, OBODY_UID_BASE + 5, 0, 0, 0]),
             GdlAction::FocusRow(5)
         );
-        // Critical GTA 6 quirk: `uiScreenHotkeyBehavior` sends `EV_TYPE_ITEM_SELECTED` + `Back`!
+        // Critical the Xbox title quirk: `uiScreenHotkeyBehavior` sends `EV_TYPE_ITEM_SELECTED` + `Back`!
         assert_eq!(
             classify_gdl_event([EV_TYPE_ITEM_SELECTED, 0, EV_BACK_CS, 0, 0, 0]),
             GdlAction::Back

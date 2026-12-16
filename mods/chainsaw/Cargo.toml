@@ -3,7 +3,7 @@ name = "chainsaw"
 version = "0.1.5"
 edition = "2024"
 license = "GPL-3.0-or-later"
-description = "GTA 6 Native Playable Chainsaw Weapon Plugin DLL (universal bbc-mods plugin)"
+description = "the Xbox title Native Playable Chainsaw Weapon Plugin DLL (universal bbc-mods plugin)"
 
 [lib]
 name = "chainsaw"

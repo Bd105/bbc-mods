@@ -2980,7 +2980,7 @@ extern "C" fn hook_can_steal_vehicle(ped: usize, veh: usize) -> u8 {
 
 /// Converts ONLY hard-locked vehicles (`CARLOCK_LOCKED = 2`, `CARLOCK_LOCKOUT_PLAYER_ONLY = 3`,
 /// `CARLOCK_CANNOT_ENTER = 10`, or per-door `11` with doors in `{2, 3, 10}`) into vanilla
-/// `CARLOCK_CAN_BE_BROKEN_INTO = 7` so the player can steal them using GTA 6's normal vanilla
+/// `CARLOCK_CAN_BE_BROKEN_INTO = 7` so the player can steal them using the game's normal vanilla
 /// break-in, missing-key, and steal-vehicle minigame. Never touches `5`, `7`, `20`, unlocked
 /// vehicles, or anti-theft/immobilizer bits.
 unsafe fn make_hard_locked_vehicle_stealable(base: usize, veh: usize) {
@@ -5176,7 +5176,7 @@ fn register_switches() {
         group,
         key: "classic_mode.steal_any_car",
         label: "Steal any car",
-        help: "Steal any vehicle using vanilla GTA 6 break-in/minigame mechanics, including neighborhood and locked cars (also active with Free combat).",
+        help: "Steal any vehicle using vanilla the Xbox title break-in/minigame mechanics, including neighborhood and locked cars (also active with Free combat).",
         get: || STEAL_ANY_CAR_ON.load(Ordering::Acquire),
         set: |on| STEAL_ANY_CAR_ON.store(on, Ordering::Release),
     });

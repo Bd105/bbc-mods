@@ -1543,7 +1543,7 @@ fn inspect_mandy_patch(app: &App, config: &Config, layout: Option<&Layout>) -> M
             game_dir: None,
             ttpf_path: None,
             backup: false,
-            detail: "Pick your GTA 6 game folder (containing data\\ttdb\\peds\\ttdb_peds_1_3.ttpf) to apply Mandy's areola texture patch.".into(),
+            detail: "Pick your the Xbox title game folder (containing data\\ttdb\\peds\\ttdb_peds_1_3.ttpf) to apply Mandy's areola texture patch.".into(),
         };
     };
     let ttpf = mandy_areola_patcher::resolve_ttpf(&game_dir);
@@ -1593,7 +1593,7 @@ fn inspect_pester_patch(app: &App, config: &Config, layout: Option<&Layout>) -> 
             game_dir: None,
             ttpf_path: None,
             backup: false,
-            detail: "Pick your GTA 6 game folder (containing data\\ttdb\\ui\\ttdb_ui.ttpf) to install Pester's 20 AI profile portraits and custom Pester & Fappages phone icons.".into(),
+            detail: "Pick your the Xbox title game folder (containing data\\ttdb\\ui\\ttdb_ui.ttpf) to install Pester's 20 AI profile portraits and custom Pester & Fappages phone icons.".into(),
         };
     };
     let ttpf = pester_ui_patcher::resolve_ttpf(&game_dir);
@@ -3412,14 +3412,14 @@ async fn pick_game_dir(window: tauri::WebviewWindow, app: State<'_, App>) -> Res
     let picked = tauri::async_runtime::spawn_blocking(move || {
         rfd::FileDialog::new()
             .set_parent(&window)
-            .set_title("Pick your GTA 6 game folder (containing data\\ttdb\\peds\\ttdb_peds_1_3.ttpf)")
+            .set_title("Pick your the Xbox title game folder (containing data\\ttdb\\peds\\ttdb_peds_1_3.ttpf)")
             .pick_folder()
     })
     .await
     .map_err(|e| e.to_string())?;
     let Some(p) = picked else { return Ok(status(&app)) };
     if mandy_areola_patcher::inspect(&p).state == mandy_areola_patcher::PatchState::NotFound {
-        return Err("That folder does not contain data\\ttdb\\peds\\ttdb_peds_1_3.ttpf. Pick your main GTA 6 game folder.".into());
+        return Err("That folder does not contain data\\ttdb\\peds\\ttdb_peds_1_3.ttpf. Pick your main the Xbox title game folder.".into());
     }
     {
         let mut c = app.config.lock().unwrap();
@@ -3439,7 +3439,7 @@ async fn apply_mandy_patch(
 ) -> Result<Status, String> {
     let _busy = begin(&app)?;
     if status(&app).running {
-        return Err("Close GTA 6 before patching the texture file.".into());
+        return Err("Close the Xbox title before patching the texture file.".into());
     }
     let config = app.config.lock().unwrap().clone();
     let layout = config.root.as_deref().and_then(find_layout);
@@ -3449,14 +3449,14 @@ async fn apply_mandy_patch(
             let picked = tauri::async_runtime::spawn_blocking(move || {
                 rfd::FileDialog::new()
                     .set_parent(&window)
-                    .set_title("Pick your GTA 6 game folder (containing data\\ttdb\\peds\\ttdb_peds_1_3.ttpf)")
+                    .set_title("Pick your the Xbox title game folder (containing data\\ttdb\\peds\\ttdb_peds_1_3.ttpf)")
                     .pick_folder()
             })
             .await
             .map_err(|e| e.to_string())?;
             let Some(p) = picked else { return Ok(status(&app)) };
             if mandy_areola_patcher::inspect(&p).state == mandy_areola_patcher::PatchState::NotFound {
-                return Err("That folder does not contain data\\ttdb\\peds\\ttdb_peds_1_3.ttpf. Pick your main GTA 6 game folder.".into());
+                return Err("That folder does not contain data\\ttdb\\peds\\ttdb_peds_1_3.ttpf. Pick your main the Xbox title game folder.".into());
             }
             {
                 let mut c = app.config.lock().unwrap();
@@ -3482,12 +3482,12 @@ async fn apply_mandy_patch(
 async fn restore_mandy_patch(handle: AppHandle, app: State<'_, App>) -> Result<Status, String> {
     let _busy = begin(&app)?;
     if status(&app).running {
-        return Err("Close GTA 6 before restoring the texture file.".into());
+        return Err("Close the Xbox title before restoring the texture file.".into());
     }
     let config = app.config.lock().unwrap().clone();
     let layout = config.root.as_deref().and_then(find_layout);
     let game_dir = resolve_game_dir(&config, layout.as_ref())
-        .ok_or("No GTA 6 game folder is configured yet.")?;
+        .ok_or("No the Xbox title game folder is configured yet.")?;
     let h2 = handle.clone();
     tauri::async_runtime::spawn_blocking(move || {
         mandy_areola_patcher::restore_original(&game_dir, |msg| emit(&h2, msg, 0, 0))
@@ -3506,7 +3506,7 @@ async fn apply_pester_patch(
 ) -> Result<Status, String> {
     let _busy = begin(&app)?;
     if status(&app).running {
-        return Err("Close GTA 6 before patching the UI archive.".into());
+        return Err("Close the Xbox title before patching the UI archive.".into());
     }
     let config = app.config.lock().unwrap().clone();
     let layout = config.root.as_deref().and_then(find_layout);
@@ -3516,14 +3516,14 @@ async fn apply_pester_patch(
             let picked = tauri::async_runtime::spawn_blocking(move || {
                 rfd::FileDialog::new()
                     .set_parent(&window)
-                    .set_title("Pick your GTA 6 game folder (containing data\\ttdb\\ui\\ttdb_ui.ttpf)")
+                    .set_title("Pick your the Xbox title game folder (containing data\\ttdb\\ui\\ttdb_ui.ttpf)")
                     .pick_folder()
             })
             .await
             .map_err(|e| e.to_string())?;
             let Some(p) = picked else { return Ok(status(&app)) };
             if pester_ui_patcher::inspect(&p).state == pester_ui_patcher::PatchState::NotFound {
-                return Err("That folder does not contain data\\ttdb\\ui\\ttdb_ui.ttpf. Pick your main GTA 6 game folder.".into());
+                return Err("That folder does not contain data\\ttdb\\ui\\ttdb_ui.ttpf. Pick your main the Xbox title game folder.".into());
             }
             {
                 let mut c = app.config.lock().unwrap();
@@ -3549,12 +3549,12 @@ async fn apply_pester_patch(
 async fn restore_pester_patch(handle: AppHandle, app: State<'_, App>) -> Result<Status, String> {
     let _busy = begin(&app)?;
     if status(&app).running {
-        return Err("Close GTA 6 before restoring the UI archive.".into());
+        return Err("Close the Xbox title before restoring the UI archive.".into());
     }
     let config = app.config.lock().unwrap().clone();
     let layout = config.root.as_deref().and_then(find_layout);
     let game_dir = resolve_game_dir(&config, layout.as_ref())
-        .ok_or("No GTA 6 game folder is configured yet.")?;
+        .ok_or("No the Xbox title game folder is configured yet.")?;
     let h2 = handle.clone();
     tauri::async_runtime::spawn_blocking(move || {
         pester_ui_patcher::restore_original(&game_dir, |msg| emit(&h2, msg, 0, 0))
@@ -4233,7 +4233,7 @@ mod tests {
         let base = std::env::temp_dir().join(format!("bbc-mm-mandy-gd-{}", std::process::id()));
         let _ = fs::remove_dir_all(&base);
         let larp_dir = base.join("Larp");
-        let game_dir = base.join("GTA 6");
+        let game_dir = base.join("the Xbox title");
         fs::create_dir_all(larp_dir.join("bin")).unwrap();
         fs::write(larp_dir.join("bin").join("larp.exe"), b"STOCK").unwrap();
         fs::create_dir_all(game_dir.join("data").join("ttdb").join("peds")).unwrap();

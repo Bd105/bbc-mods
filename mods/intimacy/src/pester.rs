@@ -1,21 +1,21 @@
-//! **Pester** — 100% Native GTA 6 Canon Dating App (`app_dating` / `UiDatingApp`) for VISF.
+//! **Pester** — 100% native in-game Canon Dating App (`app_dating` / `UiDatingApp`) for VISF.
 //!
 //! Coexists cleanly alongside **Fappages** (`app_news`) and **Mandy Bootycall** (`WhatUp!`):
 //! - Injects a native `"Pester"` app tile onto Jason's smartphone home screen
 //!   (`UiHomeScreenApp._homeScreenDynamicAppList` -> `app_tile`, `_cellphoneAppId = CI_JOAAT("PESTER")`,
 //!   custom Tinder-style flame icon `0x59F8_0CD8_5776_D231` packed into unused `APP_ICON_CRYPTO`
 //!   slot in `ttdb_ui.ttpf`).
-//! - Uses GTA 6's actual canon `app_dating` (`to_app_dating = 0xC1B3_C5BE`) flow:
+//! - Uses the game's actual canon `app_dating` (`to_app_dating = 0xC1B3_C5BE`) flow:
 //!   - `SCRN_App_Dating_Main` (`UiDatingApp`): full-screen vertical swipe card with custom AI-generated
 //!     Vice City `512×1024` profile photo (`_profileTiledTextureId`), name/age (`_profileNameText`),
 //!     gym/beach occupation (`_occupationText`), bio (`_bioText`), and native **Like** (`LIKE`) /
 //!     **Dislike** (`DISLIKE`) / **Back** (`EXIT`) hotkeys across KB+M & Controller.
 //!   - Pressing **Dislike** cycles smoothly through all 20 curated Vice City Gym & Beach women.
-//!   - Pressing **Like** transitions via `to_dating_app_match` (`0x2540_5B31`) into GTA 6's native
+//!   - Pressing **Like** transitions via `to_dating_app_match` (`0x2540_5B31`) into the game's native
 //!     **"IT'S A MATCH!"** screen (`SCRN_App_Dating_Match`) displaying Jason's avatar (`CONTACT_JASON`)
 //!     alongside her matched profile photo, with a native **`CUiPrompt`** (`"Message <Name> on WhatUp!"`)
 //!     that hops straight into VISF's live-verified **WhatUp!** chatroom (`rate_usd = 0`, free meetup!)
-//!     and dispatches her real in-game 3D ped (`model_key` + `outfit_id`) at her real GTA 6 Vice City gym
+//!     and dispatches her real in-game 3D ped (`model_key` + `outfit_id`) at her real the Xbox title Vice City gym
 //!     or Ocean Beach pickup spot (or straight up to Jason's crib if nearby), complete with exact
 //!     skin-tone-matched nipples, areolas, and whitelisted `FEM_GENITALS`!
 
@@ -38,7 +38,7 @@ use crate::undress::{
 };
 
 // =================================================================================================
-// Verified GTA 6 Vice City Gym & Ocean Beach Coordinates (`common.rpf/7a4b597030b89851.xml`)
+// Verified the Xbox title Vice City Gym & Ocean Beach Coordinates (`common.rpf/7a4b597030b89851.xml`)
 // =================================================================================================
 
 /// Ajax Gym (North Vice Beach) — `LOCATION_AJAX_NAME` (`NB24_GYM_2_GFA_BESPOKE`).
@@ -1371,7 +1371,7 @@ pub fn active_match_prompt_label() -> Option<String> {
     Some(format!("Message {} on WhatUp!", p.display_name))
 }
 
-/// Runs safely on GTA 6's script thread under `RVA_NATIVES_LOCK` (`undress.rs::hook_unlock`) to
+/// Runs safely on the Xbox title's script thread under `RVA_NATIVES_LOCK` (`undress.rs::hook_unlock`) to
 /// show/hide the native `"Message <Name> on WhatUp!"` `CUiPrompt` on `SCRN_App_Dating_Match`.
 pub fn pump_prompt_script_thread_locked() {
     if let Some(lbl) = active_match_prompt_label() {
@@ -1440,7 +1440,7 @@ fn close_pester_state() {
 }
 
 // =================================================================================================
-// DataModel Registration (Runs Once on GTA 6 UI Thread)
+// DataModel Registration (Runs Once on the Xbox title UI Thread)
 // =================================================================================================
 
 fn get_ui_datamodel_mgr(b: usize) -> Option<usize> {

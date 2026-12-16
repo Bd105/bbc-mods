@@ -3,12 +3,12 @@
 //! Instead of guessed slider weights or hand-tuned heuristics, female CBBE / 3BA / OBody presets
 //! are converted via a 24-metric 3D anthropometric solver directly calibrated against:
 //! - Real `SE 3BBB Body Amazing v2.nif` + `SE 3BBB Body Amazing v2.osd` (CBBE 3BA v2.48 & CBBE v2.0.3)
-//! - Real GTA 6 `hand_fr1_000_nude_cull` + `feet_fr1_000_nude_cull` + `LOD0_Body_Shapes_Female` `RIG0`
+//! - Real the Xbox title `hand_fr1_000_nude_cull` + `feet_fr1_000_nude_cull` + `LOD0_Body_Shapes_Female` `RIG0`
 //!
 //! Every CBBE slider's exact sign and cm-scale geometric effect (e.g., `Waist` narrows waist,
 //! `Arms` slims arms, `ShoulderWidth` narrows shoulders, `BreastWidth` narrows bust width,
 //! `BreastTopSlope` softens upper fullness vs `DoubleMelon` adding upper projection) is derived
-//! directly from real vertex deltas and solved jointly across GTA 6's coupled `GC*` channels.
+//! directly from real vertex deltas and solved jointly across the game's coupled `GC*` channels.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -97,7 +97,7 @@ fn collect_xml_files(dir: &Path, out: &mut Vec<std::path::PathBuf>) {
     }
 }
 
-/// Parses a BodySlide `<SliderPresets>` XML document and converts every `<Preset>` to a GTA 6 `BodyPreset`.
+/// Parses a BodySlide `<SliderPresets>` XML document and converts every `<Preset>` to a the Xbox title `BodyPreset`.
 pub fn import_xml_str(xml: &str, weight: WeightTarget) -> Result<Vec<ImportedPreset>, String> {
     let raw_presets = parse_bodyslide_xml(xml);
     if raw_presets.is_empty() {
@@ -314,7 +314,7 @@ fn lookup_aliased_osd(name: &str) -> Option<(&'static str, f32)> {
     }
 }
 
-/// Piecewise-linear bounded ridge solver matching `target_dm` onto GTA 6's 20 calibrated `GC*` channels.
+/// Piecewise-linear bounded ridge solver matching `target_dm` onto the game's 20 calibrated `GC*` channels.
 /// Runs in <0.1 ms with zero allocations beyond a 20-element array.
 fn solve_female_calibrated(target_dm: &[f32; 24]) -> [f32; 20] {
     const W_M: [f32; 24] = [
@@ -351,7 +351,7 @@ fn solve_female_calibrated(target_dm: &[f32; 24]) -> [f32; 20] {
             .map(|m| (m.ext_min, m.ext_max))
             .unwrap_or((-1.2, 1.8));
         bounds[j] = match cid {
-            // Keep native GTA 6 RIG0 breast & torso morphs inside Rockstar's clean GarmentSurface
+            // Keep native in-game RIG0 breast & torso morphs inside Rockstar's clean GarmentSurface
             // deformation envelope (zero cone-shaped breasts, zero armpit pinching, zero torn tops!).
             "gcbreasts" => (lo.max(-0.80), hi.min(1.10)),
             "gcplasticbreasts" => {
@@ -477,7 +477,7 @@ fn solve_female_calibrated(target_dm: &[f32; 24]) -> [f32; 20] {
             }
         }
     }
-    // Prevent combined `gcbutt + gcweightbutt` upper-glute shelf in native GTA 6 `RIG0` mode
+    // Prevent combined `gcbutt + gcweightbutt` upper-glute shelf in native in-game `RIG0` mode
     // (when `gcweightmuffin` is slim/negative, stacking both creates a sharp ledge at `Pelvis_LB`).
     if let (Some(i_butt), Some(i_wbutt)) = (
         CALIB_CHANNELS.iter().position(|&c| c == "gcbutt"),
@@ -571,7 +571,7 @@ fn convert_raw_preset(rp: RawXmlPreset, weight: WeightTarget) -> ImportedPreset 
             continue;
         }
 
-        // 1. Direct muscle / skin-definition sliders (drive GTA 6 `gcmuscle*` + `NormalTier`!).
+        // 1. Direct muscle / skin-definition sliders (drive the Xbox title `gcmuscle*` + `NormalTier`!).
         let mut hit = false;
         match k.as_str() {
             "muscleabs" | "abs" | "abdefinition" | "sixpack" => {
@@ -707,7 +707,7 @@ fn convert_raw_preset(rp: RawXmlPreset, weight: WeightTarget) -> ImportedPreset 
             || k.contains("ankle")
             || k.contains("knee")
         {
-            // Recognized CBBE/3BA micro-detail slider (handled by GTA 6 overlays/mesh, no macro RIG0 channel).
+            // Recognized CBBE/3BA micro-detail slider (handled by the Xbox title overlays/mesh, no macro RIG0 channel).
             hit = true;
         }
 
@@ -723,7 +723,7 @@ fn convert_raw_preset(rp: RawXmlPreset, weight: WeightTarget) -> ImportedPreset 
         }
     }
 
-    // Solve the 20 structural GTA 6 RIG0 channels jointly!
+    // Solve the 20 structural the Xbox title RIG0 channels jointly!
     let mut solved = solve_female_calibrated(&target_dm);
     // Prevent nonlinear double-stacking of `gcbreasts` + `gcplasticbreasts` (both move the exact same
     // breast bones; keeping their positive sum <= 1.15 keeps breasts round and within GarmentSurface limits!).
@@ -962,7 +962,7 @@ mod tests {
 
     #[test]
     fn imports_real_sdz21_and_official_cbbe_if_present() {
-        let sdz = Path::new(r"C:\Games\gta 6\src\_review\cbbe-ref\preset_tasteful\Data\CalienteTools\BodySlide\SliderPresets\(SDZ21) My Tasteful Body (Nude) .xml");
+        let sdz = Path::new(r"C:\Games\XboxTitle\src\_review\cbbe-ref\preset_tasteful\Data\CalienteTools\BodySlide\SliderPresets\(SDZ21) My Tasteful Body (Nude) .xml");
         if sdz.is_file() {
             let list = import_xml_file(sdz, WeightTarget::Big100).unwrap();
             assert_eq!(list.len(), 1);

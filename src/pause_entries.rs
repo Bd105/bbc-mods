@@ -20,7 +20,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering}
 
 use crate::switches;
 
-// GTA 6 build 1.0.2.1 `mainCRTStartup` signature (verified before accepting chained host hooks).
+// the Xbox title build 1.0.2.1 `mainCRTStartup` signature (verified before accepting chained host hooks).
 const TITLE_ENTRY_RVA: usize = 0x056A_1EC8;
 const TITLE_ENTRY_BYTES: [u8; 14] = [
     0x48, 0x83, 0xEC, 0x28,
@@ -1198,7 +1198,7 @@ pub fn install(base: usize) {
     if std::env::var_os("BBC_PAUSE_ENTRIES").is_some_and(|v| v == "0") {
         return;
     }
-    // Verify we are mapped onto supported GTA 6 build 1.0.2.1 before accepting chained host hooks.
+    // Verify we are mapped onto supported the Xbox title build 1.0.2.1 before accepting chained host hooks.
     // SAFETY: `base` is the mapped title image; `TITLE_ENTRY_RVA` is restored before `bbc_mod_init`.
     let title_entry = unsafe { std::slice::from_raw_parts((base + TITLE_ENTRY_RVA) as *const u8, TITLE_ENTRY_BYTES.len()) };
     if title_entry != TITLE_ENTRY_BYTES {

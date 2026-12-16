@@ -83,7 +83,7 @@ pub unsafe extern "C" fn bbc_sdk_detour(
     }
 }
 
-/// Registers or updates a dynamic UTF-8 UI text label served by GTA 6's text lookup hook.
+/// Registers or updates a dynamic UTF-8 UI text label served by the game's text lookup hook.
 /// Pass `utf8_ptr = NULL` to clear the label.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn bbc_sdk_set_dynamic_label(hash: u32, utf8_ptr: *const u8, utf8_len: usize) {

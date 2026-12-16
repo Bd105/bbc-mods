@@ -1,4 +1,4 @@
-//! Native GTA 6 `FaceEngine` expression driver for both intimacy actors (`ACTOR_SKEL[0]` Jason & `ACTOR_SKEL[1]` Mandy).
+//! native in-game `FaceEngine` expression driver for both intimacy actors (`ACTOR_SKEL[0]` Jason & `ACTOR_SKEL[1]` Mandy).
 //!
 //! Runs lock-free inside `skeleton::hook_expr_process_all` (`crExpressions::ProcessAll`, `RVA 0x0011_B580`),
 //! writing verified `GenericControl` (`0x2DEE_FADD`) and `FacialTranslation` (`0x364D_3BDB`) DOFs directly

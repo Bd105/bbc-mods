@@ -570,7 +570,7 @@ fn on_clothes_tab() -> bool {
     TAB_STATE.load(Ordering::Relaxed) == TAB_CLOTHES
 }
 
-/// Queries GTA 6's native `HUD_QUICK_SELECT` screen-active check (`0x14012AC20`) and
+/// Queries the game's native `HUD_QUICK_SELECT` screen-active check (`0x14012AC20`) and
 /// quick-select active flag (`[base + 0x09DC_62D0] + 0xC`, ORed in by `0x1411764B0` / `0x1420E6350`).
 fn wheel_screen_active() -> bool {
     let b = base();
@@ -1637,7 +1637,7 @@ unsafe extern "win64" fn hook_pad_set_button(pad: usize, btn: u32, mut pressed: 
                         pressed = 0;
                     }
                 } else if btn == PAD_BTN_A {
-                    // GTA 6's `usePrompt` ("Take Off" / "Put On") is `uiInputMessageWheelQuickDown`
+                    // the game's `usePrompt` ("Take Off" / "Put On") is `uiInputMessageWheelQuickDown`
                     // = `INPUT_HUD_QUICK_SELECT_QUICK_USE_RDOWN` (A / Cross / Enter).
                     let was = WAS_A.swap(down, Ordering::Relaxed);
                     if down && !was && on_clothes_tab() && wheel_is_open() {

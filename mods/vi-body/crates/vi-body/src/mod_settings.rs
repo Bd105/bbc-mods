@@ -1,4 +1,4 @@
-//! Native GTA 6 Pause Menu -> **Mod Settings** integration (`bbc-mods` `native_screen.rs`).
+//! native in-game Pause Menu -> **Mod Settings** integration (`bbc-mods` `native_screen.rs`).
 //!
 //! Registers 100% native Rockstar slider bars (`WIDGET_SLIDER_INT`) and toggles (`WIDGET_TOGGLE_BOOL`)
 //! across 4 organized tabs — working natively on Keyboard, Mouse, Xbox, AND PlayStation DualSense:
@@ -520,7 +520,7 @@ pub fn register_all() {
 
     // Tab 2: Chest & Butt
     let g2 = "Body: Chest & Butt";
-    sdk::register_choice(g2, "vi_body.breasts", "Breasts / Bust Size", "Native GTA 6 breast size morph (gcbreasts).", values_morph_pct, get_breasts, set_breasts);
+    sdk::register_choice(g2, "vi_body.breasts", "Breasts / Bust Size", "native in-game breast size morph (gcbreasts).", values_morph_pct, get_breasts, set_breasts);
     sdk::register_choice(g2, "vi_body.bheight", "Breast Height / Perk", "Vertical breast lift & fullness (gcbreastheight).", values_morph_pct, get_bheight, set_bheight);
     sdk::register_choice(g2, "vi_body.bspace", "Breast Spacing", "Horizontal breast spacing (gcbreastspacing).", values_morph_pct, get_bspace, set_bspace);
     sdk::register_choice(g2, "vi_body.cleavage", "Cleavage Push", "Inner chest cleavage depth (gccleavage).", values_morph_pct, get_cleavage, set_cleavage);
@@ -565,12 +565,12 @@ pub fn register_all() {
     sdk::register_choice(g5, "vi_body.stretch_amt", "Stretchmarks Strength", "Stretchmark normal-map intensity (0-100%).", values_unit_pct, get_stretch_amt, set_stretch_amt);
     sdk::register_choice(g5, "vi_body.tan_style", "Tanlines Style", "Native chromophore tanline / sunburn silhouette (Bikini, Halter, Tank & Shorts, Crop, Sunburn).", values_tan_style, get_tan_style, set_tan_style);
     sdk::register_choice(g5, "vi_body.tan_amt", "Tanlines Strength", "Tanline / sunburn intensity (0-100%).", values_unit_pct, get_tan_amt, set_tan_amt);
-    sdk::register_choice(g5, "vi_body.body_sweat", "Body Sweat", "Native GTA 6 glistening sweat & anatomical Mode 9 sweat sheen (0-100%, updates live).", values_unit_pct, get_body_sweat, set_body_sweat);
-    sdk::register_choice(g5, "vi_body.body_oil", "Body Oil", "Native GTA 6 Mode 7 glossy body oil film across torso, arms, legs & light neck/face blend (0-100%, skin only).", values_unit_pct, get_body_oil, set_body_oil);
+    sdk::register_choice(g5, "vi_body.body_sweat", "Body Sweat", "native in-game glistening sweat & anatomical Mode 9 sweat sheen (0-100%, updates live).", values_unit_pct, get_body_sweat, set_body_sweat);
+    sdk::register_choice(g5, "vi_body.body_oil", "Body Oil", "native in-game Mode 7 glossy body oil film across torso, arms, legs & light neck/face blend (0-100%, skin only).", values_unit_pct, get_body_oil, set_body_oil);
     sdk::register_choice(g5, "vi_body.pubic_style", "Pubic Hair Style", "Native 3D strand pubic hair density (Default, Shaved, Light, Natural, Full Bush).", values_pubic_style, get_pubic_style, set_pubic_style);
-    sdk::register_choice(g5, "vi_body.pubic_color", "Pubic Hair Color", "Native GTA 6 hair colour set override for pubic hair.", values_hair_color, get_pubic_color, set_pubic_color);
+    sdk::register_choice(g5, "vi_body.pubic_color", "Pubic Hair Color", "native in-game hair colour set override for pubic hair.", values_hair_color, get_pubic_color, set_pubic_color);
     sdk::register_choice(g5, "vi_body.armpit_style", "Armpit Hair Style", "Native 3D strand armpit hair density (Default, Shaved, Stubble, Light, Regular, Thick).", values_armpit_style, get_armpit_style, set_armpit_style);
-    sdk::register_choice(g5, "vi_body.armpit_color", "Armpit Hair Color", "Native GTA 6 hair colour set override for armpit hair.", values_hair_color, get_armpit_color, set_armpit_color);
+    sdk::register_choice(g5, "vi_body.armpit_color", "Armpit Hair Color", "native in-game hair colour set override for armpit hair.", values_hair_color, get_armpit_color, set_armpit_color);
 
     // Tab 6: VI OBody (Real-Time NPC Switcher & Optional World Auto-Distribution)
     let g6 = "OBody: NPC Switcher";

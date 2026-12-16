@@ -1,5 +1,5 @@
 //! VI Body Preset Installer — Lightweight, noob-friendly Skyrim CBBE / 3BA / BHUNP / UNP / OBody
-//! preset installer for GTA 6 (`vi_body.dll` on VODKA & LARP).
+//! preset installer for an Xbox title (`vi_body.dll` on VODKA & LARP).
 //!
 //! - Drag & drop or browse `.xml`, `.zip`, `.json`, or preset pack folders.
 //! - Strictly additive: keeps all your existing installed presets & assignments untouched (only
@@ -255,7 +255,7 @@ impl eframe::App for PresetInstallerApp {
             self.handle_import(dropped);
         }
 
-        // Accent colors (sleek Vice City / GTA VI dark theme)
+        // Accent colors (sleek Vice City / the Xbox title dark theme)
         let accent = Color32::from_rgb(235, 92, 162);
         let accent_soft = Color32::from_rgb(56, 30, 48);
         let card_bg = Color32::from_rgb(27, 29, 36);
@@ -283,7 +283,7 @@ impl eframe::App for PresetInstallerApp {
                     );
                 });
                 ui.label(
-                    RichText::new("Convert & add Skyrim CBBE / 3BA / BHUNP / UNP / HIMBO presets straight into GTA 6 Wardrobe → BODY STUDIO.")
+                    RichText::new("Convert & add Skyrim CBBE / 3BA / BHUNP / UNP / HIMBO presets straight into the game Wardrobe → BODY STUDIO.")
                         .size(12.0)
                         .color(muted),
                 );
@@ -694,7 +694,7 @@ impl eframe::App for PresetInstallerApp {
 fn main() -> eframe::Result<()> {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_title("VI Body Preset Installer (GTA 6 — Female & Male)")
+            .with_title("VI Body Preset Installer (the Xbox title — Female & Male)")
             .with_inner_size([740.0, 720.0])
             .with_min_inner_size([640.0, 580.0])
             .with_drag_and_drop(true),

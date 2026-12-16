@@ -1,4 +1,4 @@
-//! GTA 6 Paired Animation Framework & Mandy Sink Mission (`COM_KBOS_NEIGHB`) Scene Mod.
+//! the Xbox title Paired Animation Framework & Mandy Sink Mission (`COM_KBOS_NEIGHB`) Scene Mod.
 //!
 //! Opt-in via Mod Settings -> "Intimacy" tab (`intimacy.enabled` in `mods.ini`) or `BBC_MOD_INTIMACY=1`.
 //! Zero edits to `apps/larp`; every target RVA prologue is verified offline and checked at startup
@@ -106,7 +106,7 @@ static POST_EXIT_DIAG_AT_MS: AtomicU64 = AtomicU64::new(0);
 static POST_EXIT_PEDS: [AtomicUsize; 2] = [AtomicUsize::new(0), AtomicUsize::new(0)];
 static LAST_PAD_BTN_MS: AtomicU64 = AtomicU64::new(0);
 static LAST_KB_KEY_MS: AtomicU64 = AtomicU64::new(0);
-/// Live last-used input device (`true` = Keyboard & Mouse, `false` = Controller) so GTA 6's native
+/// Live last-used input device (`true` = Keyboard & Mouse, `false` = Controller) so the game's native
 /// `CUiPrompt::m_controls` switches seamlessly between KB+M keycap icons and controller button icons.
 static ACTIVE_INPUT_KBM: AtomicBool = AtomicBool::new(true);
 /// Keyboard Numpad nudge target: `0` = Actor 0 (Jason), `1` = Actor 1 (Mandy), `2` = Whole Scene (Both).
@@ -426,7 +426,7 @@ fn is_kb_prompt_active(
     kb_now || (last_kb_ms != 0 && now_ms.saturating_sub(last_kb_ms) <= 150)
 }
 
-/// Decides whether GTA 6's native `CUiPrompt` trigger for a crib slot (`0` = Spend Time, `1` = Send Home)
+/// Decides whether the game's native `CUiPrompt` trigger for a crib slot (`0` = Spend Time, `1` = Send Home)
 /// should be accepted on this frame:
 /// - On keyboard (`kb_active`), allow native default `[F]`/`[Space]` only when that slot has no custom KB key.
 /// - On controller with a 2-button combo (`pad_bind.modifier != 0`), allow native `CUiPrompt` ONLY when
@@ -1413,7 +1413,7 @@ fn tick_frame() {
         // 0) Fire any scheduled post-sink cigar-box modal (`ig7_crash1_10 + 6.0 s`).
         mandy_sink::poll_pending_modal();
 
-        // 1) Process any selection made on GTA 6's native Modal Choice Dialog (works on KB+M & Controller).
+        // 1) Process any selection made on the Xbox title's native Modal Choice Dialog (works on KB+M & Controller).
         if let Some((choice, from_mission)) = native_ui::take_choice() {
             match choice {
                 native_ui::KitchenChoice::Decline => {
@@ -1500,7 +1500,7 @@ fn tick_frame() {
             return;
         }
 
-        // While the native GTA 6 choice dialog is open, let the game's native modal UI own all input.
+        // While the native in-game choice dialog is open, let the game's native modal UI own all input.
         if native_ui::is_modal_open() {
             return;
         }
@@ -1581,7 +1581,7 @@ fn tick_frame() {
     }
 
     // Active scene controls (Keyboard + Mouse + XInput Controller — all customizable via intimacy-keys.ini).
-    // Yield completely while GTA 6's Pause Menu / Mod Settings is open so menu navigation never triggers scene binds.
+    // Yield completely while the game's Pause Menu / Mod Settings is open so menu navigation never triggers scene binds.
     if game_paused {
         return;
     }

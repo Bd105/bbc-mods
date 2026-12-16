@@ -1,6 +1,6 @@
-//! Real GTA 6 furniture, public wall & parked car scanner + `WorldProbe`-validated anchor solver.
+//! Real the Xbox title furniture, public wall & parked car scanner + `WorldProbe`-validated anchor solver.
 //!
-//! Covers all 3 phases using native GTA 6 pools & physics probes:
+//! Covers all 3 phases using native in-game pools & physics probes:
 //! - **Phase 1 (Crib Furniture):** Live visible `CObjectPool` (`0x0ABB_E2E8`, kind `4`) + `CBuildingPool`
 //!   (`0x0A9E_C938`, kind `1`), matched via `[CBaseModelInfo + 0x60]` against `FURNITURE_CATALOG`,
 //!   OBB-clamped (`[mi + 0x30..+0x4C]`), and surface-validated via `WorldProbe` (`0x2084`).
@@ -940,7 +940,7 @@ fn scan_in_parked_car(
         exit_spots: Some(exit_spots),
     };
 
-    // Secondary slot: check for an open Pickup Truck Bed FIRST (in GTA 6, open-bed pickup trucks
+    // Secondary slot: check for an open Pickup Truck Bed FIRST (in the game, open-bed pickup trucks
     // report `num_seats >= 4` because peds can sit in the open bed, even when the cab has NO backseat!).
     // Closed sedans/SUVs/vans have a roof over the rear deck so `detect_open_truck_bed` returns `None`
     // and falls cleanly into real `CarRear` (only when `num_seats >= 4`).

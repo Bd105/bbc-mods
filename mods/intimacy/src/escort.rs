@@ -4,25 +4,25 @@
 //! (**Mandy**, **Vicki**, etc. — detected natively on Lucia's ped via `undress::detect_swapped_female_profile`).
 //!
 //! ## Features
-//! 1. **Apartment & Club Stripper Pole Dancing (100% Real Native GTA 6 Clips):**
+//! 1. **Apartment & Club Stripper Pole Dancing (100% Real native in-game Clips):**
 //!    - Detects the real stripper pole in the 50% save apartment (`nm16_apt1b_lounge_pole_tidy`,
 //!      `key64 = 0x3224_D252_8650_0794` inside `nm16_apt_1_gfa_bespoke`) plus real strip-club stage
 //!      poles via `CObjectPool` / `CBuildingPool` + `WorldProbe` floor snap.
-//!    - Shows native bottom-right `CUiPrompt` `[Y / E] Dance on Pole` and streams/plays GTA 6's real
+//!    - Shows native bottom-right `CUiPrompt` `[Y / E] Dance on Pole` and streams/plays the game's real
 //!      `joh@pole_dancer`, `delights@single_pole_dancer`, `delights@pole_dancer@counterclockwise`, and
 //!      `ambient@scenarios@prop@stripperpole` animations via `TASK::TASK_SCRIPTED_ANIMATION` (`0x044F_2930`).
 //!    - In-dance native `CUiPrompt` controls: `[Y/E] Next Pole Move`, `[X/G] Strip / Restore Outfit`,
 //!      `[B] Stop Dancing` (KB+M & Controller).
 //! 2. **Twerk Anywhere (On Foot):**
 //!    - Toggle anytime on foot as Lucia/Mandy/Vicki via **`T`** (KB) or **`LB + D-Pad Down`** (Controller).
-//!    - Streams/plays GTA 6's real `scripted@non_interactive_events@ped_twerk@showoff_twerk` (standing &
+//!    - Streams/plays the game's real `scripted@non_interactive_events@ped_twerk@showoff_twerk` (standing &
 //!      hands-on-ground twerk loops) and `ambient@scenarios@stand@dance@twerk@female_a/b` clips.
 //! 3. **Street Solicitation -> Client Pulls Up -> Drives & Parks -> VISF Car Sex -> Real Cash Payout:**
 //!    - Twerking outdoors near a road enters native mission state (`uiObjectivesDataProvider` bottom-center
 //!      objective bar + `CBlipManager` blip + `MAP::SET_BLIP_ROUTE` GPS).
 //!    - Attracts a real passing male NPC driver (`CVehiclePool` + `CSeatManager::GetPedInSeat` + `is_ped_male_human` + empty passenger seat),
 //!      tasks him to pull up (`TASK_VEHICLE_DRIVE_TO_COORD_LONGRANGE` `0x044D_A330` + `TASK_VEHICLE_PARK` `0x044D_8670`).
-//!    - Native `CUiPrompt` `[Y/E] Negotiate with Client` opens GTA 6's native `FeedsRoot.ModalDialogFeed`
+//!    - Native `CUiPrompt` `[Y/E] Negotiate with Client` opens the game's native `FeedsRoot.ModalDialogFeed`
 //!      choice dialog (`$200` Keep Outfit / `$350` Naked / Wave Off).
 //!    - Lucia boards the front passenger seat (`TASK_ENTER_VEHICLE` seat `0`), client drives to a quiet
 //!      secluded spot & parks (or pulls over early anytime via `[X/G] Tell Client to Park Here`, or Lucia
@@ -76,7 +76,7 @@ use crate::undress::{self, MaleNudeProfile};
 const RATE_KEEP_OUTFIT_USD: u32 = 200;
 const RATE_NAKED_USD: u32 = 350;
 
-/// Verified native GTA 6 companion blip style, sprite & GPS modifier hashes
+/// Verified native in-game companion blip style, sprite & GPS modifier hashes
 /// (identical to `bootycall.rs` & `mod-burglary/src/burglary.rs`, live-verified on radar + map).
 const BLIP_STYLE_OBJECTIVE: u32 = 0x1857_A152;
 const BLIP_MODIFIER_GPS_WAYPOINT: u32 = 0x17A6_64B2;
@@ -143,7 +143,7 @@ const POLE_PROMPT_MAX_DIST_M: f32 = 1.95;
 const APT_LOUNGE_POLE_TIDY_KEY: u64 = 0x3224_D252_8650_0794;
 const APT_LOUNGE_POLE_KEY: u64 = 0x3A92_0115_7BB4_83B5;
 
-/// Verified 64-bit `mm3_64` archetype keys for real GTA 6 stripper poles (`levels.rpf`).
+/// Verified 64-bit `mm3_64` archetype keys for real the Xbox title stripper poles (`levels.rpf`).
 const STRIPPER_POLE_KEYS: &[u64] = &[
     0x3224_D252_8650_0794, // nm16_apt1b_lounge_pole_tidy (50% save Crosstown Story Apartment!)
     0x3A92_0115_7BB4_83B5, // nm16_apt1b_lounge_pole
@@ -152,7 +152,7 @@ const STRIPPER_POLE_KEYS: &[u64] = &[
     0xDADD_9F56_1770_556B, // prop_strip_pole_01
 ];
 
-/// Verified native GTA 6 animation move definition (`dict_name` + `clip_name` from `anim.rpf`).
+/// Verified native in-game animation move definition (`dict_name` + `clip_name` from `anim.rpf`).
 #[derive(Clone, Copy)]
 struct NativeDanceMove {
     label: &'static str,
@@ -165,7 +165,7 @@ struct NativeDanceMove {
     grip_fwd: f32,
 }
 
-/// Real GTA 6 stripper pole dance & pole twerk moves verified in `anim.rpf`, with per-clip
+/// Real the Xbox title stripper pole dance & pole twerk moves verified in `anim.rpf`, with per-clip
 /// gripping-hand offsets measured from live `SKEL_L_Hand` / `SKEL_R_Hand` telemetry.
 const POLE_MOVES: &[NativeDanceMove] = &[
     NativeDanceMove {
@@ -242,7 +242,7 @@ const POLE_MOVES: &[NativeDanceMove] = &[
     },
 ];
 
-/// Real GTA 6 street / free-roam standing & floor twerk moves verified in `anim.rpf`.
+/// Real the Xbox title street / free-roam standing & floor twerk moves verified in `anim.rpf`.
 const TWERK_MOVES: &[NativeDanceMove] = &[
     NativeDanceMove {
         label: "Standing Twerk",
@@ -349,7 +349,7 @@ enum SolicitPhase {
     ClientWalkingToPlayer,
     /// Client is standing right in front of Lucia (or beside his car) waiting to negotiate.
     ClientWaiting,
-    /// Native GTA 6 choice modal is open for rate/service selection.
+    /// native in-game choice modal is open for rate/service selection.
     Negotiating,
     /// Deal accepted: client walks back into his driver seat; Lucia follows him & hops in passenger!
     FollowToCar,
@@ -856,7 +856,7 @@ struct TrafficScanStats {
 }
 
 /// Scans live `CVehiclePool` for a passing or nearby civilian 2+ seat car driven by a live adult
-/// male NPC with an empty front passenger seat, using GTA 6's native `CSeatManager::GetPedInSeat`
+/// male NPC with an empty front passenger seat, using the game's native `CSeatManager::GetPedInSeat`
 /// (`seat = -1` driver, `seat = 0` front passenger).
 fn scan_passing_male_client(
     player: usize,
@@ -2404,7 +2404,7 @@ fn compute_desired_prompts(
 // Script-Thread Pump (Runs Inside `undress::hook_unlock` Under `RVA_NATIVES_LOCK`)
 // ============================================================================
 
-/// Executes all GTA 6 script-thread operations (anim dict streaming, `TASK_SCRIPTED_ANIMATION`,
+/// Executes all the Xbox title script-thread operations (anim dict streaming, `TASK_SCRIPTED_ANIMATION`,
 /// `TASK_VEHICLE_*`, `CInventory::AddItemAutoResolve`, `CBlipManager`, `uiObjectivesDataProvider`,
 /// and `CUiPrompt` updates). Caller MUST hold `RVA_NATIVES_LOCK`.
 pub unsafe fn pump_script_thread_locked(now_ms: u64) {
@@ -2615,7 +2615,7 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
         }
     }
 
-    // 4) Stop any previous scripted anim & flush player tasks cleanly via GTA 6's real CPed* natives
+    // 4) Stop any previous scripted anim & flush player tasks cleanly via the game's real CPed* natives
     if let Some((dict_hash, clip_hash)) = st.pending_stop_anim.take() {
         if let Some(player) = local_player_ped() {
             let ok = unsafe { stop_anim_task_locked(player, dict_hash, clip_hash, -4.0) };
@@ -2641,7 +2641,7 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
         }
     }
 
-    // 5) Stream & dispatch native GTA 6 pole-dance / street-twerk animation via `TASK_SCRIPTED_ANIMATION`
+    // 5) Stream & dispatch native in-game pole-dance / street-twerk animation via `TASK_SCRIPTED_ANIMATION`
     if let Some(mut req) = st.anim_req {
         if !req.dispatched {
             let mut advance_to_next = false;
@@ -2705,7 +2705,7 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
                                 st.pole_telemetry_at_ms = now_ms.saturating_add(600);
                             }
                             tracing::info!(
-                                "intimacy[dance]: playing native GTA 6 clip '{}' ({} / {}) loop={}",
+                                "intimacy[dance]: playing native in-game clip '{}' ({} / {}) loop={}",
                                 req.label,
                                 req.dict_name,
                                 req.clip_name,
@@ -2982,7 +2982,7 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
                     }
                 } else if let Some(player) = local_player_ped() {
                     // Keep the client standing right in front of Lucia facing her via verified
-                    // `TASK_TURN_PED_TO_FACE_ENTITY` (`0x044E_C280`, `tid = 0x05`) so GTA 6's
+                    // `TASK_TURN_PED_TO_FACE_ENTITY` (`0x044E_C280`, `tid = 0x05`) so the game's
                     // idle ambient AI never wanders him away while negotiating!
                     let facing = unsafe {
                         is_script_task_active_locked(c_ped, TASK_ID_TURN_TO_FACE_ENTITY)
@@ -3004,7 +3004,7 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
                 }
             }
             SolicitPhase::FollowToCar => {
-                // Poll real GTA 6 `GET_SCRIPT_TASK_STATUS(..., 0x30)` (`0x044F_5070`) for both peds.
+                // Poll real the Xbox title `GET_SCRIPT_TASK_STATUS(..., 0x30)` (`0x044F_5070`) for both peds.
                 let client_enter_st = unsafe {
                     get_script_task_status_locked(c_ped, TASK_ID_ENTER_VEHICLE)
                 };
@@ -3020,7 +3020,7 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
 
                 // Give a natural 1.8s beat after the deal closes (standing facing Lucia so he
                 // doesn't wander off); then walk calmly (`speed = 1.0`) back to his driver seat
-                // (`seat = -1`) using GTA 6 Taxi's exact driver re-entry flag `0x1000`
+                // (`seat = -1`) using the Xbox title Taxi's exact driver re-entry flag `0x1000`
                 // (`d2601e252151e04b` `0x3d4954`). Keep vehicle fully unlocked (`CARLOCK_UNLOCKED = 1`)
                 // while he walks back so `CanPedEnterVehicle` never blocks him in neighborhood zones.
                 let elapsed = now_ms.saturating_sub(st.client_entered_phase_ms);
@@ -3102,7 +3102,7 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
                 }
 
                 // If Lucia pressed `[Y / E] Get In Passenger Seat`, board front passenger seat (`seat = 0`)
-                // via GTA 6's real `TASK_ENTER_VEHICLE` (`0x0580_3700`, `tid = 0x30`, `flags = 0x41`).
+                // via the game's real `TASK_ENTER_VEHICLE` (`0x0580_3700`, `tid = 0x30`, `flags = 0x41`).
                 if st.pending_player_board_car {
                     st.pending_player_board_car = false;
                     if let Some(player) = player_opt {

@@ -1,4 +1,4 @@
-//! Verified GTA 6 (Xbox Series X build 1.0.2.1) RVAs, memory access helpers,
+//! Verified the Xbox title (Xbox Series X build 1.0.2.1) RVAs, memory access helpers,
 //! ped pool iteration, skeleton lookups, and 4-character identification (Mandy/Vicky/Lucia/Jason).
 
 #![allow(dead_code)]
@@ -147,7 +147,7 @@ pub const RVA_WORLD_PROBE_SUBMIT: usize = 0x0141_ABE0;
 pub const WORLD_PROBE_FLAGS_MAP: u64 = 0x0004;
 pub const WORLD_PROBE_TYPE_FLAGS: u64 = 0x0040_0000;
 
-/// Verified GTA 6 `CUIAppManager` & native `generic_dynamic_list` (`0x2848_F83F`) UIApp RVAs (1.0.2.1).
+/// Verified the Xbox title `CUIAppManager` & native `generic_dynamic_list` (`0x2848_F83F`) UIApp RVAs (1.0.2.1).
 pub const RVA_UIAPP_MGR_PTR: usize = 0x0999_ABD8;
 pub const RVA_UIAPP_IS_ACTIVE: usize = 0x0006_E5D0;
 pub const RVA_LAUNCH_UIAPP_BY_HASH_WITH_ENTRY: usize = 0x01DB_5050;
@@ -447,7 +447,7 @@ pub fn ped_model_key64(ped: usize) -> Option<u64> {
     unsafe { rd::<u64>(mi + MI_KEY64_OFF) }.filter(|&k| k != 0)
 }
 
-/// Classifies any live `CPed*` using GTA 6's exact verified `CPedModelInfo` checks
+/// Classifies any live `CPed*` using the game's exact verified `CPedModelInfo` checks
 /// (`0x1433AB076..0x1433AB0A2` & `0x144EAD9F0`):
 /// - `[mi + 0x264]` (`species`): `0` or `0xF6A7_0676` = human, anything else = animal/non-human.
 /// - `[mi + 0x294]` bit 2 (`0x04`): `0` = Female (`0x6D15_5A1B`), `1` = Male (`0x1C2B_2213`).
@@ -581,7 +581,7 @@ pub fn has_line_of_sight(start: Vec3, end: Vec3) -> bool {
     }
 }
 
-/// Checks whether a GTA 6 native `UIApp` (`app_hash`) is currently active (`0x14006E5D0`).
+/// Checks whether a the Xbox title native `UIApp` (`app_hash`) is currently active (`0x14006E5D0`).
 pub fn is_uiapp_active(app_hash: u32) -> bool {
     let b = base();
     if b == 0 {
@@ -625,7 +625,7 @@ pub fn find_uiapp_ptr(app_hash: u32) -> Option<usize> {
     None
 }
 
-/// Launches a native GTA 6 `UIApp` via `UIAPPS::LAUNCH_UIAPP_BY_HASH_WITH_ENTRY` (`0x141DB5050`).
+/// Launches a native in-game `UIApp` via `UIAPPS::LAUNCH_UIAPP_BY_HASH_WITH_ENTRY` (`0x141DB5050`).
 pub fn launch_uiapp(app_hash: u32, entry_hash: u32) -> u32 {
     let b = base();
     if b == 0 {
@@ -669,7 +669,7 @@ pub fn close_all_uiapps_except(exempt_hash: u32, immediate: bool, force: bool) -
     true
 }
 
-/// Closes a native GTA 6 `UIApp` cleanly: first tries `REQUEST_UIAPP_TRANSITION_BY_HASH(app_hash, back)`,
+/// Closes a native in-game `UIApp` cleanly: first tries `REQUEST_UIAPP_TRANSITION_BY_HASH(app_hash, back)`,
 /// and falls back to `UIAppMgr::CloseAllAppsExcept(mgr, 0, immediate=1, force=1)` if transition fails.
 pub fn close_uiapp(app_hash: u32) -> bool {
     const TRANS_BACK: u32 = 0x3741_8674;
@@ -679,7 +679,7 @@ pub fn close_uiapp(app_hash: u32) -> bool {
     close_all_uiapps_except(0, true, true)
 }
 
-/// Plays a native GTA 6 frontend UI sound (`0x1443DD870`).
+/// Plays a native in-game frontend UI sound (`0x1443DD870`).
 pub fn play_sound_frontend(sound_hash: u32, soundset: &'static std::ffi::CStr) {
     let b = base();
     if b == 0 {
@@ -932,7 +932,7 @@ pub fn identify_ped(ped: usize) -> Option<CharacterSlot> {
     None
 }
 
-/// Walks the verified GTA 6 ped pool (`0x14ABB6918`) and calls `f(ped, handle, pos, model_key, gender, story_slot)`
+/// Walks the verified the Xbox title ped pool (`0x14ABB6918`) and calls `f(ped, handle, pos, model_key, gender, story_slot)`
 /// for every live humanoid `CPed` (player, story NPCs, strippers, and ambient street/beach NPCs).
 pub fn for_each_live_human_ped<F: FnMut(usize, u32, Vec3, u64, PedGender, Option<CharacterSlot>)>(mut f: F) {
     let b = base();
@@ -979,7 +979,7 @@ pub fn for_each_live_human_ped<F: FnMut(usize, u32, Vec3, u64, PedGender, Option
     }
 }
 
-/// Walks the verified GTA 6 ped pool (`0x14ABB6918`) and calls `f(ped, pos, slot)` for every live
+/// Walks the verified the Xbox title ped pool (`0x14ABB6918`) and calls `f(ped, pos, slot)` for every live
 /// Mandy, Vicky, Lucia, or Jason ped (including the player).
 pub fn for_each_tracked_ped<F: FnMut(usize, Vec3, CharacterSlot)>(mut f: F) {
     for_each_live_human_ped(|ped, _, pos, _, _, slot| {
@@ -989,7 +989,7 @@ pub fn for_each_tracked_ped<F: FnMut(usize, Vec3, CharacterSlot)>(mut f: F) {
     });
 }
 
-/// Posts a native GTA 6 Type 1 on-screen feed toast (`0x14225C6F0`, exact VISF-verified ABI).
+/// Posts a native in-game Type 1 on-screen feed toast (`0x14225C6F0`, exact VISF-verified ABI).
 /// MUST be called from a game script thread (`hook_scr_update_all`).
 pub unsafe fn post_feed_toast(title: &str, body: &str, duration_secs: f32) -> bool {
     let b = base();

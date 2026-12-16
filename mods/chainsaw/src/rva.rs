@@ -1,4 +1,4 @@
-//! Disassembly-verified GTA 6 (`game_scarlett_master.exe` 1.0.2.1) RVAs and safe engine wrappers
+//! Disassembly-verified the Xbox title (`game_scarlett_master.exe` 1.0.2.1) RVAs and safe engine wrappers
 //! for the Native Chainsaw Weapon plugin DLL (`chainsaw.dll`).
 
 #![allow(dead_code)]
@@ -16,7 +16,7 @@ static PROLOGUES_OK: AtomicBool = AtomicBool::new(false);
 // Chainsaw Prop & Weapon Constants (Verified from RPF9 / game_scarlett_master.exe)
 // ============================================================================
 
-/// Real GTA 6 chainsaw prop: `levels.rpf/ed4f9b6204cf1190.rpf/cbdefcae0147919b.zft` (`prop_am_chainsaw_01a`).
+/// Real the Xbox title chainsaw prop: `levels.rpf/ed4f9b6204cf1190.rpf/cbdefcae0147919b.zft` (`prop_am_chainsaw_01a`).
 pub const CHAINSAW_PROP_MM64: u64 = 0xCBDE_FCAE_0147_919B;
 pub const CHAINSAW_PROP_JOAAT: u32 = 0x3344_7BDE;
 
@@ -44,10 +44,10 @@ pub const WHEEL_TAG_LONGARM: u32 = 0x92D6_2A42;
 pub const WEAPON_SHOTGUN_DOUBLE: u32 = 0x7771_0C3E;
 pub const WEAPON_SHOTGUN_PUMPACTION: u32 = 0x2469_0BAA;
 
-/// Exact GTA 6 `ResolvePedBoundId` (`0x0016_A100`) head bone tag verified inside `EXPLODE_PED_HEAD` (`0x144BE8618`).
+/// Exact the Xbox title `ResolvePedBoundId` (`0x0016_A100`) head bone tag verified inside `EXPLODE_PED_HEAD` (`0x144BE8618`).
 pub const GORE_BONE_HEAD: u32 = 0x8133_DE19;
 
-/// Verified GTA 6 lowercase JOAAT `InputType` hashes (`.rdata 0x619010C`).
+/// Verified the Xbox title lowercase JOAAT `InputType` hashes (`.rdata 0x619010C`).
 pub const INPUT_ATTACK: u32 = 0x07CE_1E61; // RT / LMB
 pub const INPUT_ATTACK2: u32 = 0x0283_C582; // Secondary attack / throw
 pub const INPUT_AIM: u32 = 0xF84F_A74F; // LT / RMB
@@ -326,7 +326,7 @@ pub const RVA_SET_PAD_SHAKE: usize = 0x04BD_F010;
 pub const ENTRY_SET_PAD_SHAKE: &[u8] =
     &[0x56, 0x57, 0x48, 0x83, 0xEC, 0x28, 0x41, 0x81, 0xF8, 0x00];
 
-/// GTA 6 `ioPad::ApplyEffects` (`0x140C16250`) and its `.rdata` vtable slot (`0x1465F1CF0`,
+/// the Xbox title `ioPad::ApplyEffects` (`0x140C16250`) and its `.rdata` vtable slot (`0x1465F1CF0`,
 /// patched by Vodka/Larp's PlayStation adaptive-trigger hook). `+0x48` / `+0x4C` hold L2 / R2
 /// after deadzone (`f32` in `0.0..=1.0`).
 pub const RVA_PAD_APPLY: usize = 0x00C1_6250;
@@ -384,7 +384,7 @@ pub const RVA_GAME_DMG_CLOCK: usize = 0x0ABB_EF40;
 /// `sm_GameClock.frameCount` (`0x14ABBEF44`, verified in `GET_FRAME_COUNT` `0x143E85700`).
 pub const RVA_GAME_FRAME_COUNT: usize = 0x0ABB_EF44;
 
-// Exact GTA 6 `CDismembermentMgr` physical limb & head severing engine (1.0.2.1):
+// Exact the Xbox title `CDismembermentMgr` physical limb & head severing engine (1.0.2.1):
 // Verified at `0x144C93E10..0x144C94579`, `0x1433A8B20..0x1433A9C30`, `0x141BFC6F0`, `0x141B77B50`!
 pub const RVA_DISMEMBERMENT_MGR: usize = 0x0AB5_6D88;
 pub const RVA_DISMEMBER_REQ_CTOR: usize = 0x01BF_C6F0;
@@ -397,7 +397,7 @@ pub const RVA_DISMEMBERMENT_EXECUTE: usize = 0x033A_8E00;
 pub const ENTRY_DISMEMBERMENT_EXECUTE: &[u8] =
     &[0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57];
 
-// Exact GTA 6 `CDismembermentMgr` limb bit indices verified from `0x1433A8B20` & `0x143BB65EF`:
+// Exact the Xbox title `CDismembermentMgr` limb bit indices verified from `0x1433A8B20` & `0x143BB65EF`:
 pub const LIMB_BIT_HEAD: u32 = 0; // BND_HEAD (full decapitation / head explosion)
 pub const LIMB_BIT_L_HAND: u32 = 3; // BND_L_HAND
 pub const LIMB_BIT_L_FOREARM: u32 = 4; // BND_L_FOREARM
@@ -813,7 +813,7 @@ pub fn is_live_cobject(ent: usize) -> bool {
 }
 
 /// Sets a live `CObject`'s full orthonormal 3D basis `(col0, col1, col2)` and world position `pos`
-/// via GTA 6's `CEntity::SetMatrix` (`0x0011_D0A0`) so the renderer and spatial bounds track it smoothly.
+/// via the game's `CEntity::SetMatrix` (`0x0011_D0A0`) so the renderer and spatial bounds track it smoothly.
 pub fn set_cobject_matrix(ent: usize, col0: Vec3, col1: Vec3, col2: Vec3, pos: Vec3) -> bool {
     if !prologues_verified() || !is_live_cobject(ent) || !pos.is_finite() {
         return false;
@@ -1211,7 +1211,7 @@ pub fn find_weapon_spec(spec_hash: u32) -> Option<usize> {
     if is_valid_ptr(spec) { Some(spec) } else { None }
 }
 
-/// Permanent static `WheelTags` arrays matching GTA 6's `DoesWeaponItemMatchWheelTags` (`0x01A1_B4E0`):
+/// Permanent static `WheelTags` arrays matching the game's `DoesWeaponItemMatchWheelTags` (`0x01A1_B4E0`):
 /// - Knife/Melee wedge (`['MELEE', 'KNIFE']` — identical to `WEAPON_MELEE_KNIFE`, satisfies both ANY & ALL filters!)
 /// - Longarm wedge (`['LONGARM']`)
 static KNIFE_MELEE_WHEEL_TAGS: [u32; 2] = [WHEEL_TAG_MELEE, WHEEL_TAG_KNIFE];
@@ -1387,7 +1387,7 @@ pub fn find_weapon_item_in_inv(
     if is_valid_ptr(item) { Some(item) } else { None }
 }
 
-/// Checks GTA 6's exact Weapon Wheel `InvFilterBit01` (`0x04FA_9440`) predicate on `item`.
+/// Checks the game's exact Weapon Wheel `InvFilterBit01` (`0x04FA_9440`) predicate on `item`.
 pub fn inv_filter_bit01(item: usize, inv: usize) -> bool {
     if !prologues_verified() || !is_valid_ptr(item) || !is_valid_ptr(inv) {
         return false;
@@ -1600,7 +1600,7 @@ pub fn disable_control_action(pad_idx: i32, control_hash: u32, disable_related: 
     f(pad_idx, control_hash, u8::from(disable_related));
 }
 
-/// Calls GTA 6's `DISABLE_RELATED_CONTROLS(pad_idx, control_hash)` (`0x04BE_D5A0`), blocking EVERY
+/// Calls the game's `DISABLE_RELATED_CONTROLS(pad_idx, control_hash)` (`0x04BE_D5A0`), blocking EVERY
 /// action bound to the same physical trigger/button (e.g., all RT/LMB melee + combat actions at once).
 pub fn disable_related_controls(pad_idx: i32, control_hash: u32) {
     if !prologues_verified() {
@@ -1613,7 +1613,7 @@ pub fn disable_related_controls(pad_idx: i32, control_hash: u32) {
 }
 
 /// Disables `control_hash` (and optionally all related controls sharing the same physical trigger/button)
-/// directly on GTA 6's `CControl` map (`0x14198C900` inside `Lock(map+8)` / `Unlock(map+8)`),
+/// directly on the Xbox title's `CControl` map (`0x14198C900` inside `Lock(map+8)` / `Unlock(map+8)`),
 /// bypassing `classic_mode.free_combat`'s script-level input-disable hooks cleanly while leaving
 /// Classic Mode 100% untouched for every other weapon!
 pub fn disable_control_direct(pad_idx: i32, control_hash: u32, disable_related: bool) {
@@ -1659,7 +1659,7 @@ pub fn disable_control_direct(pad_idx: i32, control_hash: u32, disable_related: 
     unlock_fn(lock_ptr);
 }
 
-/// Calls GTA 6's `DISABLE_PLAYER_FIRING(player_id, toggle)` (`0x0451_2980`), setting bit 6 (`0x40`)
+/// Calls the game's `DISABLE_PLAYER_FIRING(player_id, toggle)` (`0x0451_2980`), setting bit 6 (`0x40`)
 /// on `CPlayerInfo + 0x100A` so the held Knife/melee weapon CANNOT swing or stab!
 pub fn disable_player_firing(player_id: i32, toggle: bool) {
     if !prologues_verified() {
@@ -1671,7 +1671,7 @@ pub fn disable_player_firing(player_id: i32, toggle: bool) {
     f(player_id, u8::from(toggle));
 }
 
-/// Reads the real analog `[0.0, 1.0]` value of a control EVEN WHILE DISABLED by calling GTA 6's
+/// Reads the real analog `[0.0, 1.0]` value of a control EVEN WHILE DISABLED by calling the game's
 /// `CControl`/`ioValue` chain (`0x140A33560`) with bit 3 (`0x08` = `IO_READ_DISABLED`, verified at
 /// `0x144DB86AB: andl $0x8, %eax`) set! Works natively on BOTH Xbox controller AND KB/M.
 pub fn get_disabled_control_normal(pad_idx: i32, control_hash: u32) -> f32 {
@@ -1740,7 +1740,7 @@ pub fn set_pad_shake(pad_idx: i32, duration_ms: i32, intensity: i32) {
     f(pad_idx, duration_ms.clamp(10, 500), intensity.clamp(0, 255));
 }
 
-/// Calls GTA 6's real `APPLY_DAMAGE_TO_PED` (`0x04BE_15B0`) with exact verified argument order:
+/// Calls the game's real `APPLY_DAMAGE_TO_PED` (`0x04BE_15B0`) with exact verified argument order:
 /// - `arg2 (r8d)` = `bone_hash` (e.g., `SKEL_Spine3`, `SKEL_L_Forearm`, `GORE_BONE_HEAD`, or `u32::MAX` for generic)
 /// - `arg3 (r9)`  = aligned `attacker_ref16` (local player ped!)
 /// - `arg5`       = `weapon_hash` (must be positive `i32` like `WEAPON_SHOTGUN_DOUBLE` `0x7771_0C3E` or `WEAPON_MELEE_MACHETE` `0x2895_0C71`!)
@@ -1771,7 +1771,7 @@ pub fn apply_damage_to_ped(
     );
 }
 
-/// Calls GTA 6's native `EXPLODE_PED_HEAD(ped, weapon_hash)` (`0x04BE_85F0`), triggering real
+/// Calls the game's native `EXPLODE_PED_HEAD(ped, weapon_hash)` (`0x04BE_85F0`), triggering real
 /// `vfx_gore_meshes` decapitation, arterial blood spray, and floor blood pool.
 pub fn explode_ped_head(victim: usize, weapon_hash: u32) {
     if !prologues_verified() || !is_valid_ptr(victim) {
@@ -1783,11 +1783,11 @@ pub fn explode_ped_head(victim: usize, weapon_hash: u32) {
     f(victim, weapon_hash);
 }
 
-/// Exact generalized replica of GTA 6's `EXPLODE_PED_HEAD` (`0x144BE85F0`) targeting ANY `SKEL_*`
+/// Exact generalized replica of the game's `EXPLODE_PED_HEAD` (`0x144BE85F0`) targeting ANY `SKEL_*`
 /// limb or head bone (`SKEL_L_Forearm`, `SKEL_R_Forearm`, `SKEL_L_UpperArm`, `SKEL_R_UpperArm`,
 /// `SKEL_L_Calf`, `SKEL_R_Calf`, `SKEL_L_Hand`, `SKEL_R_Hand`, or `GORE_BONE_HEAD`).
 /// Feeds `damage` (default `1000.0`) + `WEAPON_SHOTGUN_DOUBLE` directly into `CPedDamageCalculator`
-/// (`0x01F9_DE60` -> `0x026C_F470` -> `0x01CA_4000` -> `0x01F9_ED70`) so GTA 6's native
+/// (`0x01F9_DE60` -> `0x026C_F470` -> `0x01CA_4000` -> `0x01F9_ED70`) so the game's native
 /// `CDismemberment` engine severs the limb with real `vfx_gore_meshes` stumps, blood jets, and pools!
 pub fn dismember_ped_bone(victim: usize, bone_hash: u32, weapon_hash: u32, damage: f32) {
     if !prologues_verified() || !is_valid_ptr(victim) || bone_hash == 0 {
@@ -1877,7 +1877,7 @@ pub fn dismember_ped_bone(victim: usize, bone_hash: u32, weapon_hash: u32, damag
     }
 }
 
-/// Computes GTA 6's exact `fwPool` handle for a live `CPed*`, matching `0x1433A8E50..0x1433A8E8C`:
+/// Computes the game's exact `fwPool` handle for a live `CPed*`, matching `0x1433A8E50..0x1433A8E8C`:
 /// `(idx & 0x1FFFF) | (flags[idx] & 0x07FE_0000)`.
 pub fn ped_pool_handle(ped: usize) -> Option<u32> {
     if !is_valid_ptr(ped) {
@@ -1919,7 +1919,7 @@ pub fn ped_pool_handle(ped: usize) -> Option<u32> {
     Some(((idx as u32) & 0x1_FFFF) | (fl & 0x07FE_0000))
 }
 
-/// Directly invokes GTA 6's native `CDismembermentMgr::ExecuteDismemberment` (`0x033A_8E00`)
+/// Directly invokes the game's native `CDismembermentMgr::ExecuteDismemberment` (`0x033A_8E00`)
 /// bypassing weapon-type filters (`req[+0x6E] = 1` force flag verified at `0x1433A8EDD`),
 /// physically severing every bit in `limb_bits` (`LIMB_BIT_HEAD`, `LIMB_BIT_*_UPPERARM`,
 /// `LIMB_BIT_*_FOREARM`, `LIMB_BIT_*_THIGH`, `LIMB_BIT_*_CALF`, etc.) with real
@@ -2004,7 +2004,7 @@ pub fn has_named_ptfx_asset_loaded(asset_hash: u32) -> bool {
     f(asset_hash) != 0
 }
 
-/// Spawns a real GTA 6 non-looped PTFX effect at exact world coordinates (`0x03C2_1790` + `0x03C2_30B0`).
+/// Spawns a real the Xbox title non-looped PTFX effect at exact world coordinates (`0x03C2_1790` + `0x03C2_30B0`).
 /// Both `pos` and `rot` are 16-byte aligned as required by `vmovaps` at `0x143C230B8`/`0x143C230ED`.
 pub fn spawn_ptfx_at_coord(asset_hash: u32, effect_hash: u32, pos: Vec3, rot: Vec3, scale: f32) -> bool {
     if !prologues_verified() || asset_hash == 0 || effect_hash == 0 || !pos.is_finite() || !has_current_script_handler() {

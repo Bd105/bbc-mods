@@ -3,7 +3,7 @@ name = "mandy-areola-patcher"
 version = "0.1.0"
 edition = "2024"
 license = "GPL-3.0-or-later"
-description = "Pure-Rust procedural Mandy skin/areola texture patcher for GTA 6 (zero game assets redistributed)"
+description = "Pure-Rust procedural Mandy skin/areola texture patcher for an Xbox title (zero game assets redistributed)"
 
 [lib]
 name = "mandy_areola_patcher"

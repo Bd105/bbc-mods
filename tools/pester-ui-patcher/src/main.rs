@@ -1,17 +1,17 @@
 //! Standalone 1-click Pester & Fappages UI Art Patcher (`Pester-UI-Patcher.exe`).
 //!
 //! Double-click (GUI mode):
-//!   - Auto-detects the GTA 6 folder from a sibling `game-dir.txt` (LARP) or `launcher-config.json`
-//!     (VODKA) if present, otherwise opens a native Windows folder picker for your `GTA 6` folder.
+//!   - Auto-detects the the Xbox title folder from a sibling `game-dir.txt` (LARP) or `launcher-config.json`
+//!     (VODKA) if present, otherwise opens a native Windows folder picker for your `the Xbox title` folder.
 //!   - If stock: backs up `data\ttdb\ui\ttdb_ui.ttpf.bbc-orig` and patches ONLY the 22 unused UI
 //!     slots (20 Pester portraits + custom Pester Tinder-flame & Fappages "FP" app icons).
 //!   - If already patched: offers 1-click Restore to stock.
 //!
 //! CLI mode:
-//!   Pester-UI-Patcher.exe --status <gta6-folder-or-ttpf>
-//!   Pester-UI-Patcher.exe --patch <gta6-folder-or-ttpf>
-//!   Pester-UI-Patcher.exe --restore <gta6-folder-or-ttpf>
-//!   Pester-UI-Patcher.exe --patch-copy <src-gta6-folder-or-ttpf> <dst-ttpf>
+//!   Pester-UI-Patcher.exe --status <the Xbox title-folder-or-ttpf>
+//!   Pester-UI-Patcher.exe --patch <the Xbox title-folder-or-ttpf>
+//!   Pester-UI-Patcher.exe --restore <the Xbox title-folder-or-ttpf>
+//!   Pester-UI-Patcher.exe --patch-copy <src-the Xbox title-folder-or-ttpf> <dst-ttpf>
 
 use std::path::{Path, PathBuf};
 use std::time::Instant;
@@ -172,7 +172,7 @@ fn run_gui() -> i32 {
             let ans = rfd::MessageDialog::new()
                 .set_title("VISF — Pester & Fappages UI Art Patcher")
                 .set_description(&format!(
-                    "Detected GTA 6 folder:\n{}\n\nUse this folder? (Click No to pick a different folder.)",
+                    "Detected the Xbox title folder:\n{}\n\nUse this folder? (Click No to pick a different folder.)",
                     p.display()
                 ))
                 .set_buttons(rfd::MessageButtons::YesNoCancel)
@@ -180,7 +180,7 @@ fn run_gui() -> i32 {
             match ans {
                 rfd::MessageDialogResult::Yes => p,
                 rfd::MessageDialogResult::No => match rfd::FileDialog::new()
-                    .set_title("Select your GTA 6 game folder (containing data\\ttdb\\ui\\ttdb_ui.ttpf)")
+                    .set_title("Select your the Xbox title game folder (containing data\\ttdb\\ui\\ttdb_ui.ttpf)")
                     .pick_folder()
                 {
                     Some(d) => d,
@@ -190,7 +190,7 @@ fn run_gui() -> i32 {
             }
         }
         None => match rfd::FileDialog::new()
-            .set_title("Select your GTA 6 game folder (containing data\\ttdb\\ui\\ttdb_ui.ttpf)")
+            .set_title("Select your the Xbox title game folder (containing data\\ttdb\\ui\\ttdb_ui.ttpf)")
             .pick_folder()
         {
             Some(d) => d,
@@ -204,7 +204,7 @@ fn run_gui() -> i32 {
             let ok = rfd::MessageDialog::new()
                 .set_title("Apply Pester & Fappages UI Art Patch?")
                 .set_description(&format!(
-                    "Found GTA 6 UI archive:\n{}\n\nThis will:\n• Back up your original file to ttdb_ui.ttpf.bbc-orig\n• Patch ONLY 22 unused slots with 20 AI Pester dating profile portraits + custom Pester (flame) and Fappages (\"FP\") phone app icons\n• Leave all stock GTA 6 UI, missions, and HUD textures untouched\n\nMake sure GTA 6 is closed. Continue?",
+                    "Found the Xbox title UI archive:\n{}\n\nThis will:\n• Back up your original file to ttdb_ui.ttpf.bbc-orig\n• Patch ONLY 22 unused slots with 20 AI Pester dating profile portraits + custom Pester (flame) and Fappages (\"FP\") phone app icons\n• Leave all stock game UI, missions, and HUD textures untouched\n\nMake sure the Xbox title is closed. Continue?",
                     info.ttpf_path.display()
                 ))
                 .set_buttons(rfd::MessageButtons::YesNo)
@@ -219,7 +219,7 @@ fn run_gui() -> i32 {
                     rfd::MessageDialog::new()
                         .set_title("Pester & Fappages UI Art Patch Complete")
                         .set_description(&format!(
-                            "Successfully patched {} slots in {:.1}s!\n\nFile: {}\nOriginal backup saved as ttdb_ui.ttpf.bbc-orig.\n\nLaunch GTA 6 normally — Pester portraits and custom Pester & Fappages app icons will now appear on Jason's phone.",
+                            "Successfully patched {} slots in {:.1}s!\n\nFile: {}\nOriginal backup saved as ttdb_ui.ttpf.bbc-orig.\n\nLaunch the Xbox title normally — Pester portraits and custom Pester & Fappages app icons will now appear on Jason's phone.",
                             rep.slots_patched,
                             t0.elapsed().as_secs_f64(),
                             info.ttpf_path.display(),
@@ -286,7 +286,7 @@ fn run_gui() -> i32 {
                 .set_level(rfd::MessageLevel::Error)
                 .set_title("Cannot Patch Folder")
                 .set_description(&format!(
-                    "{}\n\nPlease pick your GTA 6 game folder (the folder containing data\\ttdb\\ui\\ttdb_ui.ttpf).",
+                    "{}\n\nPlease pick your the Xbox title game folder (the folder containing data\\ttdb\\ui\\ttdb_ui.ttpf).",
                     info.detail
                 ))
                 .set_buttons(rfd::MessageButtons::Ok)

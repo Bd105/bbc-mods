@@ -1,6 +1,6 @@
-//! Native GTA 6 3D ped vocalization / sexual moan & breathing scheduler.
+//! native in-game 3D ped vocalization / sexual moan & breathing scheduler.
 //!
-//! Uses GTA 6's real `audSpeechAudioEntity` playback pipeline verified in `game_scarlett_master.exe` (1.0.2.1):
+//! Uses the game's real `audSpeechAudioEntity` playback pipeline verified in `game_scarlett_master.exe` (1.0.2.1):
 //! - `audSpeechInitParams::ctor` (`0x1407D1E30`, max touched offset `+0x1CC`, 16-byte aligned)
 //! - `audSpeechInitParams::SetSpeechParams` (`0x142A9E610`, `SPEECH_PARAMS_FORCE = 0xF85DD899`)
 //! - `PlayPedSpeech(CPed*, &params, &out_handle) -> i32` (`0x141799F00` -> `0x140A60AF0` -> `0x140E80F90`)
@@ -51,7 +51,7 @@ pub const fn partial_joaat(s: &str) -> u32 {
     h
 }
 
-/// Verified native GTA 6 speech/VOFX partial context hashes (`atPartialStringHash(lower)`).
+/// Verified native in-game speech/VOFX partial context hashes (`atPartialStringHash(lower)`).
 pub const CTX_MOAN_INTIMATE: u32 = partial_joaat("moan_intimate"); // 0x273A_9A3C (final 0x07FB_CDF1)
 pub const CTX_KISS: u32 = partial_joaat("kiss"); // 0xB792_0F83 (final 0x7C11_0FCA)
 pub const CTX_LAUGH_INTIMATE: u32 = partial_joaat("laugh_intimate"); // 0xBFAF_2EE6 (final 0x3EC0_0302)
@@ -759,7 +759,7 @@ unsafe fn poll_vofx_bank_status(b: usize, pinned_ok: &[bool; 4], bank_status: &m
     (lucia_ready, jason_ready, all_ready)
 }
 
-/// Releases all 4 pinned VOFX wave slots (`0x14068AE90`) cleanly back to GTA 6 when the scene stops.
+/// Releases all 4 pinned VOFX wave slots (`0x14068AE90`) cleanly back to the Xbox title when the scene stops.
 unsafe fn release_vofx_banks_on_main_thread(b: usize, pinned_ok: &mut [bool; 4], bank_status: &mut [i32; 4]) {
     unsafe {
         let release_bank: unsafe extern "win64" fn(*mut BankSlotRef) =
@@ -880,7 +880,7 @@ pub fn tick_on_main_thread(now_ms: u64) {
         return;
     }
 
-    // Reserve & stream 2 Lucia + 2 Jason VOFX banks into GTA 6's wave slots on the first main-thread tick.
+    // Reserve & stream 2 Lucia + 2 Jason VOFX banks into the game's wave slots on the first main-thread tick.
     if !s.banks_pinned {
         let mut pinned_ok = s.pinned_ok;
         let mut bank_status = s.bank_status;

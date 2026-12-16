@@ -1,4 +1,4 @@
-//! Pure-Rust procedural Mandy skin/areola texture patcher for GTA 6 (`data/ttdb/peds/ttdb_peds_1_3.ttpf`).
+//! Pure-Rust procedural Mandy skin/areola texture patcher for an Xbox title (`data/ttdb/peds/ttdb_peds_1_3.ttpf`).
 //!
 //! - Contains ZERO Rockstar game assets, textures, or binary diffs.
 //! - Procedurally blends warm rosy-tan areolas in linear light onto Mandy's bodyuppers diffuse
@@ -24,7 +24,7 @@ use sha2::{Digest, Sha256};
 pub const REL_TTPF: &str = "data\\ttdb\\peds\\ttdb_peds_1_3.ttpf";
 pub const BACKUP_SUFFIX: &str = ".bbc-orig";
 
-/// Expected stock RDS5 chunk count for GTA 6 1.0.2.1 `ttdb_peds_1_3.ttpf`.
+/// Expected stock RDS5 chunk count for an Xbox title 1.0.2.1 `ttdb_peds_1_3.ttpf`.
 const EXPECTED_N_CHUNKS: usize = 21_986;
 const CHUNK_MIP2: usize = 3403;
 const CHUNK_MIP1: usize = 3404;
@@ -46,7 +46,7 @@ const W4: [i32; 16] = [0, 4, 9, 13, 17, 21, 26, 30, 34, 38, 43, 47, 51, 55, 60, 
 pub enum PatchState {
     /// Target `ttdb_peds_1_3.ttpf` does not exist at this game path.
     NotFound,
-    /// Unmodified stock GTA 6 texture — ready to patch.
+    /// Unmodified stock game texture — ready to patch.
     Stock,
     /// Mandy areola patch is active.
     Patched,
@@ -73,7 +73,7 @@ pub struct PatchReport {
     pub mip0_sha256: String,
 }
 
-/// Resolves `ttdb_peds_1_3.ttpf` from either a GTA 6 root directory or a direct file path.
+/// Resolves `ttdb_peds_1_3.ttpf` from either a the Xbox title root directory or a direct file path.
 pub fn resolve_ttpf(game_or_file: &Path) -> PathBuf {
     if game_or_file.is_file() {
         return game_or_file.to_path_buf();
@@ -272,7 +272,7 @@ pub fn inspect(game_or_file: &Path) -> Inspection {
             ttpf_path,
             backup_exists,
             mip0_sha256: Some(hash),
-            detail: "Stock GTA 6 texture detected — ready to apply Mandy areola patch.".into(),
+            detail: "stock game texture detected — ready to apply Mandy areola patch.".into(),
         }
     } else if hash.eq_ignore_ascii_case(PATCHED_MIP0_SHA256)
         || hash.eq_ignore_ascii_case(LEGACY_PY_PATCHED_MIP0_SHA256)
@@ -1166,7 +1166,7 @@ pub fn apply_patch_in_place(
     let _ = fs::remove_file(&swap_old);
     rename_with_retry(&ttpf, &swap_old).map_err(|e| {
         let _ = fs::remove_file(&out_tmp);
-        format!("Could not swap out original file (is GTA 6 running?): {e}")
+        format!("Could not swap out original file (is the Xbox title running?): {e}")
     })?;
     if let Err(e) = rename_with_retry(&out_tmp, &ttpf) {
         let _ = rename_with_retry(&swap_old, &ttpf);
@@ -1199,7 +1199,7 @@ pub fn restore_original(
     let _ = fs::remove_file(&swap_old);
     if ttpf.is_file() {
         rename_with_retry(&ttpf, &swap_old)
-            .map_err(|e| format!("Could not move patched file aside (is GTA 6 running?): {e}"))?;
+            .map_err(|e| format!("Could not move patched file aside (is the Xbox title running?): {e}"))?;
     }
     if let Err(e) = rename_with_retry(&backup, &ttpf) {
         if swap_old.is_file() {

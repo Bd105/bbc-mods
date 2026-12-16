@@ -1,4 +1,4 @@
-//! **Fappages** — 100% Native GTA 6 Backpages Parody Smartphone App for VISF.
+//! **Fappages** — 100% native in-game Backpages Parody Smartphone App for VISF.
 //!
 //! Zero savegame mutation, zero external textures, zero fake UI overlays:
 //! - Injects a native `"Fappages"` app tile onto Jason's smartphone home screen
@@ -6,7 +6,7 @@
 //!   custom `"FP"` icon `0x13F9_A5AA_F101_67D0` packed into unused `APP_ICON_GROUP_MESSENGER`
 //!   slot in `ttdb_ui.ttpf`) via the proven
 //!   `fwuiUIItemCreatorConversion::OnFullRefresh` (`0x14100C570`) + `CreateAndInsertUIItem` (`0x141998390`) hook.
-//! - Uses GTA 6's native `app_news` (`to_app_news = 0xC2B1_577A`) — zero splash screen and zero hardcoded
+//! - Uses the game's native `app_news` (`to_app_news = 0xC2B1_577A`) — zero splash screen and zero hardcoded
 //!   news logos — as an authentic classic mobile Backpage (`m.backpage.com`) classifieds feed:
 //!   - Row 0 (`BreakingNews` -> `hero_article_card_list_item`): `"SPONSORED • TOP AD • FAPPAGES VICE CITY"`
 //!     hero listing with full portrait, headline, club/rate subtitle.
@@ -42,7 +42,7 @@ use crate::undress::{
 };
 
 // =================================================================================================
-// Verified GTA 6 Club Exterior Pickup Coordinates (`common.rpf/7a4b597030b89851`)
+// Verified the Xbox title Club Exterior Pickup Coordinates (`common.rpf/7a4b597030b89851`)
 // =================================================================================================
 
 /// The Jack of Hearts (Crosstown, Vice City) — `LOCATION_JACKOFHEARTS_NAME`.
@@ -55,7 +55,7 @@ pub const CLUB_NINE1NINE_POS: Vec3 = Vec3::new(-669.54, 472.70, 4.91);
 pub const CLUB_SHORE_CLUB_POS: Vec3 = Vec3::new(-386.07, 1044.62, 3.30);
 
 // =================================================================================================
-// Verified Native TiledTextureId Hashes (`GTA 6\data\ttdb\ui\ttdb_ui.ttpf`, MurmurHash3_x64 ns=2)
+// Verified Native TiledTextureId Hashes (`the Xbox title\data\ttdb\ui\ttdb_ui.ttpf`, MurmurHash3_x64 ns=2)
 // =================================================================================================
 
 const TEX_APP_ICON_FAPPAGES: u64 = 0x13F9_A5AA_F101_67D0; // 128x128 custom Vice City "FP" + heart icon (unused `APP_ICON_GROUP_MESSENGER` slot)
@@ -95,7 +95,7 @@ const STAGE_SKIN_VICKI: u32 = 0xCE4D_EE0E;
 
 pub const AD_COUNT: usize = 10;
 
-/// One verified Fappages Backpage classified ad backed by a real GTA 6 `fr1` stripper ped.
+/// One verified Fappages Backpage classified ad backed by a real the Xbox title `fr1` stripper ped.
 #[derive(Clone, Copy)]
 pub struct FappagesAd {
     pub display_name: &'static str,
@@ -354,7 +354,7 @@ pub const FAPPAGES_ADS: [FappagesAd; AD_COUNT] = [
 ];
 
 // =================================================================================================
-// Lucia's 10-Man Fappages Men's Edition Roster (Real GTA 6 `mr1` Male Strippers & Club VIPs)
+// Lucia's 10-Man Fappages Men's Edition Roster (Real the Xbox title `mr1` Male Strippers & Club VIPs)
 // =================================================================================================
 
 // Verified stock 128×128 male `CONTACT_*` portraits in `ttdb_ui.ttpf` (`mm3_64` seed=0):
@@ -1444,7 +1444,7 @@ pub fn has_prompt_work() -> bool {
     wants_book_prompt() || FAPPAGES_PROMPT_SHOWN.load(Ordering::Acquire)
 }
 
-/// Runs safely on GTA 6's script thread under `RVA_NATIVES_LOCK` (`undress.rs::hook_unlock`) to
+/// Runs safely on the Xbox title's script thread under `RVA_NATIVES_LOCK` (`undress.rs::hook_unlock`) to
 /// show/hide the native `"Text <Name> to Book ($...)"` `CUiPrompt` (`INPUT_CELLPHONE_SELECT`) on `app_news_article`.
 pub fn pump_prompt_script_thread_locked() {
     if let Some(lbl) = active_ad_book_prompt_label() {
@@ -1545,7 +1545,7 @@ fn close_fappages_state() {
 }
 
 // =================================================================================================
-// DataModel & `rage::fwuiDynamicList` Registration (Runs Once on GTA 6 UI Thread)
+// DataModel & `rage::fwuiDynamicList` Registration (Runs Once on the Xbox title UI Thread)
 // =================================================================================================
 
 fn get_ui_datamodel_mgr(b: usize) -> Option<usize> {
@@ -1883,7 +1883,7 @@ fn notify_datamodel_property(path: &[u32]) {
     }
 }
 
-/// Triggers GTA 6's native `UIDataModelMgr` refresh of `UiHomeScreenApp._showAppName` and
+/// Triggers the game's native `UIDataModelMgr` refresh of `UiHomeScreenApp._showAppName` and
 /// `UiHomeScreenApp._appHomeScreenFocusedAppLabel` so `GRD_AppName` / `TXT_AppName` immediately
 /// re-sync via `hook_ui_datamodel_push_prop` (`0x14100AE30`).
 #[inline]
@@ -2015,7 +2015,7 @@ fn is_fappages_news_prop(prop_hash: u32) -> bool {
 
 /// Called from `phone.rs::hook_ui_datamodel_path_canonicalize`.
 /// While Fappages is open (`VIEW_STATE != Closed`), redirects `UiNewsApp.<prop>` to
-/// `[FappagesRoot, _news, <prop>]` so link & unlink stay 100% symmetric and GTA 6's real News app
+/// `[FappagesRoot, _news, <prop>]` so link & unlink stay 100% symmetric and the game's real News app
 /// remains completely untouched whenever Fappages is closed.
 pub unsafe fn maybe_redirect_news_path(path_ptr: usize) -> bool {
     if !is_open() || !should_expose_fappages() || !is_valid_ptr(path_ptr) {
@@ -2102,7 +2102,7 @@ enum FeedAction {
 }
 
 /// Pure classifier for `app_news_main` (`FappagesView::Feed`) events (unit-tested offline).
-/// Checks `EXIT` **before** `EV_TYPE_ITEM_SELECTED` because GTA 6's `uiScreenHotkeyBehavior` emits
+/// Checks `EXIT` **before** `EV_TYPE_ITEM_SELECTED` because the game's `uiScreenHotkeyBehavior` emits
 /// `event_hash == EV_TYPE_ITEM_SELECTED (0xB841_988C)` with `hash_param == EXIT (0x728E_4B44)` on Back!
 fn classify_feed_event(event_hash: u32, hash_param: u32, focused_idx: usize) -> FeedAction {
     if event_hash == EV_TYPE_ITEM_FOCUSED {
@@ -2377,7 +2377,7 @@ mod tests {
     #[test]
     fn feed_exit_never_reopens_focused_ad_when_hotkey_sends_item_selected() {
         assert_eq!(FAPPAGES_APP_ID, joaat_ci("DATING"));
-        // GTA 6's Back hotkey sends `EV_TYPE_ITEM_SELECTED` with `hash_param == EXIT`: MUST exit, NEVER open!
+        // the game's Back hotkey sends `EV_TYPE_ITEM_SELECTED` with `hash_param == EXIT`: MUST exit, NEVER open!
         assert_eq!(classify_feed_event(EV_TYPE_ITEM_SELECTED, EV_EXIT_CI, 8), FeedAction::ExitFeed);
         assert_eq!(classify_feed_event(EV_TYPE_ITEM_SELECTED, EV_EXIT_CS, 8), FeedAction::ExitFeed);
         assert_eq!(classify_feed_event(0x4A86_5EDE, EV_EXIT_CI, 3), FeedAction::ExitFeed);

@@ -1,7 +1,7 @@
-//! Native GTA 6 Body Shape Expression (`0x833288fb`) + Rig (`0x2deefadd`) + `0x31266ed5`
+//! native in-game Body Shape Expression (`0x833288fb`) + Rig (`0x2deefadd`) + `0x31266ed5`
 //! Normal/Cavity Map Engine.
 //!
-//! Verified on GTA 6 Xbox Series X build 1.0.2.1:
+//! Verified on the Xbox title Xbox Series X build 1.0.2.1:
 //! - `RVA_APPLY_BODYSHAPE = 0x0118_2D30`: post-hooked so custom morphs persist across every spawn,
 //!   outfit/wardrobe/undress change, cutscene rebuild, and VISF scene.
 //! - `RVA_SET_EXPR_FLOAT  = 0x04F8_2240`: `(expr_comp + 0xA8, (0x833288fb << 32) | expr_hash, f32, 2)`.
@@ -26,7 +26,7 @@ use crate::state;
 
 const NS_BODY_EXPR: u64 = 0x8332_88FB;
 
-// Native GTA 6 `0x31266ed5` bodytype tags verified from Lucia (`packs.rpf@0x11ccb2000`, `0x492eee75`/`0x07d27af3`) & Jason.
+// native in-game `0x31266ed5` bodytype tags verified from Lucia (`packs.rpf@0x11ccb2000`, `0x492eee75`/`0x07d27af3`) & Jason.
 const TAG_SMOOTH: u32 = 0x0EDC_2FE7;
 const TAG_ATHLETIC: u32 = 0xAD22_B2C5;
 const TAG_MAX_MUSCLE: u32 = 0xB81F_A1E0;
@@ -188,7 +188,7 @@ fn lookup_ent_component(ent_tbl: usize, comp_idx_byte: u8) -> Option<usize> {
     None
 }
 
-/// Applies all 36 native GTA 6 `GC*` body shape expression + rig channels from `preset` onto any
+/// Applies all 36 native in-game `GC*` body shape expression + rig channels from `preset` onto any
 /// humanoid `ped` (player, story NPC, stripper, or ambient street/beach NPC).
 pub fn apply_morphs_to_ped_by_gender(ped: usize, is_male: bool, preset: &BodyPreset) -> (bool, bool) {
     let b = base();
@@ -288,9 +288,9 @@ pub fn apply_morphs_to_ped(ped: usize, slot: CharacterSlot, preset: &BodyPreset)
     apply_morphs_to_ped_by_gender(ped, slot.is_male(), preset)
 }
 
-/// Restores a ped back to its true native GTA 6 vanilla body shape:
+/// Restores a ped back to its true native in-game vanilla body shape:
 /// - For Lucia / Mandy / Vicky / Jason: applies their verified Look 0 stock shape (`BodyPreset::vanilla_character`).
-/// - For arbitrary world / ambient NPCs: calls GTA 6's stock expression+rig writer `0x141183650(ped_cloth_comp)`
+/// - For arbitrary world / ambient NPCs: calls the game's stock expression+rig writer `0x141183650(ped_cloth_comp)`
 ///   directly (verified pure expression/rig write with zero drawable rebuild or recursion) so the engine
 ///   cleanly re-applies that NPC's exact original spawned vanilla shape!
 pub fn restore_vanilla_bodyshape(ped: usize, is_male: bool, story_slot: Option<CharacterSlot>) -> bool {
@@ -326,7 +326,7 @@ pub fn restore_vanilla_bodyshape(ped: usize, is_male: bool, story_slot: Option<C
     e_ok || r_ok
 }
 
-/// Post-hook on `0x141182D30(ped_cloth_comp, apply_shapes)`: lets GTA 6 apply the character's
+/// Post-hook on `0x141182D30(ped_cloth_comp, apply_shapes)`: lets the Xbox title apply the character's
 /// stock baseline shape first, then overlays any active Body Studio or OBody preset (story or ambient NPC).
 unsafe extern "system" fn hook_apply_bodyshape(ped_cloth_comp: usize, apply_shapes: u32) {
     type Orig = unsafe extern "system" fn(usize, u32);

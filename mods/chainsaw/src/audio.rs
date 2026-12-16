@@ -1,9 +1,9 @@
-//! Authentic GTA Vice City Chainsaw sample-based 48 kHz audio engine (`winmm` double-buffered PCM).
+//! Authentic classic retro Chainsaw sample-based 48 kHz audio engine (`winmm` double-buffered PCM).
 //!
-//! Uses real isolated GTA Vice City chainsaw recordings (`start.wav`, `idle.wav`, `rev.wav`):
+//! Uses real isolated classic retro chainsaw recordings (`start.wav`, `idle.wav`, `rev.wav`):
 //! - Loads optional user overrides from `<game_root>\mods\chainsaw_sfx\{start,idle,rev}.wav`
 //!   and falls back seamlessly to the embedded 48 kHz mono 16-bit PCM assets built into the DLL.
-//! - Plays the iconic GTA Vice City ignition rev-bark (`start.wav`) on equip and crossfades
+//! - Plays the iconic classic retro ignition rev-bark (`start.wav`) on equip and crossfades
 //!   smoothly into the chunky 2-stroke `idle.wav` loop.
 //! - Dynamically crossfades and pitch-modulates `idle.wav` <-> `rev.wav` with analog `RT`/`LMB`
 //!   throttle pressure for a seamless spool-up and spool-down.
@@ -258,7 +258,7 @@ impl SampleEngine {
         let idle_clip = load_clip("idle.wav", EMBED_IDLE_WAV);
         let rev_clip = load_clip("rev.wav", EMBED_REV_WAV);
         tracing::info!(
-            "chainsaw[audio]: authentic GTA Vice City clips ready (start={} idle={} rev={})",
+            "chainsaw[audio]: authentic classic retro clips ready (start={} idle={} rev={})",
             start_clip.samples.len(),
             idle_clip.samples.len(),
             rev_clip.samples.len()
@@ -447,7 +447,7 @@ fn audio_thread_main() {
         tracing::warn!("chainsaw[audio]: waveOutOpen failed rc={rc}; audio disabled cleanly");
         return;
     }
-    tracing::info!("chainsaw[audio]: 48kHz GTA Vice City sample engine started");
+    tracing::info!("chainsaw[audio]: 48kHz classic retro sample engine started");
 
     let mut bufs: Vec<Box<[i16; FRAMES_PER_BUF * 2]>> = (0..NUM_BUFS)
         .map(|_| Box::new([0i16; FRAMES_PER_BUF * 2]))

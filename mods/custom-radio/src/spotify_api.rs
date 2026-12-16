@@ -1,10 +1,10 @@
-﻿//! Premium Spotify Web API client with OAuth 2.0 PKCE (zero client secret needed!).
+//! Premium Spotify Web API client with OAuth 2.0 PKCE (zero client secret needed!).
 //!
 //! Capabilities:
 //! - Loopback OAuth PKCE browser login (`http://127.0.0.1:<port>/callback`) persisted in `spotify-auth.json`.
 //! - Automatic silent access-token refresh via `refresh_token`.
 //! - Starts specific playlists, albums, or artist contexts (`PUT /v1/me/player/play`) on the player's active
-//!   Spotify Connect / Desktop device 窶・turning any Spotify playlist into its own GTA 6 Radio Station!
+//!   Spotify Connect / Desktop device 窶・turning any Spotify playlist into its own the Xbox title Radio Station!
 //! - Reads currently playing track/artist/duration/progress, skips next/prev, pauses, and adjusts volume.
 //! - Automatically detects HTTP 403 (`PREMIUM_REQUIRED`) and signals the coordinator to fall back cleanly to
 //!   Local Spotify Desktop SMTC mode for non-Premium accounts.

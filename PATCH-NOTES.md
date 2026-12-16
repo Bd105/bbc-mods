@@ -2,10 +2,10 @@
 
 ### VI CBBE v1.3.2 (`mods/vi_body.dll` — Native Body Sweat & Glossy Body Oil)
 - **Native Body Sweat (`0–100%`, Live Per-Frame — Zero Reload):**
-  - Hooked `UpdatePedShaderInstance` (`0x050B_59F0`) + `MarkInstanceBufDirty` (`0x050B_6BD0`) to drive GTA 6's native per-ped sweat shader parameter (`3b316b01 + 0x6C`), activating `MS_PedTransformPreSkinD` vertex-masked sweat and `PS_DeferredPedTexturedNC` Mode 9 anatomical sweat zones & glistening clearcoat sheen without soaking clothes.
+  - Hooked `UpdatePedShaderInstance` (`0x050B_59F0`) + `MarkInstanceBufDirty` (`0x050B_6BD0`) to drive the game's native per-ped sweat shader parameter (`3b316b01 + 0x6C`), activating `MS_PedTransformPreSkinD` vertex-masked sweat and `PS_DeferredPedTexturedNC` Mode 9 anatomical sweat zones & glistening clearcoat sheen without soaking clothes.
   - Updates immediately as you slide `0–100%` and automatically restores natural gameplay sweat & drying at `0%`.
 - **Native Body Oil (`0–100%`, Skin-Only Glossy Film):**
-  - Injects GTA 6's native Skin Overlay Mode 7 roughness presets (`0x9E0C_FF2E` Upper, `0x8542_9D5C` Lower, and `0x33C3_BE42` Head/Neck at `55%` strength for a seamless neck transition) and hooks `PackMode7Overlays` (`0x00AD_1D90`) to apply retail mirror-gloss roughness (`0x37A5_9AD2_8D73_8CAD`, mean `0.028`) uniformly across skin only (never clothes, hair, or skin albedo) with zero waist or neck seams.
+  - Injects the game's native Skin Overlay Mode 7 roughness presets (`0x9E0C_FF2E` Upper, `0x8542_9D5C` Lower, and `0x33C3_BE42` Head/Neck at `55%` strength for a seamless neck transition) and hooks `PackMode7Overlays` (`0x00AD_1D90`) to apply retail mirror-gloss roughness (`0x37A5_9AD2_8D73_8CAD`, mean `0.028`) uniformly across skin only (never clothes, hair, or skin albedo) with zero waist or neck seams.
 - **Full Native UI & Preset Persistence (Lucia, Mandy, Vicky & Jason):**
   - Added **`Body Sweat`** and **`Body Oil`** sliders (`0–100%`, KB+M & controller) to Safehouse Wardrobe → **`BODY STUDIO`** (`53` female rows) and Pause Menu → **`Mod Settings → Body: Skin & Hair`**, persisted in presets and stackable cleanly together.
 
@@ -35,9 +35,9 @@
 
 ### VI CBBE v1.3.0 (WIP) (`mods/vi_body.dll` — Calf Bone, Native Skin Details & 3D Body Hair + VI OBody)
 - **Native Skin Overlays (WIP — Wardrobe `BODY STUDIO` & Pause Menu → `Mod Settings` → `Body: Skin & Hair`):**
-  - **Cellulite (`0–100%`):** native GTA 6 lower-body tangent-normal dimpling (`0xA4C3_F474`).
+  - **Cellulite (`0–100%`):** native in-game lower-body tangent-normal dimpling (`0xA4C3_F474`).
   - **Stretchmarks (`0–100%` + Area):** native pure-normal stretchmarks (`Hips & Thighs`, `Hips & Butt`, `Full Body`).
-  - **Tanlines & Sunburn (`0–100%` + 5 Styles):** `Bikini`, `Halter Bikini`, `Tank & Shorts`, `Crop & Bikini`, and `Sunburn Bikini`, dynamically calibrated at runtime against each character's real `CSkinTone` and GTA 6's `skinalbedolut` 3D LUT so tanlines render warm golden-bronze across Mandy, Vicky, Lucia, and Jason without altering native Mode 5 nipples/areolae.
+  - **Tanlines & Sunburn (`0–100%` + 5 Styles):** `Bikini`, `Halter Bikini`, `Tank & Shorts`, `Crop & Bikini`, and `Sunburn Bikini`, dynamically calibrated at runtime against each character's real `CSkinTone` and the game's `skinalbedolut` 3D LUT so tanlines render warm golden-bronze across Mandy, Vicky, Lucia, and Jason without altering native Mode 5 nipples/areolae.
 - **Native 3D Strand Body Hair (WIP):**
   - **Pubic Hair** (`Default`, `Shaved`, `Light`, `Natural`, `Full Bush`) and **Armpit Hair** (`Default`, `Shaved`, `Stubble`, `Light`, `Regular`, `Thick`) with **22 native hair colors**, live `ResolveStrandHair` overrides, and `lod_presets` thickness scaling.
 - **Calf Hyper Bone & Lower-Body Fixes:**
@@ -88,8 +88,8 @@
 
 ### Car Trunk Wardrobe v1.0.0 (`mods/car_wardrobe.dll`) — **NEW Native Car Trunk Wardrobe**
 - **Native 3D Floating Trunk Button Prompt:**
-  - Stand behind your **Personal Vehicle** OR the **last vehicle you drove** (while stationary) to see GTA 6's native 3D floating **`Wardrobe`** prompt (`INPUT_CONTEXT_X` on `CWorldPromptManager`), positioned right alongside your vehicle's native trunk prompts and working seamlessly on **Keyboard/Mouse, Xbox, and DualSense**.
-- **Opens GTA 6's Real Safehouse Wardrobe Natively:**
+  - Stand behind your **Personal Vehicle** OR the **last vehicle you drove** (while stationary) to see the game's native 3D floating **`Wardrobe`** prompt (`INPUT_CONTEXT_X` on `CWorldPromptManager`), positioned right alongside your vehicle's native trunk prompts and working seamlessly on **Keyboard/Mouse, Xbox, and DualSense**.
+- **Opens the game's Real Safehouse Wardrobe Natively:**
   - Pressing the prompt launches Rockstar's actual Safehouse Wardrobe controller (`08d17348:0x167c57` `IWardrobe::Open` on `5b5eeffe`'s live `type=0x1bff` singleton) right at the back of your car for both **Jason** and **Lucia** (including Character-Swapped **Mandy** & **Vicki**).
   - Full native Safehouse Wardrobe UI, camera, color swatches, savegame persistence, **VI CBBE `BODY STUDIO`** (live 3D sliders & presets + **`OUTFITS → Naked`**), and the **`Mandy and Vicki`** tab all work out of the box.
 - **Instant Opening via Native Background Pre-Warming:**
@@ -111,7 +111,7 @@
   - Walk up to real stripper poles (including Lucia's Crosstown apartment pole `nm16_apt1b_lounge_pole_tidy` and strip-club poles) for native `CUiPrompt` controls (**`[Y / E]`** Dance on Pole / Next Move, **`[X / G]`** Strip Top → Strip Naked → Restore Outfit, **`[B]`** Stop Dancing) with VI CBBE & jiggle physics.
 - **Street Twerk & Paid Client Pickups (EXTREME WIP):**
   - Press **`T`** (Keyboard) or **`LB + D-Pad Down`** (Controller — *note: if also using VI OBody on controller, rebind OBody's combo under Pause Menu → Mod Settings → OBody: NPC Switcher*) outdoors near a street to twerk and attract a passing male driver (or spawn a persistent client if traffic is empty).
-  - The client pulls over, exits, walks up for GTA 6's native rate negotiation modal (**`$200`** Keep Outfit / **`$350`** Nude / Wave Off), walks back to his driver seat, waits for you to board passenger via **`[Y / E]`** (*Get In Passenger Seat* — zero carjacking via native Taxi/RydeMe passenger flags), and drives you to a secluded spot (or pull over anytime via **`[X / G]`** *Tell Client to Park Here*).
+  - The client pulls over, exits, walks up for an Xbox title's native rate negotiation modal (**`$200`** Keep Outfit / **`$350`** Nude / Wave Off), walks back to his driver seat, waits for you to board passenger via **`[Y / E]`** (*Get In Passenger Seat* — zero carjacking via native Taxi/RydeMe passenger flags), and drives you to a secluded spot (or pull over anytime via **`[X / G]`** *Tell Client to Park Here*).
 - **Secluded-Spot Car & Street Paid Sessions + Real Cash Payout (EXTREME WIP):**
   - Once parked at the secluded spot, start inside the car (**`[X / G]`** *Front Seat with Client*, **`[B]`** *Backseat / Truck Bed with Client*) **OR** walk out of the car so the client exits and follows you on foot (`CPedGroup`) for paid **Car Hood / Car Trunk / Truck Bed / Car Side**, **Wall**, or open **Street** scenes (**`[Y / E]`**).
   - Completing any secluded-spot scene credits real persisted cash (**`+$200` / `+$350`** via `CInventory::AddItemAutoResolve` + native HUD cash refresh), restores outfits, and sends the client back to his car to drive away.
@@ -127,7 +127,7 @@
 
 ### VI CBBE v1.2.0 (`mods/vi_body.dll` — VI OBody Native Real-Time NPC Body Switcher & World Auto-Distribution)
 - **VI OBody Native Floating NPC Preset Switcher (`O` on Keyboard / `LB + D-Pad Down` on Controller):**
-  - Stare directly at any female NPC in free-roam (street NPCs, club/Fappages NPCs, story characters — or yourself when playing as Lucia, Mandy, or Vicki) and press **`O`** or **`LB + D-Pad Down`** to open GTA 6's native translucent floating scrollable CBBE preset window (`generic_dynamic_list`) while keeping the NPC live in 3D right in front of you.
+  - Stare directly at any female NPC in free-roam (street NPCs, club/Fappages NPCs, story characters — or yourself when playing as Lucia, Mandy, or Vicki) and press **`O`** or **`LB + D-Pad Down`** to open the game's native translucent floating scrollable CBBE preset window (`generic_dynamic_list`) while keeping the NPC live in 3D right in front of you.
   - Scrolling previews every installed CBBE preset live in real time (`EV_ITEM_FOCUSED`) with native Keyboard, Mouse, Xbox, and DualSense controls; **`A` / `Enter` / Click** commits and closes cleanly, **`B` / `Esc`** cancels and restores her exact original vanilla/pre-preview body shape.
   - Includes **Hold Targeted NPC Still**, `Random Installed CBBE Preset`, `Save Preset For This NPC Model` (persisted in `mods/body_studio/obody.json`), `Switch Target`, and `Vanilla Stock (Reset)`.
 - **Optional World Auto-Distribution & Pause Menu → `Mod Settings` → `OBody: NPC Switcher`:**
@@ -155,7 +155,7 @@
 
 ### Universal Loader (`xinput1_4.dll`) & Mod Settings v0.2.2 (`bbc_mods.dll` — LarpCity v1.4 Compatibility, Fixes #32)
 - **Fixed Mods Being Skipped on LarpCity `v1.4-rc.1` (`detected legacy compiled-in mods already active on text lookup`):**
-  - LarpCity `v1.4-rc.1` added a native **"Settings PC"** pause-menu row that detours GTA 6's UI text lookup (`0x0375_D280`), which previously tripped the legacy compiled-in `larp.exe` guard in `xinput1_4.dll` and `bbc_mods.dll` self-bootstrap.
+  - LarpCity `v1.4-rc.1` added a native **"Settings PC"** pause-menu row that detours the game's UI text lookup (`0x0375_D280`), which previously tripped the legacy compiled-in `larp.exe` guard in `xinput1_4.dll` and `bbc_mods.dll` self-bootstrap.
   - Switched the legacy compiled-in guard to BBC-exclusive `RVA_BBC_SETTINGS_TABS` (`0x023A_5590`), added verified external `E9 -> FF 25` relay chaining in `bbc_mods.dll`'s detour pool (`larp_loader::detour`), and updated `pause_entries::install` to chain cleanly ahead of LarpCity `v1.4+`'s text-lookup detour so **Settings**, **Mod Settings**, and **Settings PC** all coexist cleanly alongside all drop-in plugins (`vi_body.dll`, `chainsaw.dll`, `custom_radio.dll`).
 
 ### BBC Mod Manager v0.3.31
@@ -167,7 +167,7 @@
 
 ### VI CBBE — Body Studio & Naked Wardrobe v1.1.0 (`mods/vi_body.dll` — Jason WIP)
 - **Native Jason Safehouse Wardrobe `BODY STUDIO` & `OUTFITS → Naked` (WIP):**
-  - Injects natively into **both** GTA 6 Safehouse Wardrobe catalog roots: Jason (`0x5843_69CB`) and Lucia / Mandy / Vicki (`0xD1F7_F979`).
+  - Injects natively into **both** the Xbox title Safehouse Wardrobe catalog roots: Jason (`0x5843_69CB`) and Lucia / Mandy / Vicki (`0xD1F7_F979`).
   - Jason's `BODY STUDIO` tab provides **34 male-only rows** (musculature + male anatomy: penis length/girth/head & scrotum size, skin normal tier, uncapped limits, and in-menu Save/Create/Delete Preset).
   - Native `OUTFITS → Naked` works cleanly on Jason as well as Lucia, Mandy, and Vicki, including equipping Naked and tabbing straight back to `BODY STUDIO` to sculpt live at 60 FPS.
 - **Strict Male / Female Preset & Slider Isolation:**
@@ -200,7 +200,7 @@
 
 ### VISF — VI Sex Framework (WIP) v0.1.10 (`bbc_mods.dll` — Fixes [VISF#9](https://github.com/fxceless/VISF/issues/9))
 - **Fixed Ambient / Nudist-Beach Scenario NPCs Despawning Mid-Scene:**
-  - Detoured GTA 6's `CanPedBeDeleted` (`0x1450C1070`) and `CEntity::QueueDestroy` (`0x1409EA7E0`) to protect active non-player VISF scene and choice-modal partners from `CPedPopulation` / scenario-point recycling without leaking mission-entity slots (protection clears automatically on scene exit/unlock).
+  - Detoured the game's `CanPedBeDeleted` (`0x1450C1070`) and `CEntity::QueueDestroy` (`0x1409EA7E0`) to protect active non-player VISF scene and choice-modal partners from `CPedPopulation` / scenario-point recycling without leaking mission-entity slots (protection clears automatically on scene exit/unlock).
   - Preserved native `SLOT_FEMALE_GENITALS` on already-nude ambient beach women instead of stacking a duplicate genital piece on top.
 
 ### BBC Mod Manager v0.3.28
@@ -261,8 +261,8 @@
   - Backwards-compatible `oral_role` (`none` / `female_to_male` / `male_to_female` / `mutual_69`) driving live male head/jaw/tongue tracking toward `FR1_VAGINA_IN_PELVIS` during cunnilingus, facesitting, and 69.
   - Bundled 5 new calibrated female-oriented packs (prioritized first when playing as Lucia, also usable by Jason): `lucia_pleasure_bed` (14), `lucia_femdom_riding` (12), `lucia_furniture_pleasure` (8), `lucia_table_pleasure` (6), and `lucia_wall_pleasure` (6).
 - **NEW — All 15 Safehouses, Multi-Floor Interior Arrival & True Native Companion AI:**
-  - Mode B safehouse walk-up across all **15 verified GTA 6 safehouse zones** (including multi-floor apartments with live foyer/elevator door detection) plus `WorldProbe` floor-snapping on Mode A pickups.
-  - Upgraded companion AI to GTA 6's native **`REL_PLAYER_ALLY`** (`0xA448_EF1C`), **`PED_CONFIG_FLAG_PLAYER_ALLY_COMPANION`** (`222`), and **`SET_BLOCKING_OF_NON_TEMPORARY_EVENTS`** alongside `CPedGroup` so companions stay with you cleanly without fleeing or pulling out phones.
+  - Mode B safehouse walk-up across all **15 verified the Xbox title safehouse zones** (including multi-floor apartments with live foyer/elevator door detection) plus `WorldProbe` floor-snapping on Mode A pickups.
+  - Upgraded companion AI to the game's native **`REL_PLAYER_ALLY`** (`0xA448_EF1C`), **`PED_CONFIG_FLAG_PLAYER_ALLY_COMPANION`** (`222`), and **`SET_BLOCKING_OF_NON_TEMPORARY_EVENTS`** alongside `CPedGroup` so companions stay with you cleanly without fleeing or pulling out phones.
 
 ### BBC Mod Manager v0.3.24
 - Updated built-in catalog for **VISF v0.1.9-wip** (135 positions / 14 `.panim` packs including all 5 new Lucia packs, automatically installed into `mods\intimacy\packs\`).
@@ -277,7 +277,7 @@
   - Locked live row capture onto the primary `ItemSource` list, silenced pre-entry label updates so opening `BODY STUDIO` has zero spurious redraw burst, gated background catalog scans against accidental tab exits, and expanded XInput polling to controller slots `0..4` with horizontal-dominant Left Stick filtering.
 - **Native In-Menu Save / Create / Delete Preset Buttons:**
   - Added **`Save New Preset (<Character> Preset N)`** (Row 1) and **`Save Preset: <TargetName>`** (Row 2) right at the top of Wardrobe → `BODY STUDIO`, plus **`Delete Custom Preset`** (2-press confirm, custom presets only) at the bottom and **`Save as New Preset`** inside Pause Menu → `Mod Settings` → `Body Studio`.
-  - Newly created presets are saved immediately to `mods\body_studio\presets\`, added & selected in the live preset list, auto-assigned to the active character, and confirmed with both row label flash and a native GTA 6 feed toast.
+  - Newly created presets are saved immediately to `mods\body_studio\presets\`, added & selected in the live preset list, auto-assigned to the active character, and confirmed with both row label flash and a native in-game feed toast.
 
 ### Custom Radio Updates (Merged on `main`)
 - Native scripted conversation ducking during phone calls (Fixes #26), plus community PRs #19, #22, #23, #24, and #25 (Windows output device selection, remember volume, sequential/shuffle/repeat-one local playback modes, resume local track bookmarks, and Proton decoder improvements).
@@ -303,7 +303,7 @@
   - **Native `WARDROBE → BODY STUDIO` Tab:** Real-time 3D body morphing, preset cycling (`Left`/`Right` with instant in-place text & 3D updates), bone sculpting, sculpted skin normal tiers, and per-character auto-load for **Lucia**, **Mandy**, and **Vicky** (including world/VISF NPCs). Works seamlessly on keyboard, mouse, Xbox, and DualSense.
   - **Native `WARDROBE → OUTFITS → Naked` Option:** Appears directly under `Underwear` and `Nightwear` for Lucia, Mandy, and Vicki. Previews 100% nude on hover, strips all 42 clothing, underwear, footwear, headwear, and accessory/jewelry slots atomically while preserving character-matched nipples/areolas/genitals, and stays sticky when switching to `BODY STUDIO` or exiting the Wardrobe.
   - **7-Preset Female Starter Pack Included (`mods\body_studio\presets\`):** `CBBE Curvy Hourglass`, `Bombshell Voluptuous`, `Fit Fantasy Body v3 - Preset` (calibrated from Skyrim CBBE 3BBB), `Vicky Custom`, `Fit Athletic Six-Pack`, `Slim Petite`, and `Thick & Soft Curves` (all Jason presets removed).
-  - **NEW — `VI-Body-Preset-Installer.exe`:** Lightweight drag-and-drop Windows tool (included at your launcher root + launchable from BBC Mod Manager) to import any Skyrim **CBBE / 3BA / BHUNP / UNP / OBody** `.xml`, Nexus `.zip`, `.json`, or folder straight into GTA 6 — **strictly additive** (preserves all existing installed presets & assignments; live hot-reloads in-game within 200 ms).
+  - **NEW — `VI-Body-Preset-Installer.exe`:** Lightweight drag-and-drop Windows tool (included at your launcher root + launchable from BBC Mod Manager) to import any Skyrim **CBBE / 3BA / BHUNP / UNP / OBody** `.xml`, Nexus `.zip`, `.json`, or folder straight into the game — **strictly additive** (preserves all existing installed presets & assignments; live hot-reloads in-game within 200 ms).
 
 ### BBC Mod Manager v0.3.21
 - Added **VI CBBE — Body Studio & Naked Wardrobe (Women Only) v1.0.0** (`vi_body.dll`) to the built-in catalog with 1-click **Open Preset Installer** and **Open presets folder** buttons.
@@ -319,7 +319,7 @@
   - Supports KB+M single keys, 2-input combos (`Ctrl+E`, `Alt+WheelUp`), mouse buttons (`LMB`/`RMB`/`MMB`/`Mouse4`/`Mouse5`), scroll wheel (`WheelUp`/`WheelDown`), optional `kb_move_mod` hold-to-move/rotate, and arbitrary 2-button controller combos (`LB+Y`, `LT+X`, `L3+Y`, plus PlayStation aliases).
 - **NEW — Device-Aware Native `CUiPrompt` Keycap Icons & Flag 13 Coexistence:**
   - Reads your active `bindings.ini` (VODKA) / `controls.ini` (LARP) at runtime so crib prompts (**`Spend Time With <Name>`** / **`Send <Name> Home`**) render genuine native keycap icons (`(Ctrl) (E)`, `(Ctrl) (R)`, `(F)`, `(Space)`) with zero fake bracket text, automatically switching live between KB+M keycaps and controller icons as you switch devices.
-  - Uses GTA 6's native `FLAG_ALLOW_CONCURRENT_MODES` (bit 13) + `CUiPrompt+0xC7A` slot masks so simultaneous crib prompts sharing a modifier coexist cleanly while evicting vanilla conflicts.
+  - Uses the game's native `FLAG_ALLOW_CONCURRENT_MODES` (bit 13) + `CUiPrompt+0xC7A` slot masks so simultaneous crib prompts sharing a modifier coexist cleanly while evicting vanilla conflicts.
 - **NEW — In-Scene Gameplay Control Lock & Active-Device Crib Modifier Suppression:**
   - Hooks `CControlMgr::UpdateIdleCheck()` to cleanly suppress gameplay controls during active scenes (keeping Start/Esc pause reachable) and suppress only the active device's crib combo modifiers near a partner.
 
@@ -334,15 +334,15 @@
 
 ### NEW — Chainsaw Weapon (WIP) v0.1.0 (`chainsaw.dll`)
 - **Native Playable Gas Chainsaw on the Weapon Wheel:**
-  - Adds a standalone **Chainsaw** (`prop_am_chainsaw_01a`) into GTA 6's native **Weapon Wheel** (**Melee wedge** by default, coexisting right alongside your **Hunting Knife** without replacing it) with a custom **256×256 Weapon Wheel icon** and native **`"Chainsaw"`** text label.
+  - Adds a standalone **Chainsaw** (`prop_am_chainsaw_01a`) into the game's native **Weapon Wheel** (**Melee wedge** by default, coexisting right alongside your **Hunting Knife** without replacing it) with a custom **256×256 Weapon Wheel icon** and native **`"Chainsaw"`** text label.
   - Self-contained single plugin DLL (`mods\chainsaw.dll` on VODKA / `bin\mods\chainsaw.dll` on LARP) with embedded Vice City 2-stroke audio (**pull-start**, **idle**, **rev**) and custom icon — no extra files to extract (optional `.wav` overrides still supported in `mods\chainsaw_sfx\`).
 - **Two-Handed Stance, Pull-Start & Attacks (Controller & KB+M):**
   - **Pull-Start Crank:** Automatically cranks the starter cord when equipped.
   - **Hold `RT` / `LMB`:** Revs up and cuts with a stationary combo swing or continuous forward chainsaw thrust while moving.
   - **Hold `LT + RT` / `RMB + LMB`:** Wide horizontal chainsaw crowd sweep.
   - **Crouch & Cloth Compatibility:** Tracks crouching cleanly without oscillation, switches player shirt cloth (`CAnimDirectorComponentSecMo`) to pure GPU skinned mode while equipped so sleeves follow the two-handed IK arms instead of hanging down, and suppresses vanilla throw/melee prompts cleanly even with **Classic Mode → Free Combat** enabled.
-- **Native GTA 6 Gore, Dismemberment, VFX & Rumble:**
-  - Probes live victim limb/head bones against the spinning 52.3 cm guide bar, triggering native GTA 6 `APPLY_DAMAGE_TO_PED`, limb dismemberment (`CDismembermentMgr`), head decapitation, arterial blood sprays, metal vehicle sparks, 2-stroke exhaust puffs, and native controller rumble.
+- **native in-game Gore, Dismemberment, VFX & Rumble:**
+  - Probes live victim limb/head bones against the spinning 52.3 cm guide bar, triggering native in-game `APPLY_DAMAGE_TO_PED`, limb dismemberment (`CDismembermentMgr`), head decapitation, arterial blood sprays, metal vehicle sparks, 2-stroke exhaust puffs, and native controller rumble.
 - **Live Mod Settings (`Pause Menu → Mod Settings → Chainsaw`) & BBC Mod Manager:**
   - Toggle **Chainsaw Weapon**, **Auto-Grant to Weapon Wheel**, **Blood & Spark VFX**, **Controller Rumble**, **2-Stroke Engine Volume**, **Weapon Wheel Slot**, **Weapon Wheel Wedge** (Melee / Longarm), or **Equip Chainsaw Now** live in-game.
 - **Live-verified in-game** on **VODKA v0.7.0** (`75/75` engine RVAs verified, `4/4` core hooks + `2/2` cloth hooks + custom Weapon Wheel icon, clean Melee wedge coexistence with Hunting Knife, pull-start/idle/rev audio, two-handed cutting, and zero `RT Throw` conflicts with Classic Mode).
@@ -364,22 +364,22 @@
   - On foot, Play/Pause (in the phone Radio app or **RB + D-Pad Down**) toggles **Headphones (Play On Foot)** directly, and exiting a vehicle whose radio took over with a stock station (or off) restores the station that was playing on foot.
   - On world radio sets, custom now-playing info only shows on the active custom station and never overwrites stock stations.
 - **NEW — Native Help Text Notifications (`FeedsRoot.HelpFeed`):**
-  - Displays native GTA 6 help text boxes for Headphones on/off (with RB chord hints), volume changes after **RB + R3**, and new track titles/artists on foot and in vehicles — automatically waiting for the game's own help texts instead of overwriting them.
+  - Displays native in-game help text boxes for Headphones on/off (with RB chord hints), volume changes after **RB + R3**, and new track titles/artists on foot and in vehicles — automatically waiting for the game's own help texts instead of overwriting them.
   - Added 4 individual toggles (**Track / Volume Notifications On Foot / In Vehicles**, all on by default) in **Mod Settings**, `stations.ini`, and `Edit-Radio-Stations.cmd`.
 - **NEW — 12 In-Game Languages:**
-  - Automatically follows GTA 6's live language setting (`en`, `fr`, `de`, `it`, `es`, `es-mx`, `pt`, `ru`, `pl`, `ko`, `zh-hans`, `zh-hant`) across phone app name/prompts, Radio Wheel lines, and native help texts.
+  - Automatically follows the game's live language setting (`en`, `fr`, `de`, `it`, `es`, `es-mx`, `pt`, `ru`, `pl`, `ko`, `zh-hans`, `zh-hant`) across phone app name/prompts, Radio Wheel lines, and native help texts.
 - **Fixes:**
   - Fixed Radio Wheel text cache when stepping volume twice while the wheel was closed, and chained icon hooks (`FindTiledTexture` / `LoadTiledImage`) cleanly onto VISF's detours.
 
 ### Mod Settings v0.2.1 (`bbc_mods.dll` — PR #18 by @Elenedeath)
 - **Fixed Mod Settings Tab Names:** Each tab now displays its own mod's name (Undress, Classic Mode, First Person, VISF, Custom Radio) instead of repeating the stock first Settings tab name (`"DISPLAY"` / localized equivalent).
 - **Fixed Row Order:** Mod Settings rows now appear in exact registration order instead of reversed (last-registered first).
-- **Fixed Opening Stock Settings After Mod Settings:** Opening GTA 6's stock **Settings** right after **Mod Settings** now clears the reused Settings screen marker (`native_screen::request_stock`) so stock Settings shows its own content cleanly.
+- **Fixed Opening Stock Settings After Mod Settings:** Opening the game's stock **Settings** right after **Mod Settings** now clears the reused Settings screen marker (`native_screen::request_stock`) so stock Settings shows its own content cleanly.
 
 ### VISF — VI Sex Framework (WIP) v0.1.7 (`bbc_mods.dll` + 9 Bundled Packs / 89 Positions)
 - **NEW — Real Crib Furniture Interactions (`Use Bed / Couch / Chair / Table / Counter with <Name>`):**
-  - Scans GTA 6's live visible `CObjectPool` (`0x0ABB_E2E8`) and `CBuildingPool` (`0x0A9E_C938`) against a verified 506-model GTA 6 furniture catalog extracted from `levels.rpf` (`am_*` furniture libraries + `ky_interiors` safehouse MLOs, including Jason's Key Lento Safehouse and Mandy's house).
-  - Validates exact mattress, seat-cushion, tabletop, and concave kitchen-counter lip surfaces with native synchronous `WorldProbe` raycasts (`0x2084`) and shows context-specific native GTA 6 `CUiPrompt`s on `[Y / E]`, temporarily hiding base standing crib prompts while active.
+  - Scans the game's live visible `CObjectPool` (`0x0ABB_E2E8`) and `CBuildingPool` (`0x0A9E_C938`) against a verified 506-model the Xbox title furniture catalog extracted from `levels.rpf` (`am_*` furniture libraries + `ky_interiors` safehouse MLOs, including Jason's Key Lento Safehouse and Mandy's house).
+  - Validates exact mattress, seat-cushion, tabletop, and concave kitchen-counter lip surfaces with native synchronous `WorldProbe` raycasts (`0x2084`) and shows context-specific native in-game `CUiPrompt`s on `[Y / E]`, temporarily hiding base standing crib prompts while active.
 - **NEW — Public & Alley Walls Anywhere in Leonida (`Use Wall with <Name>`):**
   - Walk up to any real vertical wall anywhere in Leonida (alleys, building exteriors, interiors) with a following companion for **`[Y / E]` Use Wall with `<Name>`**, validated via a 5-ray vertical (knee/waist/chest) + lateral (`±0.35 m`) `WorldProbe` plane check + `0.85 m` front clearance check that rejects curbs, fences, railings, poles, and trees.
 - **NEW — Parked Car Sex & Open Pickup Truck Beds (`Use Front Seat / Backseat / Truck Bed / Car Hood / Car Trunk / Car Side with <Name>`):**
@@ -406,16 +406,16 @@
 - **Live-verified in-game** on **VODKA v0.7.0** (`call PropagateFrame` chained cleanly, `4/4 hooks placed`, Mod Settings tab present, view 4 / F4 first-person toggle working cleanly).
 
 ### VISF — VI Sex Framework (WIP) v0.1.6 (`bbc_mods.dll`)
-- **NEW — Pester (Native GTA 6 Dating App / Tinder Parody, `app_dating` / `UiDatingApp`):**
+- **NEW — Pester (native in-game Dating App / Tinder Parody, `app_dating` / `UiDatingApp`):**
   - Injects a native **`Pester`** app tile & home screen banner onto Jason's smartphone alongside **Fappages** (`app_news`) and **Mandy Bootycall** (`WhatUp!`), with full keyboard, mouse, and controller support and zero savegame mutation.
   - Curated roster of **20 Vice City women** (17 diverse Vice City Gym & Workout women + 3 Ocean Beach bikini women — *Valeria, Imani, Kira, Chloe, Brianna, Camila, Bailey, Kat, Andy, Priya, Mei, Elena, Nia, Sofia, Gabriela, Skylar, Tasha, Zoe, Monique, Aanya*) with custom photorealistic `512×1024` Vice City profile photos, bios, gym/beach occupations, and verified real Vice City pickup spots (*Ajax Gym, Venus Fitness, Zenith Gym, Dynamix Fitness, Ocean Beach*).
-  - **Native Swipe Deck & Match Flow:** Pressing **Dislike** keeps everyone in the deck and wraps smoothly back around (`(cur + 1) % 20`) so a misclick never loses anyone; pressing **Like** transitions natively into GTA 6's **"IT'S A MATCH!"** screen (`SCRN_App_Dating_Match`) displaying Jason's avatar (`CONTACT_JASON`) alongside her photo, with a native **`Message <Name> on WhatUp!`** `CUiPrompt`.
+  - **Native Swipe Deck & Match Flow:** Pressing **Dislike** keeps everyone in the deck and wraps smoothly back around (`(cur + 1) % 20`) so a misclick never loses anyone; pressing **Like** transitions natively into the game's **"IT'S A MATCH!"** screen (`SCRN_App_Dating_Match`) displaying Jason's avatar (`CONTACT_JASON`) alongside her photo, with a native **`Message <Name> on WhatUp!`** `CUiPrompt`.
   - **Free (`$0`) WhatUp! Meetup Handoff:** Dispatches her real 3D in-game ped (`model_key` + gym/beach `outfit_id`) to meet at her Vice City gym/beach or walk up to Jason's crib, complete with exact skin-tone-matched nipples, areolas, and whitelisted `FEM_GENITALS`.
 - **NEW — Custom Circular Phone App Icons (Pester & Fappages):**
   - Replaced stock placeholder icons with custom 128×128 glossy circular iFruit-style icons: a coral-orange to hot-pink **Tinder flame** for **Pester** and a Vice City neon-magenta/violet **`"FP"` + heart** badge for **Fappages** (used on both the home screen tile and inside Fappages listings/articles).
 - **NEW — 1-Click Pester & Fappages UI Art Patcher & Missing-Patch Warnings (BBC Mod Manager v0.3.17 + Standalone `Pester-UI-Patcher.exe`):**
-  - BBC Mod Manager automatically detects whether your GTA 6 `data\ttdb\ui\ttdb_ui.ttpf` has been patched yet — **never auto-applying without permission**, instead showing a clear clickable warning bar on both the **Mods** and **Install** tabs (plus a prompt when enabling VISF or clicking **Play** while unpatched). Clicking the warning jumps directly to **Mods → VISF → Pester & Fappages UI Art Patch**, or clicking **Apply Now** applies the patch directly from the warning message in ~0.4 seconds.
-  - Added 1-click **Apply Pester & Fappages UI Patch** and **Restore Original UI Archive** right inside **BBC Mod Manager → Mods → VISF** (auto-detects your GTA 6 folder from `launcher-config.json` on VODKA or `game-dir.txt` on LARP), plus standalone **`Pester-UI-Patcher.exe`**.
+  - BBC Mod Manager automatically detects whether your the Xbox title `data\ttdb\ui\ttdb_ui.ttpf` has been patched yet — **never auto-applying without permission**, instead showing a clear clickable warning bar on both the **Mods** and **Install** tabs (plus a prompt when enabling VISF or clicking **Play** while unpatched). Clicking the warning jumps directly to **Mods → VISF → Pester & Fappages UI Art Patch**, or clicking **Apply Now** applies the patch directly from the warning message in ~0.4 seconds.
+  - Added 1-click **Apply Pester & Fappages UI Patch** and **Restore Original UI Archive** right inside **BBC Mod Manager → Mods → VISF** (auto-detects your the Xbox title folder from `launcher-config.json` on VODKA or `game-dir.txt` on LARP), plus standalone **`Pester-UI-Patcher.exe`**.
   - Patches ONLY 22 unused dedicated-chunk slots in `data\ttdb\ui\ttdb_ui.ttpf` in ~0.4 seconds, automatically saves a `ttdb_ui.ttpf.bbc-orig` backup, verifies the patched output, and redistributes zero copyrighted Rockstar game files.
 - **Live-verified in-game** on **VODKA** (`36/36 hooks placed`, both custom phone home screen icons, all 20 Pester AI portraits, swipe deck + infinite Dislike loop, Match screen, free WhatUp! handoff, 3D ped arrival, and safehouse intimacy scene).
 
@@ -423,7 +423,7 @@
 - **One-time UI Art Patch required for custom Pester portraits & icons:** Without running **Apply Pester & Fappages UI Patch** (in BBC Mod Manager or `Pester-UI-Patcher.exe`), Pester and Fappages still function without crashing, but show stock unused icons and stock card-back placeholders.
 - **Free-roam Jason only:** Pester, Fappages, and Mandy Bootycall stay hidden during active missions and while playing as Lucia.
 - **Non-persistent match history:** Pester matches and swipe position reset on game restart / save reload by design (zero savegame mutation).
-- **Shared intimate audio & text-only WhatUp! replies:** Pester dates spawn their real 3D GTA 6 ped models/outfits with skin-tone-matched anatomy; in-scene audio uses VISF's shared native VOFX voice pool and WhatUp! meetups are text-only.
+- **Shared intimate audio & text-only WhatUp! replies:** Pester dates spawn their real 3D the Xbox title ped models/outfits with skin-tone-matched anatomy; in-scene audio uses VISF's shared native VOFX voice pool and WhatUp! meetups are text-only.
 - **One active companion at a time & WIP multi-mod notice:** Send your current partner home (or start a new chat) to switch companions; if you hit glitches alongside other mods, disable other mods while using VISF.
 
 ### Included Mods

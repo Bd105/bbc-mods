@@ -1,7 +1,7 @@
 //! Native Safehouse Wardrobe `OUTFITS → Naked` option (`vi_body.dll`).
 //!
 //! Injects a native `CatalogNode` (`TXT_OUTFIT_NAKED = 0xBEBE_60A0`, `"Naked"`) as a child of
-//! GTA 6's `NODE_OUTFITS` (`0x0EBA_FD9B`) inside `CAT_WARDROBE` (`0xD1F7_F979`) for all 4
+//! the game's `NODE_OUTFITS` (`0x0EBA_FD9B`) inside `CAT_WARDROBE` (`0xD1F7_F979`) for all 4
 //! characters (**Lucia, Mandy, Vicki, and Jason**).
 //!
 //! Stripping uses the exact verified 1.0.2.1 atomic clothing composer (`req_alloc -> req_init ->
@@ -296,7 +296,7 @@ fn request_preload_for_player() {
     }
 }
 
-/// Registers an item's `0x92f4b557` genitals token in GTA 6's global whitelist (`0x1478a94e0`,
+/// Registers an item's `0x92f4b557` genitals token in the game's global whitelist (`0x1478a94e0`,
 /// checked by `req_add` at `0x141d8e224..0x141d8e25d`). Rockstar's `0x142773ff0` only whitelists
 /// Jason (`0x7d49e472`/`0x76978833`) and Lucia (`0x5ba5864b`/`0x1058a252`/`0xc4a50ff5`), so
 /// `req_add` silently rejects Mandy's `0x1ee1_efb2` and Vicki's `0x0d0f_4c0d` unless whitelisted.
@@ -1170,7 +1170,7 @@ pub fn on_body_tab_entered(now_ms: u64) {
     if let Ok(mut st) = STATE.lock() {
         st.hovering_native_outfit = false;
         if st.committed_naked {
-            // GTA 6's Wardrobe script (and tab switches across Mandy & Vicki) re-apply the last
+            // the game's Wardrobe script (and tab switches across Mandy & Vicki) re-apply the last
             // native outfit when changing tabs; immediately strip back to Naked on Body Studio!
             st.queue.retain(|op| !matches!(op, PendingOp::StripAll { .. }));
             st.queue.push_back(PendingOp::StripAll {
@@ -1257,7 +1257,7 @@ pub fn on_wardrobe_exit(now_ms: u64) {
         if st.committed_naked {
             st.previewing_naked = false;
             st.pre_preview_worn.clear();
-            // Guard against GTA 6's Wardrobe-exit script re-applying the last native outfit.
+            // Guard against the game's Wardrobe-exit script re-applying the last native outfit.
             st.post_exit_checks = vec![
                 now_ms.saturating_add(150),
                 now_ms.saturating_add(450),
@@ -1327,7 +1327,7 @@ pub fn on_outfits_focus(idx: usize, now_ms: u64) {
         return;
     };
 
-    // Guard against auto-stripping on frame 0 if GTA 6 places `Naked` at index 0 on Wardrobe open.
+    // Guard against auto-stripping on frame 0 if the Xbox title places `Naked` at index 0 on Wardrobe open.
     let initial_open_grace =
         idx == 0 && !st.user_navigated_outfits && now_ms.saturating_sub(st.outfits_visible_at_ms) < 400;
     if idx != 0 || now_ms.saturating_sub(st.outfits_visible_at_ms) >= 400 {
@@ -1355,7 +1355,7 @@ pub fn on_outfits_focus(idx: usize, now_ms: u64) {
             label: "preview",
         });
     } else {
-        // Moving focus to any native outfit lets GTA 6's own native outfit preview take over.
+        // Moving focus to any native outfit lets the game's own native outfit preview take over.
         st.hovering_native_outfit = true;
         if st.previewing_naked {
             st.previewing_naked = false;
@@ -1394,7 +1394,7 @@ pub fn on_outfits_select(ev_idx: Option<usize>, now_ms: u64) -> bool {
         return false;
     }
 
-    // Debounce: GTA 6 fires both `EV_ITEM_SELECTED` and `EV_SCREEN_HOTKEY(Select)` on one press.
+    // Debounce: the Xbox title fires both `EV_ITEM_SELECTED` and `EV_SCREEN_HOTKEY(Select)` on one press.
     if now_ms.saturating_sub(st.last_select_ms) < 180 {
         return true;
     }

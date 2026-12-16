@@ -1,4 +1,4 @@
-﻿//! Configuration and station discovery for Custom Radio & Spotify.
+//! Configuration and station discovery for Custom Radio & Spotify.
 //!
 //! Layout inside `<larp_root>\custom-radios\`:
 //! - Any subfolder `<Station Name>\` containing audio files (`.mp3`, `.wav`, `.flac`, `.m4a`, `.aac`, `.ogg`,
@@ -216,7 +216,7 @@ pub fn ensure_starter_files(dir: &Path) {
 ;      - Open https://open.spotify.com in Chrome, Edge, Brave, or Firefox
 ;        (or open the free Spotify Desktop app) and sign in to your free account.
 ;      - Start playing any playlist or song, then pause it (or leave it playing).
-;      - In GTA 6, get in a car and tune to the green "Spotify" icon on the
+;      - in the game, get in a car and tune to the green "Spotify" icon on the
 ;        Radio Wheel! Volume, song name, auto-pause, and phone-call ducking work
 ;        automatically.
 ;   2. YOUTUBE PLAYLISTS:

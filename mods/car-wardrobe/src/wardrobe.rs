@@ -1,4 +1,4 @@
-//! Native GTA 6 Safehouse Wardrobe launcher via `scrVM::InvokeScriptFunction` (`0x03DE_1F10`).
+//! native in-game Safehouse Wardrobe launcher via `scrVM::InvokeScriptFunction` (`0x03DE_1F10`).
 //!
 //! Verified offline against `game_scarlett_master.exe` (1.0.2.1) and `story000_script.rpf`:
 //! - Permanent freeroam script `5b5eeffe` (`tid=7`) instantiates one live Safehouse Wardrobe

@@ -1004,7 +1004,7 @@ pub fn request_lock_actors(
 }
 
 /// Queues hiding Mandy's nearby handheld/counter `CObject` props (such as the wooden cigar box)
-/// using GTA 6's real `CEntity::SetIsVisibleForModule` (`0x140B19CC0`, module bit 15, `update_attached = 1`)
+/// using the game's real `CEntity::SetIsVisibleForModule` (`0x140B19CC0`, module bit 15, `update_attached = 1`)
 /// without detaching or deleting mission props.
 pub fn request_hide_nearby_props(mandy_pos: Vec3, _anchor_pos: Vec3) {
     let Ok(mut st) = STATE.lock() else { return };
@@ -1137,7 +1137,7 @@ pub fn request_pole_unlock(ped: usize, exit_pos: Vec3, exit_yaw: f32) {
     HAS_WORK.store(true, Ordering::Release);
 }
 
-/// Queues a native GTA 6 Type 1 on-screen feed notification to display on the next script tick.
+/// Queues a native in-game Type 1 on-screen feed notification to display on the next script tick.
 pub fn request_toast(title: &str, body: &str, duration_secs: f32) {
     let Ok(t) = CString::new(title.replace('\0', "")) else { return };
     let Ok(b) = CString::new(body.replace('\0', "")) else { return };
@@ -1149,14 +1149,14 @@ pub fn request_toast(title: &str, body: &str, duration_secs: f32) {
     HAS_WORK.store(true, Ordering::Release);
 }
 
-/// Queues opening GTA 6's native Modal Choice Dialog (Channel 7) on the script thread.
+/// Queues opening the game's native Modal Choice Dialog (Channel 7) on the script thread.
 pub fn request_open_modal(title: u32, body: u32, accept: u32, option: u32, back: u32) {
     let Ok(mut st) = STATE.lock() else { return };
     st.modal_cmds.push_back(ModalCmd::Open { title, body, accept, option, back });
     HAS_WORK.store(true, Ordering::Release);
 }
 
-/// Queues dismissing a live GTA 6 native Modal Dialog (Channel 7) on the script thread.
+/// Queues dismissing a live the Xbox title native Modal Dialog (Channel 7) on the script thread.
 pub fn request_dismiss_modal(handle: u32) {
     if handle == 0 {
         return;
@@ -1385,7 +1385,7 @@ unsafe fn put_pieces_atomic_locked(ped: usize, steps: &[(u32, u32, bool)]) -> Re
     }
 }
 
-/// Registers an item's `0x92f4b557` genitals token in GTA 6's global whitelist (`0x1478a94e0`,
+/// Registers an item's `0x92f4b557` genitals token in the game's global whitelist (`0x1478a94e0`,
 /// checked by `req_add` at `0x141d8e224..0x141d8e25d`). Rockstar's `0x142773ff0` only whitelists
 /// Jason (`0x7d49e472`/`0x76978833`) and Lucia (`0x5ba5864b`/`0x1058a252`/`0xc4a50ff5`), so
 /// `req_add` silently rejects Mandy's `0x1ee1_efb2` unless its token is added via `0x142776a40`.
@@ -1821,7 +1821,7 @@ fn pump_one_locked(now_ms: u64, allow_entity_cmds: bool) {
         }
     }
 
-    // 2) Drain queued GTA 6 native Type 1 feed toasts and Channel 7 native modal choice dialogs.
+    // 2) Drain queued the Xbox title native Type 1 feed toasts and Channel 7 native modal choice dialogs.
     for msg in toasts {
         let ok = unsafe { post_feed_toast_locked(&msg.title, &msg.body, msg.duration) };
         if !ok {
@@ -2164,7 +2164,7 @@ pub extern "win64" fn hook_queue_destroy_entity(entity: usize) -> u8 {
 }
 
 /// Detour of `CPed::Destroy(CPed* ped, u8 flag) -> u8` (`0x14124D700`).
-/// Single engine funnel for ALL 10 ped destruction sites — including GTA 6's population/area
+/// Single engine funnel for ALL 10 ped destruction sites — including the game's population/area
 /// cleanup sweep (`0x141AA60E0`) which bypasses `CEntity::QueueDestroy` (`0x1409EA7E0`) for
 /// `kind == 3` peds and previously deleted locked ambient car-sex clients 52ms into a scene.
 /// Returns `0` (native no-op/failed return handled cleanly by both `0x14138BBC5` and `0x141AA60E0`).

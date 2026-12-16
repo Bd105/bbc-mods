@@ -1,4 +1,4 @@
-//! Native GTA 6 Radio Wheel Station Icons (YouTube, Spotify, and Custom Radio) via Scaleform `RawImage`.
+//! native in-game Radio Wheel Station Icons (YouTube, Spotify, and Custom Radio) via Scaleform `RawImage`.
 //!
 //! Verified offline against `game_scarlett_master.exe` (build 1.0.2.1, preferred base `0x140000000`):
 //! - `RadioStationUiData + 0x08` holds a `u64 TiledTextureId` (`icon_hash`).
@@ -13,7 +13,7 @@
 //!   `ImageFormat_R8G8B8A8` (`1`), `mip_levels = 1`, `size = [128, 128]`, `use = 0`, `heap = 0` (GlobalHeap),
 //!   and `update_sync = *(usize*)(image_creator + 0x18)` (`TextureManager*`), then copy our 4×4 supersampled
 //!   (16× MSAA) anti-aliased RGBA8 icon pixels directly into `pPlanes[0].pData` (`raw_img + 0x38 -> +0x18`).
-//!   Scaleform uploads the texture natively through GTA 6's D3D12 renderer and handles its full lifecycle.
+//!   Scaleform uploads the texture natively through the game's D3D12 renderer and handles its full lifecycle.
 
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
@@ -525,7 +525,7 @@ fn rasterize_msaa<F: Fn(f32, f32) -> [f32; 4]>(size: u32, sample: F) -> Vec<u8> 
 pub fn render_youtube_icon(size: u32) -> Vec<u8> {
     rasterize_msaa(size, |x, y| {
         // Outer soft circular halo/backing plate? No — real YouTube icon is the crisp red rounded pill
-        // sized generously so it matches the visual weight of GTA 6's circular station logos!
+        // sized generously so it matches the visual weight of the game's circular station logos!
         let d_pill = sd_rounded_box(x, y, 0.86, 0.61, 0.25);
         // Subtle 2% dark outline shadow right behind pill so it pops cleanly on any background.
         let d_shadow = sd_rounded_box(x, y - 0.03, 0.88, 0.63, 0.26);
@@ -636,7 +636,7 @@ pub fn render_custom_icon(size: u32) -> Vec<u8> {
 }
 
 /// Composites a decoded `size x size` straight-RGBA album cover into a Scaleform-ready wheel icon:
-/// - Anti-aliased rounded square with subtle outer drop shadow (matching GTA 6 wheel icon weight)
+/// - Anti-aliased rounded square with subtle outer drop shadow (matching the Xbox title wheel icon weight)
 /// - Crisp miniature green Spotify badge with 3 curved waves in the bottom-right corner so the
 ///   Spotify station stays immediately recognizable on the wheel.
 pub fn compose_spotify_art_icon(src_rgba: &[u8], size: u32) -> Vec<u8> {
