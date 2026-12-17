@@ -2036,6 +2036,25 @@ fn register_switches() {
     });
     register_choice(Choice {
         group: "Intimacy",
+        key: "intimacy.dismiss_all_followers",
+        label: "Dismiss All Followers",
+        help: "Immediately dismiss your active companion and remove ALL NPC followers from the player's group.",
+        values: || vec![
+            "Ready (Step Right to Dismiss)".to_owned(),
+            "Dismissing All Followers...".to_owned(),
+        ],
+        get: || usize::from(bootycall::is_dismiss_all_pending()),
+        set: |i| {
+            if i == 1 {
+                if is_scene_active() {
+                    stop_scene("dismiss all followers");
+                }
+                bootycall::request_dismiss_all_followers();
+            }
+        },
+    });
+    register_choice(Choice {
+        group: "Intimacy",
         key: "intimacy.pack",
         label: "Animation Pack",
         help: "Choose which drop-in animation pack from mods/intimacy/packs/ plays when a scene starts.",

@@ -3687,6 +3687,24 @@ pub unsafe fn configure_companion_ped_locked(ped: usize, enable_event_block: boo
     (before, after, block_ok)
 }
 
+/// Reverses `configure_companion_ped_locked` when a companion/flirted world ped is dismissed:
+/// 1) clears `PED_CONFIG_FLAG_PLAYER_ALLY_COMPANION` (`222`),
+/// 2) clears persistent `BlockNonTemporaryEvents` so normal ambient AI resumes,
+/// 3) restores `ped`'s original `CRelationshipGroup` (both current & default) if known.
+/// Must run on script thread under `RVA_NATIVES_LOCK`.
+pub unsafe fn unconfigure_companion_ped_locked(ped: usize, restore_rel_hash: Option<u32>) {
+    if !is_ped_live(ped) || local_player_ped() == Some(ped) {
+        return;
+    }
+    unsafe {
+        let _ = set_ped_config_flag_locked(ped, PED_CONFIG_FLAG_PLAYER_ALLY_COMPANION, false);
+        let _ = set_ped_blocking_non_temp_events_locked(ped, false);
+        if let Some(rel) = restore_rel_hash.filter(|&h| h != 0 && h != REL_PLAYER_ALLY_HASH) {
+            let _ = set_ped_relationship_group_hash_locked(ped, rel, true);
+        }
+    }
+}
+
 /// Applies the game's native Taxi/RydeMe neutral driver treatment (`d2601e252151e04b`) to a street escort
 /// client: `REL_GROUP_TAXI_DRIVER` (`0x52F3_C299`, neutral to gangs & civilians and non-hostile to Lucia)
 /// + persistent `BlockNonTemporaryEvents(true)` so neither the client nor nearby neighborhood gang NPCs

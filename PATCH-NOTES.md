@@ -1,3 +1,18 @@
+## BBC Mods v0.7.46 + BBC Mod Manager v0.3.46 — Patch Notes
+
+### VISF — VI Sex Framework (WIP) v0.1.15 (`bbc_mods.dll`)
+- **Fixed Flirted Women & Companions Continuing to Follow After "Send Home":**
+  - Replaced legacy `clear_ped_tasks_immediately_locked` (`0x04AA_4B50`, a `CVehicle` no-op on peds) in `bootycall.rs` with the real `TASK::CLEAR_PED_TASKS_IMMEDIATELY` (`0x01C9_7670`) + `TASK::CLEAR_PED_TASKS` (`0x044F_75D0`) so active `CTaskFollowLeaderInFormation` follow tasks are actually cleared on dismissal.
+  - Added `unconfigure_companion_ped_locked` to reverse `configure_companion_ped_locked` on dismissal (clears `PED_CONFIG_FLAG_PLAYER_ALLY_COMPANION` `222`, clears `BlockNonTemporaryEvents`, and restores each recruited NPC's original `CRelationshipGroup`).
+  - Fixed `cleanup_all_locked` on `Phase::Dismissing` and added `CPedGroup` retry verification during dismissal so flirting with a second woman right after sending the first home (or dismissing inside a nightclub) never leaves orphaned followers stuck in your group; `flirt.rs` also skips peds currently being dismissed.
+- **NEW — `Dismiss All Followers` Option (Pause Menu → Mod Settings → Intimacy):**
+  - Added a one-shot **Dismiss All Followers** action under **Pause Menu → Mod Settings → Intimacy** that immediately dismisses your active companion and removes every non-story NPC follower from the player's `CPedGroup`.
+
+### BBC Mod Manager v0.3.46
+- Updated built-in catalog (`v0.7.46`) and universal DLL bundle for **VISF v0.1.15**.
+
+---
+
 ## BBC Mods v0.7.45 + BBC Mod Manager v0.3.45 — Patch Notes
 
 ### VISF — VI Sex Framework (WIP) v0.1.14 (`bbc_mods.dll`)

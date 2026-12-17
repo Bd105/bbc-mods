@@ -525,7 +525,7 @@ pub fn tick_frame(foreground: bool, game_paused: bool, scene_active: bool) {
             return;
         }
         let Some(handle) = entity_handle(ped) else { return };
-        if st.cooldowns.is_cooled_down(handle, now) {
+        if st.cooldowns.is_cooled_down(handle, now) || crate::bootycall::is_dismissing_ped(ped, handle) {
             return;
         }
         let Some(score) = score_flirt_candidate(ppos, pyaw, tpos) else { return };
