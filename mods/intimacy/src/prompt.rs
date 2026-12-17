@@ -1009,32 +1009,42 @@ pub fn hide_all() {
     set_prompts_with_binds(None, PadBind::NONE, None, PadBind::NONE);
 }
 
+/// Returns `true` if any Escort / Strip Club prompt slot (`slot[6..9]`) is currently visible.
+pub fn has_visible_escort_prompts() -> bool {
+    let Ok(mgr) = PROMPTS.try_lock() else {
+        return false;
+    };
+    mgr.slots[6..9].iter().any(|s| s.visible)
+}
+
 /// Shows or hides native bottom-right `CUiPrompt` slots for Lucia's Pole Dance, Street Twerk,
 /// and Street Escort loops (`slot[6]` `[Y/E]`, `slot[7]` `[X/G]`, `slot[8]` `[B]`).
 /// Must be called on the script thread under `RVA_NATIVES_LOCK`.
-pub fn set_escort_prompts(primary: Option<&str>, secondary: Option<&str>, cancel: Option<&str>) {
+/// Returns `false` if `PROMPTS` mutex was transiently busy so the caller can retry next tick.
+pub fn set_escort_prompts(primary: Option<&str>, secondary: Option<&str>, cancel: Option<&str>) -> bool {
     let base = BASE.load(Ordering::Acquire);
     if base == 0 {
-        return;
+        return true;
     }
     let Ok(mut mgr) = PROMPTS.try_lock() else {
-        return;
+        return false;
     };
     if primary.is_none() && secondary.is_none() && cancel.is_none() {
         if !mgr.init_attempted {
-            return;
+            return true;
         }
         apply_slot(base, &mut mgr.slots[6], None);
         apply_slot(base, &mut mgr.slots[7], None);
         apply_slot(base, &mut mgr.slots[8], None);
-        return;
+        return true;
     }
     if !ensure_initialized(&mut mgr, base) {
-        return;
+        return true;
     }
     apply_slot(base, &mut mgr.slots[6], primary);
     apply_slot(base, &mut mgr.slots[7], secondary);
     apply_slot(base, &mut mgr.slots[8], cancel);
+    true
 }
 
 /// Polls the game's native `CStandardPromptMode` for the Escort / Dance prompts (`slot[6..9]`):

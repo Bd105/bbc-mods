@@ -239,14 +239,22 @@ pub const FX_CASH_RAIN_VARIANTS: [u32; 3] = [
 // Verified Native Paired Lap Dance & Make-It-Rain Clip Catalogs
 // ============================================================================
 
-/// Paired native `1m_1f` VIP lap dance move (`ped_00` = Lucia, `ped_01` = Seated Customer,
-/// verified shared `(0, 0, 0)` origin & yaw in `anim.rpf`).
+/// Paired native `1m_1f` VIP lap dance move (`ped_00` = Lucia, `ped_01` = Seated Customer),
+/// with exact synchronized-scene relative mover transforms (`movertranslation` `0x7e58c0a0` &
+/// `moverrotation` `0x103ca38a`) decoded directly from `anim.rpf` in `ped_01`'s local frame
+/// (`+X = right`, `+Y = fwd`, `+Z = up`, `dyaw = CCW rad around +Z`).
+/// Required because `TASK_SCRIPTED_ANIMATION` plays each clip at the ped's own world transform
+/// without applying the synchronized-scene initial mover offset & rotation.
 #[derive(Clone, Copy)]
-struct PairedLapMove {
+pub(crate) struct PairedLapMove {
     label: &'static str,
     dict: &'static str,
     clip_female: &'static str,
     clip_male: &'static str,
+    female_right: f32,
+    female_fwd: f32,
+    female_dz: f32,
+    female_dyaw_deg: f32,
 }
 
 const LAP_DANCE_MOVES: &[PairedLapMove] = &[
@@ -255,42 +263,70 @@ const LAP_DANCE_MOVES: &[PairedLapMove] = &[
         dict: "scripted@non_interactive_events@club@delights@private_dance@dancer_private_dance",
         clip_female: "loop_front_1m_1f_ped_00",
         clip_male: "loop_front_1m_1f_ped_01",
+        female_right: -0.019,
+        female_fwd: 0.680,
+        female_dz: -0.001,
+        female_dyaw_deg: 179.3,
     },
     PairedLapMove {
         label: "Front Tease Flourish",
         dict: "scripted@non_interactive_events@club@delights@private_dance@dancer_private_dance",
         clip_female: "flourish_front_1_1m_1f_ped_00",
         clip_male: "flourish_front_1_1m_1f_ped_01",
+        female_right: -0.020,
+        female_fwd: 0.570,
+        female_dz: -0.001,
+        female_dyaw_deg: 179.3,
     },
     PairedLapMove {
         label: "Rear Lap Grind",
         dict: "scripted@non_interactive_events@club@delights@private_dance@dancer_private_dance",
         clip_female: "loop_rear_1m_1f_ped_00",
         clip_male: "loop_rear_1m_1f_ped_01",
+        female_right: -0.012,
+        female_fwd: 0.601,
+        female_dz: -0.001,
+        female_dyaw_deg: 4.8,
     },
     PairedLapMove {
         label: "Rear Twerk Flourish",
         dict: "scripted@non_interactive_events@club@delights@private_dance@dancer_private_dance",
         clip_female: "flourish_rear_1_1m_1f_ped_00",
         clip_male: "flourish_rear_1_1m_1f_ped_01",
+        female_right: -0.012,
+        female_fwd: 0.601,
+        female_dz: -0.001,
+        female_dyaw_deg: 4.8,
     },
     PairedLapMove {
         label: "On-Top Straddle",
         dict: "scripted@non_interactive_events@club@delights@private_dance@dancer_private_dance",
         clip_female: "loop_top_1m_1f_ped_00",
         clip_male: "loop_top_1m_1f_ped_01",
+        female_right: -0.236,
+        female_fwd: 0.231,
+        female_dz: -0.001,
+        female_dyaw_deg: -127.7,
     },
     PairedLapMove {
         label: "On-Top Flourish",
         dict: "scripted@non_interactive_events@club@delights@private_dance@dancer_private_dance",
         clip_female: "flourish_top_1_1m_1f_ped_00",
         clip_male: "flourish_top_1_1m_1f_ped_01",
+        female_right: -0.236,
+        female_fwd: 0.231,
+        female_dz: -0.001,
+        female_dyaw_deg: -127.7,
     },
     PairedLapMove {
         label: "VIP Hands-On Tease",
         dict: "scripted@non_interactive_events@club@vip@hangout@handsy",
         clip_female: "handsy_sitting_loop_ped_00",
         clip_male: "handsy_sitting_loop_ped_01",
+        female_right: 0.235,
+        female_fwd: 0.218,
+        female_dz: -0.035,
+        female_dyaw_deg: 92.9,
     },
 ];
 
@@ -465,6 +501,8 @@ struct StripClubState {
     lap_move_idx: usize,
     lap_strip: LapStripStage,
     lap_started_ms: u64,
+    lap_nudge_pos: Vec3,
+    lap_nudge_yaw: f32,
     lap_anim_req: Option<PairedAnimReq>,
     lap_active_anim: Option<(u32, u32, u32)>,
     pending_stop_lap_anim: Option<(usize, usize, u32, u32, u32)>,
@@ -546,6 +584,8 @@ impl StripClubState {
             lap_move_idx: 0,
             lap_strip: LapStripStage::ShiftOutfit,
             lap_started_ms: 0,
+            lap_nudge_pos: Vec3::ZERO,
+            lap_nudge_yaw: 0.0,
             lap_anim_req: None,
             lap_active_anim: None,
             pending_stop_lap_anim: None,
@@ -1057,6 +1097,84 @@ pub(crate) fn compute_native_lap_dance_anchor(seat: &FurnitureTarget) -> (Vec3, 
     (anchor, lap_yaw)
 }
 
+/// Computes Lucia's (`ped_00`) exact world `(pos, yaw)` relative to the seated male customer
+/// (`ped_01`) at `(male_pos, male_yaw)` for `mv` using the verified `anim.rpf` synchronized-scene
+/// mover transform (`fwd = (-sin(yaw), cos(yaw))`, `right = (cos(yaw), sin(yaw))`).
+pub(crate) fn compute_lap_female_transform(
+    male_pos: Vec3,
+    male_yaw: f32,
+    mv: &PairedLapMove,
+) -> (Vec3, f32) {
+    let (sy, cy) = male_yaw.sin_cos();
+    let right = Vec3::new(cy, sy, 0.0);
+    let fwd = Vec3::new(-sy, cy, 0.0);
+    let pos = Vec3::new(
+        male_pos.x + right.x * mv.female_right + fwd.x * mv.female_fwd,
+        male_pos.y + right.y * mv.female_right + fwd.y * mv.female_fwd,
+        male_pos.z + mv.female_dz,
+    );
+    let yaw = wrap_pi(male_yaw + mv.female_dyaw_deg.to_radians());
+    (pos, yaw)
+}
+
+/// Computes `((male_pos, male_yaw), (female_pos, female_yaw))` for the active VIP booth seat,
+/// move index, and any live user position/rotation nudge offset.
+fn compute_lap_pair_transforms(
+    seat: &FurnitureTarget,
+    move_idx: usize,
+    nudge_pos: Vec3,
+    nudge_yaw: f32,
+) -> ((Vec3, f32), (Vec3, f32)) {
+    let (base_anchor, base_yaw) = compute_native_lap_dance_anchor(seat);
+    let male_pos = base_anchor.add(nudge_pos);
+    let male_yaw = wrap_pi(base_yaw + nudge_yaw);
+    let mv = &LAP_DANCE_MOVES[move_idx % LAP_DANCE_MOVES.len()];
+    let (female_pos, female_yaw) = compute_lap_female_transform(male_pos, male_yaw, mv);
+    ((male_pos, male_yaw), (female_pos, female_yaw))
+}
+
+/// Live gamepad/KB positioning nudge for an active Private VIP Lap Dance (`RB + Sticks/D-Pad`,
+/// `RB + L3` to reset). Returns `true` while a lap dance is active and accepted the nudge.
+pub fn nudge_active_lap_dance(dxyz_world: Vec3, dyaw: f32, reset: bool) -> bool {
+    let Ok(mut st) = STATE.lock() else {
+        return false;
+    };
+    if st.phase != ClubPhase::LapDancing {
+        return false;
+    }
+    let Some(seat) = st.active_vip_seat else {
+        return false;
+    };
+    let Some(player) = local_player_ped() else {
+        return false;
+    };
+    let cped = st.client_ped;
+    if cped == 0 || !is_ped_live(cped) {
+        return false;
+    }
+    if reset {
+        st.lap_nudge_pos = Vec3::ZERO;
+        st.lap_nudge_yaw = 0.0;
+    } else {
+        st.lap_nudge_pos = Vec3::new(
+            (st.lap_nudge_pos.x + dxyz_world.x).clamp(-1.5, 1.5),
+            (st.lap_nudge_pos.y + dxyz_world.y).clamp(-1.5, 1.5),
+            (st.lap_nudge_pos.z + dxyz_world.z).clamp(-0.85, 0.85),
+        );
+        st.lap_nudge_yaw = wrap_pi(st.lap_nudge_yaw + dyaw);
+    }
+    let ((m_pos, m_yaw), (f_pos, f_yaw)) =
+        compute_lap_pair_transforms(&seat, st.lap_move_idx, st.lap_nudge_pos, st.lap_nudge_yaw);
+    undress::request_pole_move(cped, m_pos, m_yaw);
+    undress::request_pole_move(player, f_pos, f_yaw);
+    true
+}
+
+/// True while Lucia is actively performing a native Private VIP Lap Dance (used for gamepad move).
+pub fn is_lap_dancing() -> bool {
+    STATE.lock().is_ok_and(|st| st.phase == ClubPhase::LapDancing)
+}
+
 /// Picks the best secluded private VIP booth seat from `seats` using:
 /// 1. `furniture::vip_seat_priority_tier` (2nd-floor VIP booth plush chairs first),
 /// 2. Fewest nearby ambient NPCs (`nearby_ped_counts[i]`), preferring an empty private booth,
@@ -1564,11 +1682,20 @@ pub fn request_abort(reason: &str) {
     let now = crate::now_ms();
     let player = local_player_ped();
     let Ok(mut st) = STATE.lock() else { return };
-    if st.phase == ClubPhase::OffShift && st.venue_idx.is_none() && !OWNS_PROMPTS.load(Ordering::Acquire) {
+    let had_prompts =
+        st.prompt_primary.is_some() || st.prompt_secondary.is_some() || st.prompt_cancel.is_some();
+    if st.phase == ClubPhase::OffShift
+        && st.venue_idx.is_none()
+        && !OWNS_PROMPTS.load(Ordering::Acquire)
+        && !had_prompts
+        && !crate::prompt::has_visible_escort_prompts()
+    {
         return;
     }
     clock_out_inner(&mut st, player, reason, false, now);
     st.venue_idx = None;
+    PROMPT_CLEAR_PENDING.store(true, Ordering::Release);
+    HAS_SCRIPT_WORK.store(true, Ordering::Release);
 }
 
 /// Called by `lib.rs::stop_scene` when a VISF scene ends. If Lucia was running a VIP Booth Happy
@@ -2019,6 +2146,7 @@ pub fn tick_frame(game_foreground: bool, game_paused: bool, scene_active: bool) 
         };
         if let Some(vidx) = detected {
             if st.venue_idx != Some(vidx) {
+                undress::request_preload_stage_lingerie(player);
                 tracing::info!(
                     "intimacy[club]: entered '{}' (arch_key={:#018x}, pos=({:.1},{:.1},{:.1}))",
                     CLUB_VENUES[vidx].name,
@@ -2399,11 +2527,21 @@ pub fn tick_frame(game_foreground: bool, game_paused: bool, scene_active: bool) 
             }
 
             if p_primary {
-                // Cycle paired native 1m_1f lap-dance move!
+                // Cycle paired native 1m_1f lap-dance move & update Lucia's relative mover transform!
                 if let Some((dh, cf, cm)) = st.lap_active_anim.take() {
                     st.pending_stop_lap_anim = Some((player, cped, dh, cf, cm));
                 }
                 st.lap_move_idx = (st.lap_move_idx + 1) % LAP_DANCE_MOVES.len();
+                if let Some(seat) = st.active_vip_seat {
+                    let ((m_pos, m_yaw), (f_pos, f_yaw)) = compute_lap_pair_transforms(
+                        &seat,
+                        st.lap_move_idx,
+                        st.lap_nudge_pos,
+                        st.lap_nudge_yaw,
+                    );
+                    undress::request_pole_move(cped, m_pos, m_yaw);
+                    undress::request_pole_move(player, f_pos, f_yaw);
+                }
                 queue_lap_move_anim(&mut st, now);
             } else if p_secondary {
                 // Open native VIP Booth Upsell / Strip modal!
@@ -2547,17 +2685,26 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
     }
 
     // 1) Sync native `CUiPrompt` slots [6..9] when owned by `strip_club`, OR clear them on
-    // ownership release so `[Y] Clock In at Jack of Hearts` never sticks outside the club.
-    if OWNS_PROMPTS.load(Ordering::Acquire) {
+    // ownership release / protagonist switch to Jason so `[Y] Clock In at Jack of Hearts` never sticks.
+    let is_lucia_live = local_player_ped().is_some_and(|p| is_lucia_ped(p) && !is_ped_dead_or_dying(p));
+    if OWNS_PROMPTS.load(Ordering::Acquire) && is_lucia_live {
         PROMPT_CLEAR_PENDING.store(false, Ordering::Release);
         if st.prompts_dirty {
-            st.prompts_dirty = false;
-            crate::prompt::set_escort_prompts(st.prompt_primary, st.prompt_secondary, st.prompt_cancel);
+            if crate::prompt::set_escort_prompts(st.prompt_primary, st.prompt_secondary, st.prompt_cancel) {
+                st.prompts_dirty = false;
+            } else {
+                HAS_SCRIPT_WORK.store(true, Ordering::Release);
+            }
         }
-    } else if PROMPT_CLEAR_PENDING.swap(false, Ordering::AcqRel) {
+    } else if PROMPT_CLEAR_PENDING.swap(false, Ordering::AcqRel)
+        || (!is_lucia_live && crate::prompt::has_visible_escort_prompts())
+    {
         st.prompts_dirty = false;
-        if !escort_active && !escort_near_pole {
-            crate::prompt::set_escort_prompts(None, None, None);
+        if !is_lucia_live || (!escort_active && !escort_near_pole) {
+            if !crate::prompt::set_escort_prompts(None, None, None) {
+                PROMPT_CLEAR_PENDING.store(true, Ordering::Release);
+                HAS_SCRIPT_WORK.store(true, Ordering::Release);
+            }
         }
     }
 
@@ -2618,9 +2765,12 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
                             let _ = clear_ped_tasks_real_locked(player);
                             let _ = clear_ped_tasks_immediately_real_locked(cped, true);
                         }
-                        let (lap_anchor, lap_yaw) = compute_native_lap_dance_anchor(&seat);
+                        st.lap_nudge_pos = Vec3::ZERO;
+                        st.lap_nudge_yaw = 0.0;
+                        let ((lap_anchor, lap_yaw), (f_anchor, f_yaw)) =
+                            compute_lap_pair_transforms(&seat, 0, Vec3::ZERO, 0.0);
                         unsafe {
-                            set_entity_coords_locked(player, lap_anchor, lap_yaw);
+                            set_entity_coords_locked(player, f_anchor, f_yaw);
                             set_entity_coords_locked(cped, lap_anchor, lap_yaw);
                         }
                         st.client_configured = true;
@@ -2648,16 +2798,20 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
                             st.lap_strip = LapStripStage::ShiftOutfit;
                             st.lap_started_ms = now_ms;
                             undress::clear_all_locked_pos_peds();
-                            undress::request_pole_lock(player, lap_anchor, lap_yaw);
+                            undress::request_pole_lock(player, f_anchor, f_yaw);
                             undress::request_pole_lock(cped, lap_anchor, lap_yaw);
                             queue_lap_move_anim(&mut st, now_ms);
                             tracing::info!(
-                                "intimacy[club]: teleported Lucia + client={cped:#x} into '{booth_label}' anchor=({:.2},{:.2},{:.2}) floor_z={:.2} lap_yaw={:.2} while black -> starting paired 1m_1f Lap Dance",
+                                "intimacy[club]: teleported Lucia + client={cped:#x} into '{booth_label}' male=({:.2},{:.2},{:.2},yaw={:.2}) female=({:.2},{:.2},{:.2},yaw={:.2}) floor_z={:.2} while black -> starting paired 1m_1f Lap Dance",
                                 lap_anchor.x,
                                 lap_anchor.y,
                                 lap_anchor.z,
-                                seat.floor_z,
-                                lap_yaw
+                                lap_yaw,
+                                f_anchor.x,
+                                f_anchor.y,
+                                f_anchor.z,
+                                f_yaw,
+                                seat.floor_z
                             );
                         }
                     } else {
@@ -2697,7 +2851,7 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
                         );
                         undress::request_toast(
                             "PRIVATE VIP BOOTH",
-                            "[Y/E] Next Move  |  [X/G] VIP Happy Ending (+$250)  |  [B] Finish",
+                            "[Y/E] Next Move  |  [X/G] VIP Happy Ending (+$250)  |  [B] Finish  |  RB+Sticks: Move",
                             4.5,
                         );
                     }
@@ -3038,6 +3192,20 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
                 if rem > 0 {
                     st.lap_move_idx = (st.lap_move_idx + 1) % LAP_DANCE_MOVES.len();
                     let mv = LAP_DANCE_MOVES[st.lap_move_idx];
+                    if let Some(seat) = st.active_vip_seat {
+                        let ((m_pos, m_yaw), (f_pos, f_yaw)) = compute_lap_pair_transforms(
+                            &seat,
+                            st.lap_move_idx,
+                            st.lap_nudge_pos,
+                            st.lap_nudge_yaw,
+                        );
+                        if client != 0 {
+                            undress::request_pole_move(client, m_pos, m_yaw);
+                        }
+                        if player != 0 {
+                            undress::request_pole_move(player, f_pos, f_yaw);
+                        }
+                    }
                     st.lap_anim_req = Some(PairedAnimReq {
                         dict_hash: joaat32(mv.dict),
                         clip_f_hash: joaat32(mv.clip_female),
@@ -3476,5 +3644,46 @@ mod tests {
         assert!((west_floor - 3.56).abs() < 1e-4);
         assert!(is_patron_on_lower_floor(3.56, 3.00, west_floor));
         assert!(!is_patron_on_lower_floor(3.96, 3.00, west_floor));
+    }
+
+    #[test]
+    fn lap_dance_female_transforms_face_and_position_correctly_relative_to_male() {
+        // Male sitting at (10, 20, 6.585) facing North (+Y, yaw = 0)
+        let male_pos = Vec3::new(10.0, 20.0, 6.585);
+        let male_yaw = 0.0f32;
+
+        // 0: Front Lap Dance -> Lucia stands ~0.68m in front (+Y) of male, facing him (~180 deg)
+        let (f0_pos, f0_yaw) = compute_lap_female_transform(male_pos, male_yaw, &LAP_DANCE_MOVES[0]);
+        assert!((f0_pos.y - 20.680).abs() < 0.01, "front lap y={}", f0_pos.y);
+        assert!((wrap_pi(f0_yaw - std::f32::consts::PI)).abs() < 0.05, "front lap must face male, yaw={f0_yaw}");
+
+        // 2: Rear Lap Grind -> Lucia stands ~0.60m in front (+Y) of male, facing away (~0 deg)
+        let (f2_pos, f2_yaw) = compute_lap_female_transform(male_pos, male_yaw, &LAP_DANCE_MOVES[2]);
+        assert!((f2_pos.y - 20.601).abs() < 0.01, "rear lap y={}", f2_pos.y);
+        assert!(wrap_pi(f2_yaw).abs() < 0.15, "rear lap faces same direction as male, yaw={f2_yaw}");
+
+        // 4: On-Top Straddle -> Lucia sits right on male's lap (~0.33m total 2D offset)
+        let (f4_pos, _) = compute_lap_female_transform(male_pos, male_yaw, &LAP_DANCE_MOVES[4]);
+        assert!(f4_pos.dist_2d(male_pos) < 0.40, "straddle dist={}", f4_pos.dist_2d(male_pos));
+
+        // 6: VIP Hands-On Tease -> Lucia sits on lap (~0.32m 2D offset, +93 deg)
+        let (f6_pos, f6_yaw) = compute_lap_female_transform(male_pos, male_yaw, &LAP_DANCE_MOVES[6]);
+        assert!(f6_pos.dist_2d(male_pos) < 0.40, "hands-on dist={}", f6_pos.dist_2d(male_pos));
+        assert!((wrap_pi(f6_yaw - 92.9f32.to_radians())).abs() < 0.05);
+
+        // Rotation invariance: for any booth yaw, distance between male & female stays exact!
+        for deg in [0.0f32, 42.0, -118.0, 179.0] {
+            let yaw = deg.to_radians();
+            for mv in LAP_DANCE_MOVES {
+                let (fp, fy) = compute_lap_female_transform(male_pos, yaw, mv);
+                let expected_d2 = (mv.female_right * mv.female_right + mv.female_fwd * mv.female_fwd).sqrt();
+                assert!((fp.dist_2d(male_pos) - expected_d2).abs() < 1e-4, "mv={} deg={deg}", mv.label);
+                assert!(
+                    wrap_pi(fy - (yaw + mv.female_dyaw_deg.to_radians())).abs() < 1e-4,
+                    "yaw mismatch mv={} deg={deg}",
+                    mv.label
+                );
+            }
+        }
     }
 }

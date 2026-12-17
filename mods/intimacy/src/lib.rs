@@ -784,6 +784,7 @@ fn start_scene(
     };
 
     SELECTED_STAGE.store(0, Ordering::Relaxed);
+    NUDGE_MODE.store(2, Ordering::Relaxed);
     SCENE_ACTIVE.store(true, Ordering::Release);
     if let Ok(mut s) = SESSION.lock() {
         *s = SceneSession {
@@ -1554,6 +1555,42 @@ fn tick_frame() {
         if game_paused {
             return;
         }
+        // Gamepad moving / repositioning controls during solo Pole Dancing and Private VIP Lap Dancing:
+        // Hold pad_move_mod (RB by default) + Left Stick (XY), Right Stick / D-Pad (Z + Yaw),
+        // or ResetPos (RB + L3) to snap back to default alignment.
+        if escort::is_pole_dancing().is_some() || strip_club::is_lap_dancing() {
+            let mv_mod = binds.move_mod_mask();
+            if pad_act_ex(keybinds::PadAction::ResetPos, freeroam_mods) {
+                if escort::nudge_active_pole_dance(Vec3::ZERO, 0.0, true) {
+                    undress::request_toast("POSITION", "Pole dance position reset", 2.0);
+                } else if strip_club::nudge_active_lap_dance(Vec3::ZERO, 0.0, true) {
+                    undress::request_toast("POSITION", "Lap dance position reset", 2.0);
+                }
+            } else if pad.connected() && mv_mod != 0 && pad.held(mv_mod) {
+                let (lx, ly) = pad.left_stick();
+                let (rx, ry) = pad.right_stick();
+                let dpad_z = (if pad.held(gamepad::BTN_DPAD_UP) { 1.0f32 } else { 0.0 })
+                    - (if pad.held(gamepad::BTN_DPAD_DOWN) { 1.0f32 } else { 0.0 });
+                let dpad_yaw = (if pad.held(gamepad::BTN_DPAD_LEFT) { 1.0f32 } else { 0.0 })
+                    - (if pad.held(gamepad::BTN_DPAD_RIGHT) { 1.0f32 } else { 0.0 });
+                let dz_in = if ry.abs() > 0.0 { ry } else { dpad_z };
+                let yaw_in = if rx.abs() > 0.0 { -rx } else { dpad_yaw };
+                if lx != 0.0 || ly != 0.0 || dz_in != 0.0 || yaw_in != 0.0 {
+                    let (cam_right, cam_fwd) = camera::horizontal_basis();
+                    let move_speed = 0.85 * dt;
+                    let z_speed = 0.65 * dt;
+                    let yaw_speed = 1.50 * dt;
+                    let dxyz = cam_right
+                        .scale(lx * move_speed)
+                        .add(cam_fwd.scale(ly * move_speed))
+                        .add(Vec3::new(0.0, 0.0, dz_in * z_speed));
+                    let dyaw = yaw_in * yaw_speed;
+                    if !escort::nudge_active_pole_dance(dxyz, dyaw, false) {
+                        let _ = strip_club::nudge_active_lap_dance(dxyz, dyaw, false);
+                    }
+                }
+            }
+        }
         // Open Choice Dialog (KB default F7 / VODKA-Safe F5, optional custom KB+M or controller bind)
         let quick_uses_shift = binds.get(keybinds::Action::QuickStart).0.modifier == keybinds::VK_SHIFT
             || binds.get(keybinds::Action::QuickStart).1.modifier == keybinds::VK_SHIFT;
@@ -1794,11 +1831,49 @@ fn tick_frame() {
         }
     }
 
-    // Whole-scene positioning on Controller: Reset bind + Hold pad_move_mod (RB by default) + Sticks/D-pad
+    // Whole-scene & individual-actor positioning on Controller:
+    // - `RB + R3`: cycle nudge target (Whole Scene -> Actor 1 -> Actor 0 -> Whole Scene)
+    // - `RB + L3` (`ResetPos`): reset active target (whole scene or selected actor)
+    // - Hold `pad_move_mod` (`RB` by default) + Left Stick (XY), Right Stick / D-Pad (Z + Yaw)
     let mv_mod = binds.move_mod_mask();
+    let cycle_nudge_target = || {
+        let prev = NUDGE_MODE.load(Ordering::Relaxed);
+        let next = match prev {
+            2 => 1,
+            1 => 0,
+            _ => 2,
+        };
+        NUDGE_MODE.store(next, Ordering::Relaxed);
+        let p_is_a1 = SESSION.lock().map(|s| s.player_is_actor1).unwrap_or(false);
+        let lbl = match (next, p_is_a1) {
+            (2, _) => "Whole Scene (Both)",
+            (1, true) => "Player (Lucia)",
+            (0, true) => "Partner",
+            (1, false) => "Partner",
+            _ => "Player (Jason)",
+        };
+        scene_toast("POSITION", &format!("Nudge target: {lbl}"), 2.0);
+        tracing::info!("intimacy: alignment nudge target -> {lbl} ({next})");
+    };
+    if pad.connected()
+        && mv_mod != 0
+        && pad.bind_pressed_ex(mv_mod, gamepad::BTN_RTHUMB, scene_mods & !mv_mod)
+    {
+        cycle_nudge_target();
+    }
     if pad_act_ex(keybinds::PadAction::ResetPos, scene_mods) {
-        if apply_scene_nudge(Vec3::ZERO, 0.0, true, true) {
-            scene_toast("POSITION", "Scene position reset", 2.0);
+        let cur_mode = NUDGE_MODE.load(Ordering::Relaxed);
+        if cur_mode == 2 {
+            if apply_scene_nudge(Vec3::ZERO, 0.0, true, true) {
+                scene_toast("POSITION", "Scene position reset", 2.0);
+            }
+        } else {
+            let target = cur_mode as usize;
+            let _ = skeleton::nudge_actor(target, Vec3::ZERO, 0.0, true);
+            if let Some((ped, pos, wyaw)) = skeleton::actor_world_transform(target) {
+                undress::request_move_actor(ped, pos, wyaw);
+            }
+            scene_toast("POSITION", "Actor position reset", 2.0);
         }
     } else if pad.connected() && mv_mod != 0 && pad.held(mv_mod) {
         let (lx, ly) = pad.left_stick();
@@ -1811,15 +1886,34 @@ fn tick_frame() {
         let yaw_in = if rx.abs() > 0.0 { -rx } else { dpad_yaw };
         if lx != 0.0 || ly != 0.0 || dz_in != 0.0 || yaw_in != 0.0 {
             let (cam_right, cam_fwd) = camera::horizontal_basis();
-            let move_speed = 1.10 * dt;
-            let z_speed = 0.85 * dt;
-            let yaw_speed = 1.65 * dt;
-            let dxyz = cam_right
-                .scale(lx * move_speed)
-                .add(cam_fwd.scale(ly * move_speed))
-                .add(Vec3::new(0.0, 0.0, dz_in * z_speed));
-            let dyaw = yaw_in * yaw_speed;
-            apply_scene_nudge(dxyz, dyaw, false, false);
+            let cur_mode = NUDGE_MODE.load(Ordering::Relaxed);
+            if cur_mode == 2 {
+                let move_speed = 1.10 * dt;
+                let z_speed = 0.85 * dt;
+                let yaw_speed = 1.65 * dt;
+                let dxyz = cam_right
+                    .scale(lx * move_speed)
+                    .add(cam_fwd.scale(ly * move_speed))
+                    .add(Vec3::new(0.0, 0.0, dz_in * z_speed));
+                let dyaw = yaw_in * yaw_speed;
+                apply_scene_nudge(dxyz, dyaw, false, false);
+            } else {
+                let target = cur_mode as usize;
+                let move_speed = 0.38 * dt;
+                let z_speed = 0.30 * dt;
+                let yaw_speed = 1.20 * dt;
+                let dxyz_w = cam_right
+                    .scale(lx * move_speed)
+                    .add(cam_fwd.scale(ly * move_speed))
+                    .add(Vec3::new(0.0, 0.0, dz_in * z_speed));
+                let (_, anchor_yaw) = skeleton::current_scene_anchor().unwrap_or((Vec3::ZERO, 0.0));
+                let local_dxyz = dxyz_w.rotate_z(-anchor_yaw);
+                let dyaw = yaw_in * yaw_speed;
+                let _ = skeleton::nudge_actor(target, local_dxyz, dyaw, false);
+                if let Some((ped, pos, wyaw)) = skeleton::actor_world_transform(target) {
+                    undress::request_move_actor(ped, pos, wyaw);
+                }
+            }
         }
     }
 
@@ -1838,23 +1932,7 @@ fn tick_frame() {
 
     // Live scene & actor alignment nudge (default Numpad, or Arrow/TKL preset, or custom intimacy-keys.ini)
     if check_kb_scene(keybinds::Action::NudgeTarget, &mut wheel_consumed) {
-        let prev = NUDGE_MODE.load(Ordering::Relaxed);
-        let next = match prev {
-            2 => 1,
-            1 => 0,
-            _ => 2,
-        };
-        NUDGE_MODE.store(next, Ordering::Relaxed);
-        let p_is_a1 = SESSION.lock().map(|s| s.player_is_actor1).unwrap_or(false);
-        let lbl = match (next, p_is_a1) {
-            (2, _) => "Whole Scene (Both)",
-            (1, true) => "Player (Lucia)",
-            (0, true) => "Partner",
-            (1, false) => "Partner",
-            _ => "Player (Jason)",
-        };
-        scene_toast("POSITION", &format!("Nudge target: {lbl}"), 2.0);
-        tracing::info!("intimacy: alignment nudge target -> {lbl} ({next})");
+        cycle_nudge_target();
     }
     let shift_scene = keys.held(VK_SHIFT as i32)
         && !scene_kb_mods.as_slice().contains(&keybinds::VK_SHIFT);

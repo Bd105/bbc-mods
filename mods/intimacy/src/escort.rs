@@ -233,8 +233,8 @@ const POLE_MOVES: &[NativeDanceMove] = &[
         dict: "scripted@businesses@strip_club@joh@pole_dancer@pose_c_and_d",
         clip: "c_low_base_ped_00",
         looping: true,
-        grip_right: 0.00,
-        grip_fwd: 0.34,
+        grip_right: 0.21,
+        grip_fwd: -0.10,
         base_z_offset: 0.0,
     },
     NativeDanceMove {
@@ -243,7 +243,7 @@ const POLE_MOVES: &[NativeDanceMove] = &[
         clip: "e_low_base_ped_00",
         looping: true,
         grip_right: 0.00,
-        grip_fwd: 0.34,
+        grip_fwd: -0.04,
         base_z_offset: 0.0,
     },
     NativeDanceMove {
@@ -340,6 +340,8 @@ enum DanceMode {
         floor_z: f32,
         stand_pos: Vec3,
         stand_yaw: f32,
+        nudge_pos: Vec3,
+        nudge_yaw: f32,
         exit_pos: Vec3,
         exit_yaw: f32,
         locked_ped: usize,
@@ -784,9 +786,42 @@ fn compute_pole_transforms(
     compute_pole_transforms_with_yaw(pole_center, floor_z, yaw, mv, POLE_EXIT_STANDOFF_M)
 }
 
+/// Selects the true flat floor Z around an apartment or non-stage pole from candidate downward
+/// `WorldProbe` hits, rejecting elevated furniture surfaces (glass coffee table, couch cushions,
+/// pole base flanges > `player_floor_z + 0.12m`) and drop-offs (< `player_floor_z - 0.22m`).
+pub(crate) fn select_flat_pole_floor_z(player_floor_z: f32, candidate_hits: &[f32]) -> f32 {
+    let mut min_valid = f32::INFINITY;
+    let mut valid = [0.0f32; 8];
+    let mut count = 0usize;
+    for &z in candidate_hits {
+        if z.is_finite() && z <= player_floor_z + 0.12 && z >= player_floor_z - 0.22 {
+            if count < valid.len() {
+                valid[count] = z;
+                count += 1;
+            }
+            if z < min_valid {
+                min_valid = z;
+            }
+        }
+    }
+    if count == 0 {
+        return player_floor_z;
+    }
+    let mut sum = 0.0f32;
+    let mut n = 0usize;
+    for &z in &valid[..count] {
+        if (z - min_valid) <= 0.04 {
+            sum += z;
+            n += 1;
+        }
+    }
+    (sum / (n.max(1) as f32)).clamp(player_floor_z - 0.15, player_floor_z + 0.12)
+}
+
 /// Checks via live `WorldProbe` whether standing at `yaw` facing `pole_center` keeps Lucia squarely
-/// on solid same-level stage deck (`|deck_z - floor_z| <= 0.14m`) with chest-height clearance behind her.
-fn is_pole_yaw_open_on_deck(pole_center: Vec3, floor_z: f32, yaw: f32) -> bool {
+/// on solid same-level floor/stage deck (`|deck_z - floor_z| <= 0.14m`) with horizontal clearance
+/// behind her at chest height (`+1.05m`) and optionally knee/coffee-table height (`+0.42m`).
+fn is_pole_yaw_open_on_deck(pole_center: Vec3, floor_z: f32, yaw: f32, check_low_furniture: bool) -> bool {
     let (sy, cy) = yaw.sin_cos();
     let back_x = sy;
     let back_y = -cy;
@@ -806,12 +841,24 @@ fn is_pole_yaw_open_on_deck(pole_center: Vec3, floor_z: f32, yaw: f32) -> bool {
     // 2) Horizontal clearance behind Lucia at chest height (skip the pole's own 0.10m core)
     let clear_start = Vec3::new(pole_center.x + back_x * 0.12, pole_center.y + back_y * 0.12, floor_z + 1.05);
     let clear_end = Vec3::new(pole_center.x + back_x * 0.65, pole_center.y + back_y * 0.65, floor_z + 1.05);
-    probe_world_ray(clear_start, clear_end, WORLD_PROBE_FLAGS_MAP_AND_PROPS).is_none()
+    if probe_world_ray(clear_start, clear_end, WORLD_PROBE_FLAGS_MAP_AND_PROPS).is_some() {
+        return false;
+    }
+    // 3) Low furniture clearance (coffee table / couch / ottoman at +0.42m above floor)
+    if check_low_furniture {
+        let low_start = Vec3::new(pole_center.x + back_x * 0.14, pole_center.y + back_y * 0.14, floor_z + 0.42);
+        let low_end = Vec3::new(pole_center.x + back_x * 0.68, pole_center.y + back_y * 0.68, floor_z + 0.42);
+        if probe_world_ray(low_start, low_end, WORLD_PROBE_FLAGS_MAP_AND_PROPS).is_some() {
+            return false;
+        }
+    }
+    true
 }
 
 /// Live `WorldProbe`-validated variant of `compute_pole_transforms`: keeps Lucia's natural approach
-/// direction when open on the stage deck, and smoothly rotates to the nearest open stage-deck angle
-/// if the approach direction would hang off a stage edge or clip a wall/railing.
+/// direction when open on the floor/stage deck, and smoothly rotates to the nearest open angle
+/// (preferring full knee+chest clearance away from low furniture like the apartment coffee table)
+/// if the approach direction would hang off a stage edge or clip a table/wall/railing.
 fn compute_pole_transforms_live(
     pole_center: Vec3,
     floor_z: f32,
@@ -827,9 +874,21 @@ fn compute_pole_transforms_live(
         away.y /= len;
     }
     let preferred_yaw = away.x.atan2(-away.y); // same as (-(-away.x)).atan2(-away.y)
-    let stand_yaw = select_open_pole_yaw(preferred_yaw, |y| {
-        is_pole_yaw_open_on_deck(pole_center, floor_z, y)
+    let mut any_full_open = false;
+    let stand_yaw_full = select_open_pole_yaw(preferred_yaw, |y| {
+        let ok = is_pole_yaw_open_on_deck(pole_center, floor_z, y, true);
+        if ok {
+            any_full_open = true;
+        }
+        ok
     });
+    let stand_yaw = if any_full_open {
+        stand_yaw_full
+    } else {
+        select_open_pole_yaw(preferred_yaw, |y| {
+            is_pole_yaw_open_on_deck(pole_center, floor_z, y, false)
+        })
+    };
     // Ensure exit point lands on solid stage deck too (pull in to 0.50m if 0.78m is past the lip).
     let (sy, cy) = stand_yaw.sin_cos();
     let ex_full_x = pole_center.x + sy * POLE_EXIT_STANDOFF_M;
@@ -1147,25 +1206,46 @@ fn scan_nearby_stripper_pole(
             raw_pos.y + right.y * mid.x + fwd.y * mid.y + up.y * mid.z,
             raw_pos.z + right.z * mid.x + fwd.z * mid.y + up.z * mid.z,
         );
-        // Probe solid map floor 0.35m toward the player from the pole axis so the ray never hits
-        // the pole's own top/base flange.
-        let mut to_pl = Vec3::new(player_pos.x - pole_center.x, player_pos.y - pole_center.y, 0.0);
-        let to_pl_len = (to_pl.x * to_pl.x + to_pl.y * to_pl.y).sqrt();
-        if to_pl_len > 0.05 {
-            to_pl.x /= to_pl_len;
-            to_pl.y /= to_pl_len;
-        } else {
-            to_pl = Vec3::new(0.0, -1.0, 0.0);
-        }
-        let probe_x = pole_center.x + to_pl.x * 0.35;
-        let probe_y = pole_center.y + to_pl.y * 0.35;
-        let floor_z = probe_world_ray(
-            Vec3::new(probe_x, probe_y, player_pos.z + 0.40),
-            Vec3::new(probe_x, probe_y, player_pos.z - 2.00),
+        // Determine the true floor Z under the pole:
+        // - For apartment / non-stage poles (`nm16_apt1b_lounge_pole*` or `!on_shift`), probe 4
+        //   cardinal points at `r = 0.42m` plus under the player and reject any elevated furniture
+        //   hit (glass coffee table, couch cushions, pole flange > `player_floor_z + 0.12m`).
+        // - For raised club stage poles (`on_shift`), use `probe_stage_deck_floor_z` so approaching
+        //   from the lower club floor still locks onto the raised stage deck.
+        let is_apt_pole = key64 == APT_LOUNGE_POLE_TIDY_KEY || key64 == APT_LOUNGE_POLE_KEY;
+        let player_floor_z = probe_world_ray(
+            Vec3::new(player_pos.x, player_pos.y, player_pos.z + 0.40),
+            Vec3::new(player_pos.x, player_pos.y, player_pos.z - 2.00),
             WORLD_PROBE_FLAGS_MAP,
         )
         .map(|h| h.z)
+        .filter(|&z| (z - (player_pos.z - PED_STANDING_HALF_HEIGHT)).abs() <= 0.35)
         .unwrap_or(player_pos.z - PED_STANDING_HALF_HEIGHT);
+        let floor_z = if is_apt_pole || !on_shift {
+            let mut hits = [0.0f32; 5];
+            let mut n = 0usize;
+            for &(ox, oy) in &[
+                (0.42f32, 0.0f32),
+                (-0.42, 0.0),
+                (0.0, 0.42),
+                (0.0, -0.42),
+            ] {
+                if let Some(h) = probe_world_ray(
+                    Vec3::new(pole_center.x + ox, pole_center.y + oy, player_floor_z + 0.50),
+                    Vec3::new(pole_center.x + ox, pole_center.y + oy, player_floor_z - 1.20),
+                    WORLD_PROBE_FLAGS_MAP,
+                ) {
+                    hits[n] = h.z;
+                    n += 1;
+                }
+            }
+            hits[n] = player_floor_z;
+            n += 1;
+            select_flat_pole_floor_z(player_floor_z, &hits[..n])
+        } else {
+            probe_stage_deck_floor_z(pole_center.x, pole_center.y, player_pos.z)
+                .unwrap_or(player_floor_z)
+        };
         let center_z_min = raw_pos.z + bb_min.z;
         if geo_hit && (center_z_min - floor_z).abs() > 1.25 {
             return;
@@ -1612,6 +1692,61 @@ pub fn is_pole_dancing() -> Option<(Vec3, f32, usize, u8)> {
     }
 }
 
+/// Live gamepad / positioning nudge for an active pole dance (`RB + Sticks / D-Pad` and `RB + L3`
+/// reset). Applies world-space XY/Z offset and yaw rotation around the pole, preserving the offset
+/// when cycling pole moves. Returns `true` if a pole dance was active and updated.
+pub fn nudge_active_pole_dance(dxyz_world: Vec3, dyaw: f32, reset: bool) -> bool {
+    let Ok(mut st) = STATE.lock() else {
+        return false;
+    };
+    let move_idx = st.move_idx;
+    let DanceMode::Pole {
+        pole_pos,
+        floor_z,
+        ref mut stand_pos,
+        stand_yaw,
+        ref mut nudge_pos,
+        ref mut nudge_yaw,
+        locked_ped,
+        ..
+    } = st.dance_mode
+    else {
+        return false;
+    };
+    if reset {
+        *nudge_pos = Vec3::ZERO;
+        *nudge_yaw = 0.0;
+    } else {
+        nudge_pos.x = (nudge_pos.x + dxyz_world.x).clamp(-1.5, 1.5);
+        nudge_pos.y = (nudge_pos.y + dxyz_world.y).clamp(-1.5, 1.5);
+        nudge_pos.z = (nudge_pos.z + dxyz_world.z).clamp(-0.85, 0.85);
+        let ny = *nudge_yaw + dyaw;
+        *nudge_yaw = ny.sin().atan2(ny.cos());
+    }
+    let ey = stand_yaw + *nudge_yaw;
+    let eff_yaw = ey.sin().atan2(ey.cos());
+    let mv = POLE_MOVES[move_idx % POLE_MOVES.len()];
+    let new_anchor = compute_pole_move_anchor(
+        pole_pos,
+        floor_z,
+        eff_yaw,
+        mv.grip_right,
+        mv.grip_fwd,
+        mv.base_z_offset,
+    )
+    .add(*nudge_pos);
+    *stand_pos = new_anchor;
+    let ped = if locked_ped != 0 {
+        locked_ped
+    } else {
+        local_player_ped().unwrap_or(0)
+    };
+    if ped != 0 {
+        undress::request_pole_move(ped, new_anchor, eff_yaw);
+    }
+    true
+}
+
 /// True when Lucia is currently standing within interaction range of a real stripper pole.
 pub fn is_near_pole() -> bool {
     STATE.lock().is_ok_and(|st| st.nearby_pole.is_some())
@@ -1651,6 +1786,8 @@ pub fn request_start_nearby_pole_dance() -> bool {
         floor_z: pole.floor_z,
         stand_pos,
         stand_yaw,
+        nudge_pos: Vec3::ZERO,
+        nudge_yaw: 0.0,
         exit_pos,
         exit_yaw,
         locked_ped: player,
@@ -1664,7 +1801,7 @@ pub fn request_start_nearby_pole_dance() -> bool {
     HAS_SCRIPT_WORK.store(true, Ordering::Release);
     undress::request_toast(
         "STRIPPER POLE",
-        "Dancing on the pole! [Y/E] Next Move, [X/G] Strip, [B] Stop",
+        "Dancing on the pole! [Y/E] Next Move, [X/G] Strip, [B] Stop | RB+Sticks: Move",
         3.5,
     );
     tracing::info!(
@@ -1690,7 +1827,15 @@ pub fn request_stop_pole_dance(restore_outfit: bool) {
 pub fn request_abort(reason: &str) {
     let now = crate::now_ms();
     let Ok(mut st) = STATE.lock() else { return };
+    let had_pole = st.nearby_pole.take().is_some();
+    let had_prompts =
+        st.prompt_primary.is_some() || st.prompt_secondary.is_some() || st.prompt_cancel.is_some();
     if st.dance_mode == DanceMode::None && st.solicit == SolicitPhase::Idle {
+        if had_pole || had_prompts {
+            set_desired_prompts(&mut st, None, None, None);
+            crate::prompt::reset_escort_latches();
+            HAS_SCRIPT_WORK.store(true, Ordering::Release);
+        }
         return;
     }
     tracing::info!("intimacy[escort]: aborting ({reason})");
@@ -1977,6 +2122,8 @@ pub fn tick_frame(
                     floor_z: pole.floor_z,
                     stand_pos,
                     stand_yaw,
+                    nudge_pos: Vec3::ZERO,
+                    nudge_yaw: 0.0,
                     exit_pos,
                     exit_yaw,
                     locked_ped: player,
@@ -1990,7 +2137,7 @@ pub fn tick_frame(
                 just_started_pole = true;
                 undress::request_toast(
                     "STRIPPER POLE",
-                    "Dancing on the pole! [Y/E] Next Move, [X/G] Strip, [B] Stop",
+                    "Dancing on the pole! [Y/E] Next Move, [X/G] Strip, [B] Stop | RB+Sticks: Move",
                     3.5,
                 );
                 tracing::info!(
@@ -2083,19 +2230,32 @@ pub fn tick_frame(
                     }
                     let next_idx = (st.move_idx + 1) % bank_len.max(1);
                     st.move_idx = next_idx;
-                    if let DanceMode::Pole { pole_pos, floor_z, ref mut stand_pos, stand_yaw, locked_ped, .. } = st.dance_mode {
+                    if let DanceMode::Pole {
+                        pole_pos,
+                        floor_z,
+                        ref mut stand_pos,
+                        stand_yaw,
+                        nudge_pos,
+                        nudge_yaw,
+                        locked_ped,
+                        ..
+                    } = st.dance_mode
+                    {
                         let mv = POLE_MOVES[next_idx];
+                        let ey = stand_yaw + nudge_yaw;
+                        let eff_yaw = ey.sin().atan2(ey.cos());
                         let new_anchor = compute_pole_move_anchor(
                             pole_pos,
                             floor_z,
-                            stand_yaw,
+                            eff_yaw,
                             mv.grip_right,
                             mv.grip_fwd,
                             mv.base_z_offset,
-                        );
+                        )
+                        .add(nudge_pos);
                         *stand_pos = new_anchor;
                         let ped = if locked_ped != 0 { locked_ped } else { player };
-                        undress::request_pole_move(ped, new_anchor, stand_yaw);
+                        undress::request_pole_move(ped, new_anchor, eff_yaw);
                     }
                     st.pole_ground_next_ms = 0;
                     st.pole_ground_samples_left = 0;
@@ -3021,8 +3181,11 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
 
     // 1) Sync native `CUiPrompt` slots [6..9] (only if `strip_club` does not currently own them)
     if st.prompts_dirty && !crate::strip_club::owns_escort_prompts() {
-        st.prompts_dirty = false;
-        crate::prompt::set_escort_prompts(st.prompt_primary, st.prompt_secondary, st.prompt_cancel);
+        if crate::prompt::set_escort_prompts(st.prompt_primary, st.prompt_secondary, st.prompt_cancel) {
+            st.prompts_dirty = false;
+        } else {
+            HAS_SCRIPT_WORK.store(true, Ordering::Release);
+        }
     }
 
     // 2) Sync native bottom-center mission objective bar (`uiObjectivesDataProvider`)
@@ -4044,5 +4207,30 @@ mod tests {
         assert_eq!(cache.len(), 1);
         upsert_snapped_stage_pole(&mut cache, Vec3::new(-681.57, 1217.62, 4.26), 2.86, 0.025);
         assert_eq!(cache.len(), 2);
+    }
+
+    #[test]
+    fn flat_pole_floor_z_rejects_coffee_table_and_couch_hits() {
+        // Apartment floor at 3.20m; glass coffee table top at +0.45m (3.65m), couch cushion at +0.48m
+        let player_floor_z = 3.20;
+        let z = select_flat_pole_floor_z(player_floor_z, &[3.65, 3.68, 3.21, 3.19]);
+        assert!((z - 3.20).abs() < 1e-4, "must reject coffee table/couch and average true floor hits, got {z}");
+
+        // Even if ALL surrounding probes hit elevated furniture around the pole, fall back cleanly
+        // to `player_floor_z` instead of floating Lucia 45cm in the air!
+        let z_all_high = select_flat_pole_floor_z(player_floor_z, &[3.65, 3.70, 3.55]);
+        assert!((z_all_high - player_floor_z).abs() < 1e-4, "all-high fallback got {z_all_high}");
+
+        // Drop-off/basement ray (< player_floor_z - 0.22m) is also rejected
+        let z_drop = select_flat_pole_floor_z(player_floor_z, &[1.10, 3.205, 3.65]);
+        assert!((z_drop - 3.205).abs() < 1e-4, "drop-off hit should be rejected, got {z_drop}");
+
+        // Verify calibrated native grips on Pose C (Low) and Pose E (Low)
+        let pose_c = POLE_MOVES.iter().find(|m| m.clip == "c_low_base_ped_00").unwrap();
+        assert!((pose_c.grip_right - 0.21).abs() < 1e-4);
+        assert!((pose_c.grip_fwd - (-0.10)).abs() < 1e-4);
+        let pose_e = POLE_MOVES.iter().find(|m| m.clip == "e_low_base_ped_00").unwrap();
+        assert!(pose_e.grip_right.abs() < 1e-4);
+        assert!((pose_e.grip_fwd - (-0.04)).abs() < 1e-4);
     }
 }

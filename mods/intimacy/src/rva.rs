@@ -1685,7 +1685,12 @@ pub fn item_def_exists(item: u32) -> bool {
 /// `0x5091e86de6196bc3` with an unstreamed hash `0x40e7319fd21fc0a5`), while `@123e010` escorts
 /// stream `@123e010` cleanly so their `v2`/`v4` genital variants (`0x9D90_363B` / `0xC152_FDC0`)
 /// and exact skin-tone diffuses are resident.
-pub fn preload_mandy_nude_files(target_ped: usize, is_mandy: bool, genitals_item: u32) {
+pub fn preload_mandy_nude_files(
+    target_ped: usize,
+    is_mandy: bool,
+    genitals_item: u32,
+    need_stage_lingerie: bool,
+) {
     let b = base();
     if b == 0 {
         return;
@@ -1697,7 +1702,9 @@ pub fn preload_mandy_nude_files(target_ped: usize, is_mandy: bool, genitals_item
         tracing::warn!("intimacy: could not resolve target model number for nude file preload");
         return;
     };
-    let need_vicki = is_mandy || genitals_item == crate::undress::ITEM_GENITALS_VICKI_TAN;
+    let need_vicki = is_mandy
+        || need_stage_lingerie
+        || genitals_item == crate::undress::ITEM_GENITALS_VICKI_TAN;
     let need_vicki_genitals = genitals_item == crate::undress::ITEM_GENITALS_VICKI_TAN;
     let need_all_tones = !is_mandy
         && matches!(
