@@ -28,6 +28,8 @@ jobs:
         run: cargo test --lib --manifest-path mods/chainsaw/Cargo.toml
       - name: Test car-wardrobe plugin
         run: cargo test --lib --manifest-path mods/car-wardrobe/Cargo.toml
+      - name: Test lucia-emotes plugin
+        run: cargo test --lib --manifest-path mods/lucia-emotes/Cargo.toml
       - name: Test Mandy Areola Patcher
         run: cargo test --manifest-path tools/mandy-areola-patcher/Cargo.toml
       - name: Test Pester UI Art Patcher

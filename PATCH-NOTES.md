@@ -1,3 +1,15 @@
+## BBC Mods v0.7.44 + BBC Mod Manager v0.3.44 — Patch Notes
+
+### NEW — Lucia Emotes v0.1.0 (`mods/lucia_emotes.dll`)
+- **Native 4th Radial Wheel Tab (`WEAPONS | ITEMS | EMOTES | CLOTHES`):** Clones and injects a real native `EMOTES` tab pill directly into `SP_Tabs` between `ITEMS` and `CLOTHES` (cycle with `RB` / `Q`), with full 8-slot radial stick/mouse rotation, frame-synced fade alpha, active tab highlight, and automatic female-only gating (**Lucia**, **Mandy**, **Vicki**, and female swaps — automatically hides on **Jason**).
+- **71 Native `anim.rpf` Clips + 12 Starter Solo `.panim` Poses:** Organized across 8 radial slots with custom 128×128 MSAA Scaleform icons — **Twerk (18)**, **Seductive Dance (13)**, **Strip & Tease (17)**, **Floor & Lounge (8)**, **Flirt & Model (15)**, **Custom Poses (12 starter `.panim` + drop-in `mods/lucia_emotes/poses/` folder)**, **Facial Mood (5 native FaceEngine moods)**, and **Stop Emote**.
+- **Native In-Emote `CUiPrompt` Controls & Mod Settings:** Full Keyboard+Mouse and Xbox/DualSense controller support (`LT`/`RT` or `Left`/`Right` to cycle variants on the wheel, `Y`/`E` Next Variant, `X`/`R` Cycle Facial Mood, `B`/`V` or movement to Stop) plus live toggles under **Pause Menu → Mod Settings → Lucia Emotes**.
+
+### BBC Mod Manager v0.3.44
+- Added **Lucia Emotes** (`mods/lucia_emotes.dll` + 12 starter `.panim` poses in `mods/lucia_emotes/poses/`) as its own selectable plugin mod in BBC Mod Manager (strictly additive pose extraction so user-added `.panim` poses are never overwritten or deleted on update/restore).
+
+---
+
 ## BBC Mods v0.7.43 + BBC Mod Manager v0.3.43 — Patch Notes
 
 ### Undress, Character Swap & Wardrobe v1.0.4 (`bbc_mods.dll`)

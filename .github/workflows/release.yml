@@ -69,6 +69,12 @@ jobs:
           cargo test --lib --manifest-path mods/car-wardrobe/Cargo.toml
           cargo build --release --manifest-path mods/car-wardrobe/Cargo.toml
 
+      - name: Test & build Lucia Emotes plugin (lucia_emotes.dll)
+        shell: pwsh
+        run: |
+          cargo test --lib --manifest-path mods/lucia-emotes/Cargo.toml
+          cargo build --release --manifest-path mods/lucia-emotes/Cargo.toml
+
       - name: Test & build VI CBBE plugin & Preset Installer (vi_body.dll + VI-Body-Preset-Installer.exe)
         shell: pwsh
         run: |
@@ -108,9 +114,11 @@ jobs:
             --plugin "mods/chainsaw/target/release/chainsaw.dll" `
             --plugin "mods/vi-body/target/release/vi_body.dll" `
             --plugin "mods/car-wardrobe/target/release/car_wardrobe.dll" `
+            --plugin "mods/lucia-emotes/target/release/lucia_emotes.dll" `
             --radio-tools "mods/custom-radio/tools" `
             --intimacy-packs "mods/intimacy/packs" `
             --body-presets "mods/vi-body/starter-presets" `
+            --emote-poses "mods/lucia-emotes/poses" `
             --preset-installer "mods/vi-body/target/release/VI-Body-Preset-Installer.exe" `
             --patch-notes "PATCH-NOTES.md" `
             --manager "dist/BBC-Mod-Manager.exe" `
@@ -131,9 +139,11 @@ jobs:
             --plugin "mods/chainsaw/target/release/chainsaw.dll" `
             --plugin "mods/vi-body/target/release/vi_body.dll" `
             --plugin "mods/car-wardrobe/target/release/car_wardrobe.dll" `
+            --plugin "mods/lucia-emotes/target/release/lucia_emotes.dll" `
             --radio-tools "mods/custom-radio/tools" `
             --intimacy-packs "mods/intimacy/packs" `
             --body-presets "mods/vi-body/starter-presets" `
+            --emote-poses "mods/lucia-emotes/poses" `
             --preset-installer "mods/vi-body/target/release/VI-Body-Preset-Installer.exe" `
             --patch-notes "PATCH-NOTES.md" `
             --manager "dist/BBC-Mod-Manager.exe" `

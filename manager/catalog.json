@@ -1,5 +1,5 @@
 {
-  "version": "0.7.43",
+  "version": "0.7.44",
   "base": "LARP & VODKA (Universal)",
   "package": null,
   "previous": [],
@@ -67,6 +67,44 @@
           "label": "Car Trunk Wardrobe",
           "help": "Show a native 3D Wardrobe prompt at the back of your Personal Vehicle or last-driven car to open the game's Safehouse Wardrobe.",
           "needs": null,
+          "default_on": true
+        }
+      ]
+    },
+    {
+      "id": "lucia-emotes",
+      "name": "Lucia Emotes",
+      "version": "0.1.0",
+      "tag": "EMOTES",
+      "always_on": false,
+      "description": "Adds a native 4th EMOTES tab straight into the loadout radial wheel (WEAPONS | ITEMS | EMOTES | CLOTHES via RB / Q) for Lucia and female character swaps (Mandy, Vicki, etc. — automatically hides on Jason). Includes 71 native anim.rpf twerk, seductive dance, strip & tease, floor/lounge, and flirt/model clips, 12 starter custom solo .panim poses (plus drop-in mods/lucia_emotes/poses/ support), 8 custom 128x128 radial wheel icons, 5 native FaceEngine facial moods, and native bottom-right CUiPrompt controls (Y/E Next Variant, X/R Facial Mood, B/V Stop).",
+      "switches": [
+        {
+          "key": "lucia_emotes.enabled",
+          "label": "Enable Lucia Emotes Tab",
+          "help": "Adds a native EMOTES tab to the loadout wheel (WEAPONS | ITEMS | EMOTES | CLOTHES via Q / RB) for Lucia and female character swaps.",
+          "needs": null,
+          "default_on": true
+        },
+        {
+          "key": "lucia_emotes.expressions",
+          "label": "Enable Facial Expressions",
+          "help": "Layers seductive native FaceEngine expressions (Flirty Smile, Lip Bite, Kissy Face, Sultry Gaze) while performing emotes.",
+          "needs": "lucia_emotes.enabled",
+          "default_on": true
+        },
+        {
+          "key": "lucia_emotes.move_to_cancel",
+          "label": "Move to Cancel Emote",
+          "help": "Automatically blends out of any active emote or pose when you press WASD or push the left stick.",
+          "needs": "lucia_emotes.enabled",
+          "default_on": true
+        },
+        {
+          "key": "lucia_emotes.panim_jiggle",
+          "label": "Custom .panim Breast & Butt Jiggle",
+          "help": "Enables live spring-damper breast and buttock physics during Custom .panim solo poses.",
+          "needs": "lucia_emotes.enabled",
           "default_on": true
         }
       ]
