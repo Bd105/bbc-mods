@@ -97,6 +97,7 @@ const HAPTICS_GAINS: &[f32] = &[0.0, 0.55, 0.90, 1.30];
 static DS_HAPTICS_CHOICE: AtomicUsize = AtomicUsize::new(2);
 static PELVIS_IMPACT: Mutex<haptics::PelvisImpactTracker> =
     Mutex::new(haptics::PelvisImpactTracker::new());
+static RUMBLE_ON: AtomicBool = AtomicBool::new(true);
 static DS_TRIGGERS_ON: AtomicBool = AtomicBool::new(true);
 
 fn apply_haptics_setting() {
@@ -106,28 +107,35 @@ fn apply_haptics_setting() {
     haptics::set_gain(HAPTICS_GAINS[idx]);
 }
 
-/// Computes standard controller rumble intensity (`0..=255`) for Xbox / Bluetooth controllers when
-/// DualSense USB HD haptics is unavailable (`usb_connected == false`), scaled by `HAPTICS_GAINS`.
+/// Computes standard controller rumble intensity (`0..=255`) for Xbox / Bluetooth controllers (or
+/// wired DualSense when HD Haptics is Off), gated by `rumble_on` and scaled by `HAPTICS_GAINS`.
 #[inline]
 fn compute_rumble_fallback_intensity(
+    rumble_on: bool,
     usb_connected: bool,
     choice_idx: usize,
     base_intensity: f32,
 ) -> i32 {
-    if usb_connected || choice_idx == 0 {
+    if !rumble_on || !base_intensity.is_finite() {
         return 0;
     }
-    let gain = HAPTICS_GAINS[choice_idx.min(HAPTICS_GAINS.len() - 1)];
-    if gain <= 0.001 || !base_intensity.is_finite() {
+    // Avoid double-rumbling when DualSense USB HD haptics is actively driving the voice coils.
+    if usb_connected && choice_idx > 0 {
         return 0;
     }
+    let gain = if choice_idx == 0 {
+        HAPTICS_GAINS[2] // Medium default when HD Haptics is Off but Controller Rumble is On
+    } else {
+        HAPTICS_GAINS[choice_idx.min(HAPTICS_GAINS.len() - 1)]
+    };
     (base_intensity * gain).round().clamp(0.0, 255.0) as i32
 }
 
 /// Fires native `PAD::SET_CONTROL_SHAKE` rumble on Xbox, Bluetooth DualSense, and other standard
-/// controllers whenever DualSense USB 4-channel HD haptics is not connected.
+/// controllers whenever `intimacy.rumble` is enabled and USB HD haptics is not actively driving.
 pub(crate) fn trigger_pad_rumble_fallback(duration_ms: i32, base_intensity: f32) {
     let intensity = compute_rumble_fallback_intensity(
+        RUMBLE_ON.load(Ordering::Acquire),
         haptics::is_usb_connected(),
         DS_HAPTICS_CHOICE.load(Ordering::Acquire),
         base_intensity,
@@ -2289,6 +2297,14 @@ fn register_switches() {
         get: || flirt::difficulty_idx(),
         set: |i| flirt::set_difficulty_idx(i),
     });
+    register(Switch {
+        group: "Intimacy",
+        key: "intimacy.rumble",
+        label: "Controller Rumble",
+        help: "Triggers standard controller vibration on thrust impacts, scene start, stage switches, and Flirt accepts (for Xbox, Bluetooth, or when DualSense HD Haptics is Off).",
+        get: || RUMBLE_ON.load(Ordering::Acquire),
+        set: |on| RUMBLE_ON.store(on, Ordering::Release),
+    });
     register_choice(Choice {
         group: "Intimacy",
         key: "intimacy.dismiss_all_followers",
@@ -3399,14 +3415,17 @@ mod tests {
     fn standard_rumble_fallback_drives_xbox_and_bluetooth_when_usb_hd_absent() {
         use super::compute_rumble_fallback_intensity;
 
-        // When DualSense USB HD haptics is connected, fallback stays silent to avoid double rumble.
-        assert_eq!(compute_rumble_fallback_intensity(true, 2, 200.0), 0);
-        // When user turns haptics Off (0), fallback stays silent.
-        assert_eq!(compute_rumble_fallback_intensity(false, 0, 200.0), 0);
+        // When Controller Rumble toggle is Off, fallback always stays silent.
+        assert_eq!(compute_rumble_fallback_intensity(false, false, 2, 200.0), 0);
+        assert_eq!(compute_rumble_fallback_intensity(false, true, 0, 200.0), 0);
+        // When DualSense USB HD haptics is connected & enabled, fallback stays silent to avoid double rumble.
+        assert_eq!(compute_rumble_fallback_intensity(true, true, 2, 200.0), 0);
+        // When USB DualSense has HD Haptics Off (0) but Controller Rumble On, fallback fires cleanly.
+        assert!(compute_rumble_fallback_intensity(true, true, 0, 180.0) > 0);
         // Xbox / Bluetooth controllers scale cleanly across Subtle / Medium / Strong and clamp at 255.
-        let low = compute_rumble_fallback_intensity(false, 1, 180.0);
-        let med = compute_rumble_fallback_intensity(false, 2, 180.0);
-        let high = compute_rumble_fallback_intensity(false, 3, 220.0);
+        let low = compute_rumble_fallback_intensity(true, false, 1, 180.0);
+        let med = compute_rumble_fallback_intensity(true, false, 2, 180.0);
+        let high = compute_rumble_fallback_intensity(true, false, 3, 220.0);
         assert!(low > 0 && med > low && high == 255, "got low={low} med={med} high={high}");
     }
 }
