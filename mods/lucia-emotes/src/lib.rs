@@ -298,7 +298,9 @@ unsafe fn start_pick_locked(ped: usize, slot: usize, var_idx: usize, now: u64) {
                 return;
             };
             let yaw = entity_yaw(ped);
-            unsafe { freeze_entity_locked(ped, true) };
+            if !was_panim {
+                unsafe { freeze_entity_locked(ped, true) };
+            }
             if panim_driver::start_pose(ped, pos, yaw, &pose, was_panim) {
                 if let Some(skel) = entity_skeleton(ped) {
                     face::set_active(true, skel);
@@ -313,11 +315,13 @@ unsafe fn start_pick_locked(ped: usize, slot: usize, var_idx: usize, now: u64) {
                     };
                 }
                 sdk::log(&format!(
-                    "lucia_emotes: playing solo .panim pose '{}' ({}, {} frames @ {:.1} fps)",
-                    pose.label, pose.file_name, pose.frame_count, pose.fps
+                    "lucia_emotes: playing solo .panim pose '{}' ({}, {} frames @ {:.1} fps, anchor=({:.2}, {:.2}, {:.2}), yaw={:.2})",
+                    pose.label, pose.file_name, pose.frame_count, pose.fps, pos.x, pos.y, pos.z, yaw
                 ));
             } else {
-                unsafe { freeze_entity_locked(ped, false) };
+                if !was_panim {
+                    unsafe { freeze_entity_locked(ped, false) };
+                }
                 sdk::log(&format!("lucia_emotes: FAILED to start solo .panim '{}'", pose.label));
             }
         }
@@ -700,7 +704,7 @@ pub extern "C" fn bbc_mod_init(base_addr: usize, tls_index: u32) {
     rva::BASE.store(base_addr, Ordering::Release);
     let has_sdk = sdk::init(tls_index);
     sdk::log(&format!(
-        "lucia_emotes: v0.1.0 initializing (base={base_addr:#x}, tls_index={tls_index}, bbc_sdk={has_sdk}, data_dir={})",
+        "lucia_emotes: v0.1.1 initializing (base={base_addr:#x}, tls_index={tls_index}, bbc_sdk={has_sdk}, data_dir={})",
         sdk::data_dir().display()
     ));
 

@@ -208,19 +208,53 @@ pub const fn cs_joaat32(s: &str) -> u32 {
     h.wrapping_add(h << 15)
 }
 
-/// RAGE packed fixed-point world coordinate encoding (`1 / 256 m` per LSB).
+const SECTOR: f32 = 32.0;
+
+/// Unpacks a 16-byte RAGE 9 entity/camFrame packed world position (`x + sx*32, y + sy*32, z`).
+/// Matches `mods/intimacy/src/math.rs` (verified against `game_scarlett_master.exe` 1.0.2.1).
 #[inline]
-pub fn pack_world_pos(p: Vec3) -> [u32; 4] {
-    let enc = |v: f32| -> u32 { ((v as f64) * 256.0).round() as i64 as i32 as u32 };
-    [enc(p.x), enc(p.y), enc(p.z), 0]
+pub fn unpack_world_pos(raw: [u32; 4]) -> Vec3 {
+    let lx = f32::from_bits(raw[0]);
+    let ly = f32::from_bits(raw[1]);
+    let z = f32::from_bits(raw[2]);
+    let sx = (raw[3] & 0xFFFF) as i16 as f32;
+    let sy = (raw[3] >> 16) as i16 as f32;
+    Vec3::new(lx + sx * SECTOR, ly + sy * SECTOR, z)
 }
 
-/// Decodes RAGE packed fixed-point world coordinates (`[i32; 3] / 256.0`).
+/// Packs a world position into RAGE 9's 16-byte sector representation (`[lx, ly, z, sx|sy<<16]`).
 #[inline]
-pub fn unpack_world_pos(raw: [i32; 3]) -> Vec3 {
-    Vec3::new(
-        raw[0] as f32 * (1.0 / 256.0),
-        raw[1] as f32 * (1.0 / 256.0),
-        raw[2] as f32 * (1.0 / 256.0),
-    )
+pub fn pack_world_pos(p: Vec3) -> [u32; 4] {
+    let sx = (p.x / SECTOR).floor() as i32;
+    let sy = (p.y / SECTOR).floor() as i32;
+    let lx = p.x - (sx as f32) * SECTOR;
+    let ly = p.y - (sy as f32) * SECTOR;
+    let packed_sec = ((sx as i16 as u16) as u32) | (((sy as i16 as u16) as u32) << 16);
+    [lx.to_bits(), ly.to_bits(), p.z.to_bits(), packed_sec]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn packed_world_pos_round_trips_all_quadrants() {
+        let samples = [
+            Vec3::new(-2221.13, -5450.35, 3.43), // Key Lento / Mandy's house
+            Vec3::new(-678.25, 1229.50, 2.74),   // Jack of Hearts strip club
+            Vec3::new(1425.75, -310.125, 18.5),  // Vice City East
+            Vec3::new(0.0, 0.0, 1.0),            // Origin
+            Vec3::new(-32.0, 32.0, -0.5),        // Exact sector boundary
+        ];
+        for p in samples {
+            let packed = pack_world_pos(p);
+            let back = unpack_world_pos(packed);
+            assert!(back.dist(p) < 1e-4, "round-trip mismatch for {p:?}: packed={packed:#x?} -> {back:?}");
+        }
+        // Non-origin coordinates MUST encode non-zero 32 m sector indices in word 3.
+        let key_lento = pack_world_pos(Vec3::new(-2221.13, -5450.35, 3.43));
+        assert_ne!(key_lento[3], 0);
+        assert_eq!((key_lento[3] & 0xFFFF) as i16, -70);
+        assert_eq!((key_lento[3] >> 16) as i16, -171);
+    }
 }

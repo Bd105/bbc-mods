@@ -890,24 +890,27 @@ unsafe fn destroy_after_unshare(base: usize, src: *mut c_void, clone: *mut c_voi
 }
 
 /// Injects the real 4th `EMOTES` tab pill into `SP_Tabs` at index `2` (between `ITEMS` and `CLOTHES`),
-/// captures live ON/OFF pill styles, and syncs its Alpha/Visible/Style immediately!
-pub unsafe fn try_inject_from_vehicle_text(base: usize, veh_txt: usize) {
-    if INJECT_DISABLED.load(Ordering::Acquire) || base == 0 || !is_valid_ptr(veh_txt) {
+/// triggered from child `2` (`PRE_Tab_Items`, the LAST child of `SP_Tabs`) during `OnAttachedToTree`
+/// (`0x140669c67`). Triggering on the final child guarantees `0x140669c86` exits its `r14` loop
+/// immediately without ever dereferencing the freed pre-realloc `m_Children` buffer (eliminating
+/// the `+0x669cac` UAF crash while preserving exact in-tree layout timing!).
+pub unsafe fn try_inject_from_items_text(base: usize, items_txt: usize) {
+    if INJECT_DISABLED.load(Ordering::Acquire) || base == 0 || !is_valid_ptr(items_txt) {
         return;
     }
 
     // Walk up `+0x70` parent chain to locate `(PRE_Tab_Weapons, PRE_Tab_Vehicle, PRE_Tab_Items, SP_Tabs)`.
     let mut found_pair: Option<(usize, usize, usize, usize)> = None;
-    let mut cur = veh_txt;
+    let mut cur = items_txt;
     for _ in 0..4 {
         let Some(parent) = read_safe::<usize>(cur + 0x70).filter(|&p| is_valid_ptr(p)) else {
             break;
         };
         if let Some((cnt, kids)) = unsafe { container_children(base, parent as *mut c_void) } {
-            if cnt >= 3 && (unsafe { *kids.add(1) } as usize) == cur {
+            if cnt == 3 && (unsafe { *kids.add(2) } as usize) == cur {
                 let wpn = unsafe { *kids.add(0) } as usize;
-                let items = unsafe { *kids.add(2) } as usize;
-                found_pair = Some((wpn, cur, items, parent));
+                let veh = unsafe { *kids.add(1) } as usize;
+                found_pair = Some((wpn, veh, cur, parent));
                 break;
             }
         }
@@ -916,6 +919,10 @@ pub unsafe fn try_inject_from_vehicle_text(base: usize, veh_txt: usize) {
     let Some((src_wpn, pre_tab_veh, src_items, sp_tabs)) = found_pair else {
         return;
     };
+    let veh_txt = unsafe { find_uitext(base, pre_tab_veh as *mut c_void, 0) } as usize;
+    if !is_valid_ptr(veh_txt) {
+        return;
+    }
 
     let Some((count, children)) = (unsafe { container_children(base, sp_tabs as *mut c_void) }) else {
         return;

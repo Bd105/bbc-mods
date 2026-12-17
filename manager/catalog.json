@@ -1,5 +1,5 @@
 {
-  "version": "0.7.47",
+  "version": "0.7.48",
   "base": "LARP & VODKA (Universal)",
   "package": null,
   "previous": [],
@@ -74,7 +74,7 @@
     {
       "id": "lucia-emotes",
       "name": "Lucia Emotes",
-      "version": "0.1.0",
+      "version": "0.1.1",
       "tag": "EMOTES",
       "always_on": false,
       "description": "Adds a native 4th EMOTES tab straight into the loadout radial wheel (WEAPONS | ITEMS | EMOTES | CLOTHES via RB / Q) for Lucia and female character swaps (Mandy, Vicki, etc. — automatically hides on Jason). Includes 71 native anim.rpf twerk, seductive dance, strip & tease, floor/lounge, and flirt/model clips, 12 starter custom solo .panim poses (plus drop-in mods/lucia_emotes/poses/ support), 8 custom 128x128 radial wheel icons, 5 native FaceEngine facial moods, and native bottom-right CUiPrompt controls (Y/E Next Variant, X/R Facial Mood, B/V Stop).",

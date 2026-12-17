@@ -1,3 +1,21 @@
+## BBC Mods v0.7.48 + BBC Mod Manager v0.3.48 — Patch Notes
+
+### Lucia Emotes v0.1.1 (`mods/lucia_emotes.dll`)
+- **Fixed Custom Poses (Stars Slot / `.panim`) Teleporting to Vice City & Floating:**
+  - Switched `pack_world_pos` / `unpack_world_pos` / `entity_world_pos` to RAGE 9's verified 16-byte 32 m sector coordinate format (`[lx, ly, z, sx | (sy << 16)]`) and added automatic floor-clearance lift (`compute_solo_floor_lift_z`) so all 12 solo `.panim` poses stay anchored cleanly right where Lucia is standing.
+- **Fixed Strand Hair & Accessories Stretching During Kneeling / Reclining `.panim` Poses:**
+  - Ported the verified 5-hook `smhGroom` (`UpdateBBox`, `BuildSimDispatch`) & `SecMo` (`SyncNodeFlags`, `InitNodeFlags`, `UpdateSecondaryMotion`) hair/cloth protection pipeline into `panim_driver.rs` so strand hair stays cleanly skinned on Lucia's head and resumes full GPU hair simulation on emote exit.
+  - Added `SKEL_ROOT`-child delta propagation (`Watch_Root`, `PH_*`, root-parented accessories) and non-facial `part1+` body clothing/necklace/strap bind-pose resets (preserving VI CBBE morphs and `FaceEngine` head/facial bones) so chokers, straps, and accessories stay cleanly attached to her body.
+- **Fixed Running in Place After Stopping a Custom `.panim` Pose:**
+  - Pinned `FREEZE_ENTITY_POSITION` (`0x03C3_2630`) to `tid == 0` (`[thread_block + 0x1478] = 0`) and avoided redundant re-freezes when switching between `.panim` poses so stopping or moving out of any custom pose always unfreezes Lucia cleanly.
+- **Fixed Spawn-Time `SP_Tabs` Use-After-Free Crash (`+0x669cac`):**
+  - Triggered 4th `EMOTES` tab injection on `SP_Tabs` final child `2` (`PRE_Tab_Items`) instead of child `1` (`PRE_Tab_Vehicle`), eliminating the `UIContainer::OnAttachedToTree` `m_Children` reallocation UAF while preserving exact wheel layout timing.
+
+### BBC Mod Manager v0.3.48
+- Updated built-in catalog (`v0.7.48`) and universal DLL bundle for **Lucia Emotes v0.1.1**.
+
+---
+
 ## BBC Mods v0.7.47 + BBC Mod Manager v0.3.47 — Patch Notes
 
 ### VI CBBE — Body Studio v1.4.0 (`mods/vi_body.dll`)

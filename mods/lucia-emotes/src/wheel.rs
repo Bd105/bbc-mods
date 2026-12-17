@@ -98,9 +98,10 @@ const HIDE_ON_EMOTES_FIELDS: &[usize] = &[
     R_STOW_EN,
 ];
 
-// Observed to locate `PRE_Tab_Vehicle` + `SP_Tabs` once on the UI thread (NEVER overridden!).
-const WW_TAB_VEHICLE_LO: u32 = 0x155A_962C;
-const WW_TAB_VEHICLE_UP: u32 = 0x8F4C_1E6F;
+// Observed to locate `PRE_Tab_Items` (final child 2 of `SP_Tabs`, verified in `undress.rs:117-118`)
+// so `InsertChild(SP_Tabs, cloned, 2)` runs after `0x140669c74` has already loaded the last child!
+const WW_TAB_ITEMS_LO: u32 = 0xBDC3_1176;
+const WW_TAB_ITEMS_UP: u32 = 0xF522_DF79;
 const TXT_PROMPT_FALLBACK: u32 = 0xDD55_35F5;
 
 // Event channel & hashes (`HUD_QUICK_SELECT`)
@@ -1040,9 +1041,9 @@ unsafe extern "win64" fn hook_uitext_refresh(widget: usize) -> u8 {
     // (`EMOTES`) into `SP_Tabs` right between `ITEMS` and `CLOTHES` (once per `SP_Tabs` instance)!
     if read_safe::<usize>(widget) == Some(b + VT_TEXT) {
         if let Some(h) = read_safe::<u32>(widget + 0x198) {
-            if matches!(h, WW_TAB_VEHICLE_LO | WW_TAB_VEHICLE_UP) {
+            if matches!(h, WW_TAB_ITEMS_LO | WW_TAB_ITEMS_UP) {
                 IN_PILL_INJECT.with(|c| c.set(true));
-                unsafe { tab_pill::try_inject_from_vehicle_text(b, widget) };
+                unsafe { tab_pill::try_inject_from_items_text(b, widget) };
                 IN_PILL_INJECT.with(|c| c.set(false));
             }
         }

@@ -176,6 +176,38 @@ pub const ENTRY_CR_EXPR_PROCESS_ALL: &[u8] = &[
     0x55, 0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x78,
 ];
 
+// Strand Hair (`smhGroomInstance`) & Secondary Motion (`SecMo`) RVAs
+// Verified in `mods/intimacy/src/rva.rs` against `game_scarlett_master.exe` 1.0.2.1.
+pub const RVA_SMH_UPDATE_BBOX: usize = 0x04ED_DD90;
+pub const ENTRY_SMH_UPDATE_BBOX: &[u8] = &[
+    0x41, 0x57, 0x41, 0x56, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53, 0x48, 0x81, 0xEC, 0x90, 0x00, 0x00, 0x00,
+];
+pub const RVA_SMH_PACK_BBOX: usize = 0x04ED_E010;
+pub const ENTRY_SMH_PACK_BBOX: &[u8] = &[
+    0xC5, 0xF8, 0x28, 0x02, 0xC5, 0xE8, 0x57, 0xD2, 0xC4, 0xC1, 0x78, 0x28, 0x08,
+];
+pub const RVA_SMH_COMPUTE_BBOX: usize = 0x04ED_E150;
+pub const ENTRY_SMH_COMPUTE_BBOX: &[u8] = &[
+    0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53,
+];
+pub const RVA_SMH_BUILD_SIM_DISPATCH: usize = 0x051F_C540;
+pub const ENTRY_SMH_BUILD_SIM_DISPATCH: &[u8] = &[
+    0x41, 0x57, 0x41, 0x56, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53, 0x48, 0x83, 0xEC, 0x60,
+];
+pub const RVA_SECMO_SYNC_NODE_FLAGS: usize = 0x02BA_5D80;
+pub const ENTRY_SECMO_SYNC_NODE_FLAGS: &[u8] = &[
+    0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x30, 0x48, 0x89, 0xCF, 0x48, 0x89, 0xD6, 0x48, 0x8B, 0x4A, 0x40,
+];
+pub const RVA_SECMO_INIT_NODE_FLAGS: usize = 0x02BA_64C0;
+pub const ENTRY_SECMO_INIT_NODE_FLAGS: &[u8] = &[
+    0x56, 0x57, 0x55, 0x53, 0x48, 0x83, 0xEC, 0x28, 0x48, 0x8B, 0x19, 0x48, 0x89, 0xD6,
+];
+pub const RVA_ANIM_DIR_UPDATE_MOTION: usize = 0x04EE_CDC0;
+pub const ENTRY_ANIM_DIR_UPDATE_MOTION: &[u8] = &[
+    0x41, 0x56, 0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x78,
+];
+pub const RVA_SECMO_COMP_TYPE: usize = 0x0AB8_3D80;
+
 // ============================================================================
 // Native UI, Wheel, Input & Prompts
 // ============================================================================
@@ -273,6 +305,13 @@ pub fn verify_prologues(b: usize) -> bool {
         ("crSkeleton::Update", RVA_CR_SKELETON_UPDATE, ENTRY_CR_SKELETON_UPDATE),
         ("crSkeleton::PoseUpdate", RVA_CR_SKELETON_POSE_UPDATE, ENTRY_CR_SKELETON_POSE_UPDATE),
         ("crExpressions::ProcessAll", RVA_CR_EXPR_PROCESS_ALL, ENTRY_CR_EXPR_PROCESS_ALL),
+        ("smhGroom::UpdateBBox", RVA_SMH_UPDATE_BBOX, ENTRY_SMH_UPDATE_BBOX),
+        ("smhGroom::PackBBox", RVA_SMH_PACK_BBOX, ENTRY_SMH_PACK_BBOX),
+        ("smhGroom::ComputeBBox", RVA_SMH_COMPUTE_BBOX, ENTRY_SMH_COMPUTE_BBOX),
+        ("smhGroom::BuildSimDispatch", RVA_SMH_BUILD_SIM_DISPATCH, ENTRY_SMH_BUILD_SIM_DISPATCH),
+        ("SecMo::SyncNodeFlags", RVA_SECMO_SYNC_NODE_FLAGS, ENTRY_SECMO_SYNC_NODE_FLAGS),
+        ("SecMo::InitNodeFlags", RVA_SECMO_INIT_NODE_FLAGS, ENTRY_SECMO_INIT_NODE_FLAGS),
+        ("AnimDir::UpdateSecMo", RVA_ANIM_DIR_UPDATE_MOTION, ENTRY_ANIM_DIR_UPDATE_MOTION),
         ("TextLookup", RVA_TEXT_LOOKUP, ENTRY_TEXT_LOOKUP),
         ("UiEvent", RVA_UI_EVENT, ENTRY_UI_EVENT),
         ("UiReply", RVA_UI_REPLY, ENTRY_UI_REPLY),
@@ -378,8 +417,9 @@ pub fn is_vehicle_live(veh: usize) -> bool {
 }
 
 pub fn entity_world_pos(ent: usize) -> Option<Vec3> {
-    let raw = read_safe::<[i32; 3]>(ent + ENT_POS_OFF)?;
-    Some(unpack_world_pos(raw))
+    let raw = read_safe::<[u32; 4]>(ent + ENT_POS_OFF)?;
+    let p = unpack_world_pos(raw);
+    (p.x.is_finite() && p.y.is_finite() && p.z.is_finite()).then_some(p)
 }
 
 pub fn entity_yaw(ent: usize) -> f32 {
@@ -502,6 +542,14 @@ pub unsafe fn entity_to_ref16_locked(ent: usize) -> Option<EntityRef16> {
     ((out.lo | out.hi) != 0).then_some(out)
 }
 
+/// Freezes or unfreezes an entity's physics (`FREEZE_ENTITY_POSITION`, `0x143C32630`).
+///
+/// Binary-verified (`0x141A33B62` / `0x141171251` -> `0x144F61F00`): for peds (`kind == 3`),
+/// `FREEZE_ENTITY_POSITION` keys its freeze token by `(active_scrThread_id, 0x48391B87)` where
+/// `0x144F61F00` reads `[thread_block + 0x1478]`. Calling freeze/unfreeze from arbitrary script
+/// threads inside `hook_unlock` creates mismatched thread tokens and leaves the ped permanently
+/// frozen (running in place). Temporarily zeroing `[thread_block + 0x1478]` around the call pins
+/// both freeze and unfreeze to `tid == 0` (matching `scrThread::UpdateAll`), guaranteeing clean unfreeze.
 pub unsafe fn freeze_entity_locked(ent: usize, frozen: bool) {
     let b = base();
     if b == 0 || !is_valid_ptr(ent) {
@@ -510,9 +558,21 @@ pub unsafe fn freeze_entity_locked(ent: usize, frozen: bool) {
     let Some(r16) = (unsafe { entity_to_ref16_locked(ent) }) else {
         return;
     };
+    let tb = thread_block();
+    let saved_thr = if is_valid_ptr(tb) {
+        let p = (tb + 0x1478) as *mut usize;
+        let prev = unsafe { std::ptr::read_unaligned(p) };
+        unsafe { std::ptr::write_unaligned(p, 0) };
+        Some((p, prev))
+    } else {
+        None
+    };
     let f: unsafe extern "win64" fn(*const EntityRef16, u8) =
         unsafe { std::mem::transmute(b + RVA_FREEZE_ENTITY) };
     unsafe { f(&r16, u8::from(frozen)) };
+    if let Some((p, prev)) = saved_thr {
+        unsafe { std::ptr::write_unaligned(p, prev) };
+    }
 }
 
 pub unsafe fn has_current_script_handler_locked() -> bool {
