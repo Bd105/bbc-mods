@@ -97,6 +97,8 @@ const HAPTICS_GAINS: &[f32] = &[0.0, 0.55, 0.90, 1.30];
 static DS_HAPTICS_CHOICE: AtomicUsize = AtomicUsize::new(2);
 static PELVIS_IMPACT: Mutex<haptics::PelvisImpactTracker> =
     Mutex::new(haptics::PelvisImpactTracker::new());
+static LAST_THRUST_RUMBLE_MS: AtomicU64 = AtomicU64::new(0);
+static LOGGED_FIRST_THRUST_RUMBLE: AtomicBool = AtomicBool::new(false);
 static RUMBLE_ON: AtomicBool = AtomicBool::new(true);
 static DS_TRIGGERS_ON: AtomicBool = AtomicBool::new(true);
 
@@ -107,20 +109,13 @@ fn apply_haptics_setting() {
     haptics::set_gain(HAPTICS_GAINS[idx]);
 }
 
-/// Computes standard controller rumble intensity (`0..=255`) for Xbox / Bluetooth controllers (or
-/// wired DualSense when HD Haptics is Off), gated by `rumble_on` and scaled by `HAPTICS_GAINS`.
+/// Computes standard controller rumble intensity (`0..=255`) for all controllers (wired DualSense,
+/// Bluetooth DualSense, Xbox, DualShock 4) gated by `rumble_on` and scaled by `HAPTICS_GAINS`.
+/// Always fires when `rumble_on` is true — never suppressed by USB audio endpoint presence, since
+/// Vodka/SDL3 drives DualSense physical rumble via HID reports (`PAD::SET_CONTROL_SHAKE`).
 #[inline]
-fn compute_rumble_fallback_intensity(
-    rumble_on: bool,
-    usb_connected: bool,
-    choice_idx: usize,
-    base_intensity: f32,
-) -> i32 {
+fn compute_rumble_intensity(rumble_on: bool, choice_idx: usize, base_intensity: f32) -> i32 {
     if !rumble_on || !base_intensity.is_finite() {
-        return 0;
-    }
-    // Avoid double-rumbling when DualSense USB HD haptics is actively driving the voice coils.
-    if usb_connected && choice_idx > 0 {
         return 0;
     }
     let gain = if choice_idx == 0 {
@@ -131,18 +126,18 @@ fn compute_rumble_fallback_intensity(
     (base_intensity * gain).round().clamp(0.0, 255.0) as i32
 }
 
-/// Fires native `PAD::SET_CONTROL_SHAKE` rumble on Xbox, Bluetooth DualSense, and other standard
-/// controllers whenever `intimacy.rumble` is enabled and USB HD haptics is not actively driving.
-pub(crate) fn trigger_pad_rumble_fallback(duration_ms: i32, base_intensity: f32) {
-    let intensity = compute_rumble_fallback_intensity(
+/// Fires native `PAD::SET_CONTROL_SHAKE` rumble on wired DualSense, Bluetooth DualSense, Xbox, and
+/// other controllers whenever `intimacy.rumble` is enabled.
+pub(crate) fn trigger_pad_rumble_fallback(duration_ms: i32, base_intensity: f32) -> i32 {
+    let intensity = compute_rumble_intensity(
         RUMBLE_ON.load(Ordering::Acquire),
-        haptics::is_usb_connected(),
         DS_HAPTICS_CHOICE.load(Ordering::Acquire),
         base_intensity,
     );
     if intensity > 0 {
         rva::set_pad_shake(0, duration_ms, intensity);
     }
+    intensity
 }
 
 fn mute_dualsense_outputs() {
@@ -888,6 +883,7 @@ fn start_scene(
     if let Ok(mut imp) = PELVIS_IMPACT.lock() {
         imp.reset();
     }
+    LAST_THRUST_RUMBLE_MS.store(0, Ordering::Release);
     SCENE_ACTIVE.store(true, Ordering::Release);
     if let Ok(mut s) = SESSION.lock() {
         *s = SceneSession {
@@ -2131,11 +2127,37 @@ fn tick_frame() {
             lt > 0.05 || rt > 0.05
         };
     if !blending {
-        if let Some(pelvis_dist) = skeleton::actor_pelvis_distance() {
+        let pelvis_dist = skeleton::actor_pelvis_distance();
+        let mut fired_impact = false;
+        if let Some(dist) = pelvis_dist {
             if let Ok(mut imp) = PELVIS_IMPACT.lock() {
-                if let Some(strength) = imp.step(pelvis_dist, dt, now) {
+                if let Some(strength) = imp.step(dist, dt, now) {
+                    fired_impact = true;
+                    LAST_THRUST_RUMBLE_MS.store(now, Ordering::Release);
                     haptics::trigger_impact_pulse(strength);
-                    trigger_pad_rumble_fallback(110, 70.0 + 165.0 * strength);
+                    let rumble = trigger_pad_rumble_fallback(125, 110.0 + 135.0 * strength);
+                    if !LOGGED_FIRST_THRUST_RUMBLE.swap(true, Ordering::AcqRel) {
+                        tracing::info!(
+                            "intimacy[rumble]: first thrust rumble fired (source=pelvis, dist={dist:.3}m, strength={strength:.2}, rumble={rumble})"
+                        );
+                    }
+                }
+            }
+        }
+        // Rhythmic fallback for poses where pelvises move together or stay close (e.g. oral/grinding):
+        // ensures a steady speed-synced beat pulse if no discrete pelvis bottom-out fired recently.
+        if !fired_impact {
+            let cadence_ms = ((820.0 / cur_speed.clamp(0.4, 2.5)) as u64).clamp(280, 1400);
+            let last_ms = LAST_THRUST_RUMBLE_MS.load(Ordering::Acquire);
+            if last_ms == 0 || now.saturating_sub(last_ms) >= cadence_ms {
+                LAST_THRUST_RUMBLE_MS.store(now, Ordering::Release);
+                let beat_strength = (0.45 + 0.40 * intensity).clamp(0.45, 0.90);
+                haptics::trigger_impact_pulse(beat_strength);
+                let rumble = trigger_pad_rumble_fallback(105, 95.0 + 115.0 * intensity);
+                if !LOGGED_FIRST_THRUST_RUMBLE.swap(true, Ordering::AcqRel) {
+                    tracing::info!(
+                        "intimacy[rumble]: first thrust rumble fired (source=rhythm, dist={pelvis_dist:?}, intensity={intensity:.2}, rumble={rumble})"
+                    );
                 }
             }
         }
@@ -3412,20 +3434,18 @@ mod tests {
     }
 
     #[test]
-    fn standard_rumble_fallback_drives_xbox_and_bluetooth_when_usb_hd_absent() {
-        use super::compute_rumble_fallback_intensity;
+    fn standard_rumble_scales_for_all_controllers_and_respects_toggle() {
+        use super::compute_rumble_intensity;
 
-        // When Controller Rumble toggle is Off, fallback always stays silent.
-        assert_eq!(compute_rumble_fallback_intensity(false, false, 2, 200.0), 0);
-        assert_eq!(compute_rumble_fallback_intensity(false, true, 0, 200.0), 0);
-        // When DualSense USB HD haptics is connected & enabled, fallback stays silent to avoid double rumble.
-        assert_eq!(compute_rumble_fallback_intensity(true, true, 2, 200.0), 0);
-        // When USB DualSense has HD Haptics Off (0) but Controller Rumble On, fallback fires cleanly.
-        assert!(compute_rumble_fallback_intensity(true, true, 0, 180.0) > 0);
-        // Xbox / Bluetooth controllers scale cleanly across Subtle / Medium / Strong and clamp at 255.
-        let low = compute_rumble_fallback_intensity(true, false, 1, 180.0);
-        let med = compute_rumble_fallback_intensity(true, false, 2, 180.0);
-        let high = compute_rumble_fallback_intensity(true, false, 3, 220.0);
+        // When Controller Rumble toggle is Off, rumble always stays silent.
+        assert_eq!(compute_rumble_intensity(false, 2, 200.0), 0);
+        assert_eq!(compute_rumble_intensity(false, 0, 200.0), 0);
+        // When Controller Rumble is On (even if HD Haptics choice is Off), standard rumble fires cleanly.
+        assert!(compute_rumble_intensity(true, 0, 180.0) > 0);
+        // Scales cleanly across Subtle / Medium / Strong and clamps at 255.
+        let low = compute_rumble_intensity(true, 1, 180.0);
+        let med = compute_rumble_intensity(true, 2, 180.0);
+        let high = compute_rumble_intensity(true, 3, 220.0);
         assert!(low > 0 && med > low && high == 255, "got low={low} med={med} high={high}");
     }
 }

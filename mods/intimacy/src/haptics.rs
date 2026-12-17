@@ -128,20 +128,20 @@ impl PelvisImpactTracker {
         };
         self.prev_dist = Some(dist_m);
         let closing_vel = (prev - dist_m) / dt_secs;
-        if closing_vel > 0.08 {
+        if closing_vel > 0.025 {
             self.was_closing = true;
             if closing_vel > self.peak_closing_vel {
                 self.peak_closing_vel = closing_vel;
             }
             return None;
         }
-        if self.was_closing && closing_vel <= 0.02 {
+        if self.was_closing && closing_vel <= 0.01 {
             let peak = self.peak_closing_vel;
             self.was_closing = false;
             self.peak_closing_vel = 0.0;
-            if dist_m <= 0.58 && now_ms >= self.cooldown_until_ms {
+            if dist_m <= 1.05 && now_ms >= self.cooldown_until_ms {
                 self.cooldown_until_ms = now_ms.saturating_add(160);
-                let strength = ((peak - 0.08) / 0.65).clamp(0.30, 1.0);
+                let strength = ((peak - 0.025) / 0.45).clamp(0.38, 1.0);
                 return Some(strength);
             }
         }
