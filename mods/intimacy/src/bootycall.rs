@@ -738,6 +738,7 @@ fn is_companion_fleeing_away(
 
 static STATE: Mutex<BootycallState> = Mutex::new(BootycallState::new());
 static HAS_SCRIPT_WORK: AtomicBool = AtomicBool::new(false);
+static SAFEHOUSE_INTERACTIONS: AtomicBool = AtomicBool::new(true);
 static CRIB_PROMPTS_VISIBLE: AtomicBool = AtomicBool::new(false);
 static DISMISS_PROMPT_VISIBLE: AtomicBool = AtomicBool::new(false);
 static FURNITURE_PROMPT_VISIBLE: AtomicBool = AtomicBool::new(false);
@@ -762,6 +763,34 @@ fn is_tracked_companion(ped: usize, handle: u32, model_key: u64) -> bool {
         return false;
     }
     is_ped_live(ped) && entity_handle(ped) == Some(handle) && is_ped_model(ped, model_key)
+}
+
+#[inline]
+pub fn safehouse_interactions_enabled() -> bool {
+    SAFEHOUSE_INTERACTIONS.load(Ordering::Relaxed)
+}
+
+/// Enables or disables contextual furniture prompts inside apartments & safehouses (bed, couch,
+/// chair, table, counter, and indoor wall). When turned off, wakes the script thread so any active
+/// furniture prompt immediately reverts to `Spend Time` / native bed & couch prompts without
+/// affecting `Spend Time`, `Send Home`, outdoor/car prompts, or F7/F8.
+pub fn set_safehouse_interactions_enabled(on: bool) {
+    let prev = SAFEHOUSE_INTERACTIONS.swap(on, Ordering::Relaxed);
+    if prev != on {
+        if !on {
+            crate::furniture::clear_pending_scene();
+            crate::furniture::clear_active_target();
+        }
+        HAS_SCRIPT_WORK.store(true, Ordering::Release);
+        tracing::info!("intimacy/bootycall: apartment/safehouse furniture prompts -> {on}");
+    }
+}
+
+/// Pure gating helper: returns `true` when contextual apartment/safehouse furniture & indoor wall
+/// prompts (`Bed`, `Couch`, `Chair`, `Table`, `Counter`, safehouse `Wall`) are allowed.
+#[inline]
+pub(crate) fn should_allow_safehouse_furniture(at_safehouse: bool, setting_enabled: bool) -> bool {
+    !at_safehouse || setting_enabled
 }
 
 #[inline]
@@ -3046,5 +3075,16 @@ mod tests {
         let m0_out = Vec3::new(8.0, 0.0, 3.0);
         let m1_out_flee = Vec3::new(14.5, 0.0, 3.0);
         assert!(is_companion_fleeing_away(Vec3::new(0.0, 0.0, 3.0), m0_out, Vec3::new(1.0, 0.0, 3.0), m1_out_flee, false).0);
+    }
+
+    #[test]
+    fn safehouse_interaction_toggle_suppresses_only_apartment_furniture_prompts() {
+        // Enabled: furniture allowed indoors and outdoors
+        assert!(should_allow_safehouse_furniture(true, true));
+        assert!(should_allow_safehouse_furniture(false, true));
+
+        // Disabled: suppressed ONLY inside apartment/safehouse; outdoors/cars still allowed
+        assert!(!should_allow_safehouse_furniture(true, false));
+        assert!(should_allow_safehouse_furniture(false, false));
     }
 }

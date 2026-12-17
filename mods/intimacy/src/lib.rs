@@ -2049,6 +2049,14 @@ fn register_switches() {
     });
     register(Switch {
         group: "Intimacy",
+        key: "intimacy.safehouse_interactions",
+        label: "Apartment Furniture Prompts",
+        help: "Show contextual intimacy prompts on apartment & safehouse beds, couches, chairs, tables, counters, and walls (turn OFF to keep only Spend Time, cars/outdoors, and native bed/couch/TV prompts).",
+        get: bootycall::safehouse_interactions_enabled,
+        set: bootycall::set_safehouse_interactions_enabled,
+    });
+    register(Switch {
+        group: "Intimacy",
         key: "intimacy.auto_undress",
         label: "Auto Undress Actors",
         help: "Automatically strip clothing layers defined by each stage, add Mandy's nude body pieces, and restore original outfits on exit.",

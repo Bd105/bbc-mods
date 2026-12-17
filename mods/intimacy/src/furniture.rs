@@ -1673,6 +1673,10 @@ pub fn scan_context_targets(
         })
         .unwrap_or((0, false, VehStationaryTracker::default()));
 
+    let allow_crib_furn = crate::bootycall::should_allow_safehouse_furniture(
+        in_safehouse,
+        crate::bootycall::safehouse_interactions_enabled(),
+    );
     let mut diag_counts = (0usize, 0usize, 0usize, 0usize, 0usize);
     let result = if let (Some(jv), Some(cv)) = (jason_veh, companion_veh) {
         if jv == cv {
@@ -1690,8 +1694,8 @@ pub fn scan_context_targets(
             None
         }
     } else if jason_veh.is_none() && companion_veh.is_none() {
-        // Priority 2: Real crib furniture inside safehouses
-        let crib_hit = if in_safehouse {
+        // Priority 2: Real crib furniture inside safehouses (Bed / Couch / Chair / Table / Counter)
+        let crib_hit = if in_safehouse && allow_crib_furn {
             let (hit, ol, oc, bl, bc, cand) = scan_crib_furniture(player_pos, prev_ent);
             diag_counts = (ol, oc, bl, bc, cand);
             hit
@@ -1703,11 +1707,13 @@ pub fn scan_context_targets(
             tracker.reset();
             Some((t, None))
         } else if let Some(car_ext) = scan_nearby_parked_car(player_pos, prev_ent, now_ms, &mut tracker) {
-            // Priority 3: Exterior parked car (Hood / Trunk / Side Door)
+            // Priority 3: Exterior parked car (Hood / Trunk / Side Door — still works in driveways!)
             Some((car_ext, None))
-        } else {
-            // Priority 4: Real vertical wall (alleys, buildings, interiors)
+        } else if allow_crib_furn {
+            // Priority 4: Real vertical wall (suppressed inside safehouses when Apartment Furniture Prompts is OFF)
             scan_nearby_wall(player_pos, player_yaw, prev_was_wall).map(|w| (w, None))
+        } else {
+            None
         }
     } else {
         tracker.reset();
@@ -1751,7 +1757,7 @@ pub fn scan_context_targets(
             } else {
                 tracing::debug!("intimacy[context]: stepped away from furniture/wall/car -> restoring base prompts");
             }
-        } else if in_safehouse && now_ms.saturating_sub(st.last_diag_ms) >= 8000 {
+        } else if in_safehouse && allow_crib_furn && now_ms.saturating_sub(st.last_diag_ms) >= 8000 {
             st.last_diag_ms = now_ms;
             let (ol, oc, bl, bc, cand) = diag_counts;
             tracing::info!(
@@ -1998,6 +2004,7 @@ pub fn active_targets() -> Option<(FurnitureTarget, Option<FurnitureTarget>)> {
 /// Clears active nearby targets (e.g. when companion is dismissed or scene starts).
 pub fn clear_active_target() {
     HAS_ACTIVE_TARGET.store(false, Ordering::Release);
+    LAST_SCAN_MS.store(0, Ordering::Relaxed);
     if let Ok(mut st) = STATE.lock() {
         st.active_primary = None;
         st.active_secondary = None;
