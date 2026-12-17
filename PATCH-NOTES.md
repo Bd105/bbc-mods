@@ -1,3 +1,25 @@
+## BBC Mods v0.7.51 + BBC Mod Manager v0.3.51 — Patch Notes
+
+### VI CBBE — Body Studio & VI OBody v1.4.2 (`mods/vi_body.dll`)
+- **NEW — Native `Make NPC Naked` Toggle Inside VI OBody (`ON` / `OFF`):**
+  - Added a **`Make NPC Naked`** (or **`Make Naked`** on yourself) toggle right below `Random Preset` in VI OBody.
+  - Snapshots the ped's exact worn outfit, strips all 42 clothing/underwear/footwear/accessory slots atomically, applies skin-tone-matched nude anatomy for **Lucia**, **Mandy**, **Vicki**, and all 4 ambient female skin-tone tiers (`613`-entry head hash table + main-thread `EveryFrameStream` nude pack preloading), prevents companion NPC Lucia from auto-redressing via a per-NPC `APPLY_OUTFIT` guard (never blocking the local player's Wardrobe/Stores), and restores the exact saved outfit on toggle `OFF`.
+- **NEW — Inline `Save New Preset (Type Name)` Directly Inside VI OBody:**
+  - Added Wardrobe Body Studio's inline native preset naming directly inside OBody (keyboard typing + controller character picker, blinking cursor, input swallowing).
+- **VI OBody Selection, Persistence & Coexistence Fixes:**
+  - Changed OBody to **select-only** (hovering presets no longer changes the body; selecting applies & saves to disk while keeping OBody open), fixed companion Lucia disappearing on close (never freezing story protagonists in `HELD_NPC_PED`), and moved all `vi_body` local text/node hashes to disjoint `0xBEBE_9000..=0xBEBE_97FF` (fixing the Pester phone label collision).
+
+### VISF — VI Sex Framework (WIP) v0.1.16 (`bbc_mods.dll`)
+- **Live Body-Shape Morph Preservation During Scenes (VISF#16):**
+  - Preserves live VI CBBE / OBody bone-sculpt body-shape morphs across paired animations, breast physics, butt physics, and Actor 0 with zero per-frame heap allocation.
+- **Apartment Pole, VIP Lap Dance, Clipping, Gamepad & Club Fixes (#50):**
+  - Fixed apartment stripper pole grounding, 2F VIP lap dance alignment, paired arm-through-torso clipping, gamepad movement controls, Stage Lingerie outfit, and Jason's stuck club prompt.
+
+### BBC Mod Manager v0.3.51
+- Updated built-in catalog (`v0.7.51`) and universal DLL bundle for **VI CBBE v1.4.2** and **VISF v0.1.16**.
+
+---
+
 ## BBC Mods v0.7.50 + BBC Mod Manager v0.3.50 — Patch Notes
 
 ### Chainsaw Weapon (WIP) v0.1.6 (`mods/chainsaw.dll`)
