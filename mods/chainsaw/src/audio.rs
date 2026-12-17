@@ -99,9 +99,18 @@ pub fn trigger_pull_start() {
 
 pub fn set_state(active: bool, paused: bool, throttle: f32, contact_mode: u32) {
     ACTIVE.store(active, Ordering::Release);
-    MUTED.store(paused || !active, Ordering::Release);
+    MUTED.store(paused, Ordering::Release);
     TARGET_THROTTLE_BITS.store(throttle.clamp(0.0, 1.0).to_bits(), Ordering::Release);
     CONTACT_MODE.store(contact_mode.min(2), Ordering::Release);
+}
+
+/// Immediately silences the audio engine with zero shutoff tail (used on boot, screen fades,
+/// cutscenes, blocking UIApps, vehicle entry, or plugin disable).
+pub fn hard_silence() {
+    ACTIVE.store(false, Ordering::Release);
+    MUTED.store(true, Ordering::Release);
+    TARGET_THROTTLE_BITS.store(0, Ordering::Release);
+    CONTACT_MODE.store(0, Ordering::Release);
 }
 
 pub fn set_volume(vol: f32) {
@@ -302,14 +311,20 @@ impl SampleEngine {
             self.shutoff_t = 0.0;
         }
 
-        // Detect clean unequip (active true -> false while not paused) for a natural 180ms engine wind-down
-        if self.was_active && !active {
+        // Detect clean manual unequip (active true -> false while NOT hard-muted) for a natural 200ms wind-down.
+        if self.was_active && !active && !muted {
             self.shutoff_t = 1.0;
             self.start_playing = false;
         }
+        if muted {
+            self.shutoff_t = 0.0;
+            if !active {
+                self.start_playing = false;
+            }
+        }
         self.was_active = active;
 
-        let paused = active && muted;
+        let force_muted = muted;
         let dt = 1.0 / (SAMPLE_RATE as f32);
         let target_sag = match contact {
             1 => 0.09, // flesh/bone cutting load bog
@@ -324,10 +339,11 @@ impl SampleEngine {
         let start_xfade_begin = (start_len - 0.32 * (SAMPLE_RATE as f64)).max(0.0);
 
         for frame in out.chunks_exact_mut(2) {
-            if paused {
-                // Hard quick mute when pause menu opens
+            if force_muted {
+                // Hard quick mute on Pause Menu, fades, cutscenes, or silent teardown (zero shutoff tail)
                 self.env_gain += (0.0 - self.env_gain) * 0.012;
                 if self.env_gain < 1e-5 {
+                    self.env_gain = 0.0;
                     frame[0] = 0;
                     frame[1] = 0;
                     continue;
@@ -501,5 +517,51 @@ fn audio_thread_main() {
             let _ = waveOutUnprepareHeader(hwo, &mut **h, hdr_sz);
         }
         let _ = waveOutClose(hwo);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hard_silence_suppresses_shutoff_tail_and_boot_audio() {
+        let mut engine = SampleEngine::new();
+        let mut buf = [0i16; FRAMES_PER_BUF * 2];
+
+        // Initial state before gameplay: completely silent
+        hard_silence();
+        engine.render(&mut buf);
+        assert!(buf.iter().all(|&s| s == 0), "boot audio must be 100% silent");
+
+        // Simulate active chainsaw
+        ACTIVE.store(true, Ordering::Release);
+        MUTED.store(false, Ordering::Release);
+        VOLUME_BITS.store(0.65f32.to_bits(), Ordering::Release);
+        PULL_START_GEN.fetch_add(1, Ordering::AcqRel);
+        engine.render(&mut buf);
+        assert!(buf.iter().any(|&s| s != 0), "active saw should render audio");
+
+        // Hard silence (fade/cutscene/teardown): clears shutoff tail & pull-start immediately
+        hard_silence();
+        engine.render(&mut buf);
+        assert_eq!(engine.shutoff_t, 0.0);
+        assert!(!engine.start_playing);
+        // After a couple of silent buffers, env_gain hits exact zero
+        for _ in 0..3 {
+            engine.render(&mut buf);
+        }
+        assert!(buf.iter().all(|&s| s == 0), "hard_silence must converge to pure zero");
+
+        // Manual unequip (active=false, paused=false) preserves natural shutoff tail
+        ACTIVE.store(true, Ordering::Release);
+        MUTED.store(false, Ordering::Release);
+        engine.render(&mut buf);
+        set_state(false, false, 0.0, 0);
+        engine.render(&mut buf);
+        assert!(engine.shutoff_t > 0.0, "manual holster should play natural shutoff tail");
+
+        // Clean up global atomics
+        hard_silence();
     }
 }

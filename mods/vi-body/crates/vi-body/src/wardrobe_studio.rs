@@ -84,6 +84,11 @@ const fn is_wardrobe_catalog(catalog: u32) -> bool {
     matches!(catalog, CAT_WARDROBE_LUCIA | CAT_WARDROBE_JASON)
 }
 
+#[inline]
+const fn is_non_wardrobe_catalog_active(last_catalog: u32) -> bool {
+    last_catalog != 0 && !is_wardrobe_catalog(last_catalog)
+}
+
 const CHAN_SHOP_MENU: u32 = 0x4CE0_2008;
 const EV_ITEM_FOCUSED: u32 = 0x9847_50E7;
 const EV_ITEM_SELECTED: u32 = 0xB841_988C;
@@ -698,6 +703,7 @@ pub(crate) fn set_in_our_refresh(v: bool) {
     IN_OUR_REFRESH.with(|f| f.set(v));
 }
 static IN_WARDROBE: AtomicBool = AtomicBool::new(false);
+static LAST_CATALOG: AtomicU32 = AtomicU32::new(0);
 static SHOP_CTX: AtomicUsize = AtomicUsize::new(0);
 static RESCAN_AFTER_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 static LAST_RESCAN_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -1685,17 +1691,22 @@ fn compute_visible_body_tab_idx(vis_count: u32, trailing_after_body: u32) -> u32
     }
 }
 
-/// Checks whether a live `CategoryList` (`fwuiDynamicList`) contains a specific tab hash
-/// (e.g. `TXT_TAB_BODY = 0xBEBE_6000`), distinguishing the Safehouse Wardrobe from unrelated
-/// stores/salons so `on_ui_event_cb` can safely self-heal `in_wardrobe` after subcategory
-/// transitions.
+/// Checks whether a live `CategoryList` (`fwuiDynamicList`, measured live as
+/// `{ +0x00: type_qword, +0x08: elems_ptr, +0x10: count: u32, +0x14: cap: u32 }`) contains a
+/// specific tab hash (e.g. `TXT_TAB_BODY = 0xBEBE_6000`), distinguishing the Safehouse Wardrobe
+/// from Barber Shops, Hair Salons, Clothing Stores, and Tattoo Parlors.
 fn cat_list_contains_hash(cat_list: usize, target_hash: u32) -> bool {
     let Some(cl) = read_safe::<[u64; 4]>(cat_list) else {
         return false;
     };
+    let elems_ptr = cl[1] as usize;
     let cnt = (cl[2] & 0xFFFF_FFFF) as usize;
-    let elems_ptr = cl[3] as usize;
-    if !(2..=16).contains(&cnt) || !(0x1_0000_0000..0x7FFF_FFFF_FFFF).contains(&elems_ptr) {
+    let cap = ((cl[2] >> 32) & 0xFFFF_FFFF) as usize;
+    if !(2..=16).contains(&cnt)
+        || cap < cnt
+        || cap > 512
+        || !(0x1_0000_0000..0x7FFF_FFFF_FFFF).contains(&elems_ptr)
+    {
         return false;
     }
     let has_arr_hdr = read_safe::<u32>(elems_ptr + 0x08).is_some_and(|x| (x as usize) >= cnt && x <= 512)
@@ -1709,9 +1720,24 @@ fn cat_list_contains_hash(cat_list: usize, target_hash: u32) -> bool {
         for k in 0..cnt {
             if let Some(elem) = read_safe::<usize>(data_base + k * 8) {
                 if (0x1_0000_0000..0x7FFF_FFFF_FFFF).contains(&elem) {
-                    if let Some(dws) = read_safe::<[u32; 32]>(elem) {
+                    if let Some(dws) = read_safe::<[u32; 64]>(elem) {
                         if dws.contains(&target_hash) {
                             return true;
+                        }
+                    } else if let Some(dws) = read_safe::<[u32; 32]>(elem) {
+                        if dws.contains(&target_hash) {
+                            return true;
+                        }
+                    }
+                    if let Some(qs) = read_safe::<[usize; 8]>(elem) {
+                        for &q in &qs[1..] {
+                            if (0x1_0000_0000..0x7FFF_FFFF_FFFF).contains(&q) {
+                                if let Some(dws) = read_safe::<[u32; 32]>(q) {
+                                    if dws.contains(&target_hash) {
+                                        return true;
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -1770,10 +1796,12 @@ extern "C" fn on_ui_event_cb(rdx: usize, r8: usize) {
                     return;
                 }
                 if (1..=16).contains(&vis_count) {
+                    let last_cat = LAST_CATALOG.load(Ordering::Acquire);
+                    let non_wardrobe_cat = is_non_wardrobe_catalog_active(last_cat);
                     let session_in_w = SESSION.try_lock().is_ok_and(|s| s.in_wardrobe);
-                    let mut active_in_w = in_w || session_in_w;
+                    let mut active_in_w = !non_wardrobe_cat && (in_w || session_in_w);
                     // Self-heal if `in_wardrobe` ever drifted false while the live Safehouse
-                    // Wardrobe tab bar (containing our `TXT_TAB_BODY` tab) is visibly onscreen.
+                    // Wardrobe tab bar (literally containing our `TXT_TAB_BODY` tab) is onscreen.
                     if !active_in_w && vis == 1 && (2..=16).contains(&vis_count) {
                         let cur_slot = active_player_slot();
                         let tree_injected = TREE
@@ -1781,10 +1809,17 @@ extern "C" fn on_ui_event_cb(rdx: usize, r8: usize) {
                             .is_ok_and(|t| if cur_slot.is_male() { t.jason.injected } else { t.lucia.injected });
                         if tree_injected && cat_list_contains_hash(cat_list, TXT_TAB_BODY) {
                             active_in_w = true;
+                            LAST_CATALOG.store(
+                                if cur_slot.is_male() { CAT_WARDROBE_JASON } else { CAT_WARDROBE_LUCIA },
+                                Ordering::Release,
+                            );
                             tracing::info!(
                                 "vi_body [self-heal]: restored in_wardrobe from live CategoryList (tab={tab_idx} vis_count={vis_count})"
                             );
                         }
+                    }
+                    if non_wardrobe_cat && !active_in_w {
+                        return;
                     }
                     if active_in_w {
                         let cur_slot = active_player_slot();
@@ -4407,7 +4442,7 @@ fn leave_body_tab(reason: &str) {
         commit_current_face_draft(now, false);
     }
     let should_commit = commit_body || commit_face;
-    if reason.contains("exit") || reason.contains("closed") {
+    if reason.contains("exit") || reason.contains("closed") || reason.contains("non-wardrobe") {
         face_lips::clear_grills_preview_immediate();
         wardrobe_cam::reset_immediate();
     } else {
@@ -4473,10 +4508,27 @@ pub fn tick(now_ms: u64) {
         }
         Err(_) => return,
     };
+    let last_cat = LAST_CATALOG.load(Ordering::Acquire);
+    if is_non_wardrobe_catalog_active(last_cat) {
+        if on_tab {
+            leave_body_tab("non-wardrobe catalog active");
+            on_tab = false;
+        }
+        if in_wardrobe || IN_WARDROBE.load(Ordering::Acquire) {
+            IN_WARDROBE.store(false, Ordering::Release);
+            if let Ok(mut s) = SESSION.lock() {
+                s.in_wardrobe = false;
+                s.tab_bar_visible = false;
+                s.wardrobe_gone_checks = 0;
+            }
+            wardrobe_naked::on_non_wardrobe_catalog();
+            in_wardrobe = false;
+        }
+    }
     wardrobe_naked::tick(now_ms, in_wardrobe, cur_tab, on_tab);
     hair_makeup::tick(now_ms);
     // Self-heal if `SHOP_ROOT` just populated Body Studio rows while `in_wardrobe` had drifted false.
-    if !in_wardrobe {
+    if !in_wardrobe && !is_non_wardrobe_catalog_active(last_cat) {
         let seen_ms = LAST_BODY_LIST_SEEN_MS.load(Ordering::Acquire);
         if seen_ms != 0
             && now_ms.saturating_sub(seen_ms) <= 500
@@ -4634,8 +4686,8 @@ pub fn tick(now_ms: u64) {
 
     // Ground-truth stale-tab safety: if `SHOP_ROOT`'s `ItemSource` switched away from Body Studio
     // without a tab event we intercepted, cleanly leave Body Studio so clothing tabs stay responsive.
-    if now_ms.saturating_sub(body_entered_ms) >= 900
-        && now_ms.saturating_sub(last_stale_ms) >= 350
+    if now_ms.saturating_sub(body_entered_ms) >= 600
+        && now_ms.saturating_sub(last_stale_ms) >= 250
     {
         let cur_ctx = current_script_ctx();
         if cur_ctx != 0 && !has_valid_live_list_for_ctx(cur_ctx) {
@@ -5278,6 +5330,9 @@ fn read_path(path_arr: usize) -> (u32, [u32; 3]) {
 
 unsafe extern "win64" fn hook_cat_subcats(catalog: u32, path_arr: usize, flags: u32) -> usize {
     let mut resync_tabs = false;
+    if catalog != 0 {
+        LAST_CATALOG.store(catalog, Ordering::Release);
+    }
     if is_wardrobe_catalog(catalog) && state::is_enabled() {
         ensure_wardrobe_tab_injected();
         let (count, elems) = read_path(path_arr);
@@ -5352,6 +5407,34 @@ unsafe extern "win64" fn hook_cat_subcats(catalog: u32, path_arr: usize, flags: 
                 leave_body_tab("other wardrobe subcategory queried");
             }
         }
+    } else if catalog != 0 {
+        // Non-wardrobe shop queried (Barber Shop `0x50D3_744E` / `0xE993_EC0D`, Hair Salon,
+        // Clothing Store, Tattoo Parlor): immediately clear all Safehouse Wardrobe / Body Studio
+        // state so shared `SHOP_MENU` (`0x4CE0_2008`) events are NEVER intercepted or swallowed!
+        let was_in = IN_WARDROBE.swap(false, Ordering::AcqRel);
+        let was_on_body = SESSION.lock().is_ok_and(|s| s.on_body_tab);
+        if let Ok(mut s) = SESSION.lock() {
+            s.in_wardrobe = false;
+            s.tab_bar_visible = false;
+            s.wardrobe_gone_checks = 0;
+            s.cur_tab = 0;
+        }
+        if was_on_body {
+            leave_body_tab("non-wardrobe catalog");
+        }
+        if let Ok(mut t) = TREE.lock() {
+            t.body_tab_idx = u32::MAX;
+            t.total_tabs = 0;
+        }
+        LAST_CATLIST_SIG.store(u64::MAX, Ordering::Release);
+        clear_live_items();
+        LAST_BODY_LIST_SEEN_MS.store(0, Ordering::Release);
+        wardrobe_naked::on_non_wardrobe_catalog();
+        if was_in || was_on_body {
+            tracing::info!(
+                "vi_body: non-wardrobe catalog {catalog:#010x} queried -> cleared Wardrobe Body Studio state (was_in={was_in}, was_on_body={was_on_body})"
+            );
+        }
     }
     let orig: extern "win64" fn(u32, usize, u32) -> usize =
         unsafe { std::mem::transmute(ORIG_SUBCATS.load(Ordering::Acquire)) };
@@ -5412,6 +5495,8 @@ unsafe extern "win64" fn hook_ui_push_event(mgr: usize, channel: u32, ev_ptr: *c
                 }
                 wardrobe_naked::on_wardrobe_exit(now);
             }
+            let last_cat = LAST_CATALOG.load(Ordering::Acquire);
+            let non_wardrobe_cat = is_non_wardrobe_catalog_active(last_cat);
             let (body_tab_idx, total_tabs) = TREE
                 .lock()
                 .map(|t| (t.body_tab_idx, t.total_tabs))
@@ -5419,7 +5504,9 @@ unsafe extern "win64" fn hook_ui_push_event(mgr: usize, channel: u32, ev_ptr: *c
 
             // Tab selection via tab bar click or focus
             if matches!(ev[0], EV_ITEM_SELECTED | EV_ITEM_FOCUSED) && ev[2] == TAB_GROUP_ID {
-                let in_w = SESSION.lock().is_ok_and(|s| s.in_wardrobe);
+                let in_w = !non_wardrobe_cat
+                    && IN_WARDROBE.load(Ordering::Acquire)
+                    && SESSION.lock().is_ok_and(|s| s.in_wardrobe);
                 if in_w {
                     if let Ok(mut s) = SESSION.lock() {
                         s.tab_bar_visible = true;
@@ -5438,10 +5525,13 @@ unsafe extern "win64" fn hook_ui_push_event(mgr: usize, channel: u32, ev_ptr: *c
                 let (next_tab, tab_bar_vis) = {
                     let mut s = SESSION.lock().unwrap_or_else(|e| e.into_inner());
                     // Only advance the top-level Wardrobe tab when the tab bar is actually
-                    // visible! Inside nested subcategories (e.g. Accessories -> Glasses or
-                    // Tops -> Jackets), RB/LB does not switch top-level tabs and must NEVER
-                    // falsely shift `cur_tab` onto `Body Studio`.
-                    if s.in_wardrobe && s.tab_bar_visible && total_tabs > 1 {
+                    // visible AND we are in the Safehouse Wardrobe (never Barber Shop/Salon)!
+                    if !non_wardrobe_cat
+                        && IN_WARDROBE.load(Ordering::Acquire)
+                        && s.in_wardrobe
+                        && s.tab_bar_visible
+                        && total_tabs > 1
+                    {
                         s.last_tab_switch_ms = now;
                         let next = if ev[0] == EV_TAB_NEXT {
                             (s.cur_tab + 1) % total_tabs
@@ -5454,7 +5544,7 @@ unsafe extern "win64" fn hook_ui_push_event(mgr: usize, channel: u32, ev_ptr: *c
                         (u32::MAX, s.tab_bar_visible)
                     }
                 };
-                if tab_bar_vis {
+                if tab_bar_vis && !non_wardrobe_cat {
                     if next_tab != u32::MAX {
                         wardrobe_naked::on_tab_changed(next_tab, now);
                     }
@@ -5466,7 +5556,12 @@ unsafe extern "win64" fn hook_ui_push_event(mgr: usize, channel: u32, ev_ptr: *c
                 }
             } else {
                 let mut on_body = SESSION.lock().is_ok_and(|s| s.on_body_tab);
+                if on_body && (non_wardrobe_cat || !IN_WARDROBE.load(Ordering::Acquire)) {
+                    leave_body_tab("non-wardrobe catalog on event");
+                    on_body = false;
+                }
                 if !on_body
+                    && !non_wardrobe_cat
                     && SESSION.lock().is_ok_and(|s| {
                         now.saturating_sub(s.last_tab_switch_ms) >= 450
                             && now.saturating_sub(s.wardrobe_opened_ms) >= 450
@@ -5495,6 +5590,38 @@ unsafe extern "win64" fn hook_ui_push_event(mgr: usize, channel: u32, ev_ptr: *c
                     }
                     enter_body_tab(now);
                     on_body = true;
+                }
+                if on_body {
+                    // Authoritative safety check before swallowing ANY Select / Adjust / Option
+                    // action: if `SHOP_ROOT` is live and NOT displaying Body Studio rows, never
+                    // swallow the input or run `select_row` (protects Barber Shop & native tabs!).
+                    let is_swallow_action = (ev[0] == EV_ITEM_SELECTED && !is_back_or_exit(ev[2]))
+                        || (matches!(ev[0], EV_SCREEN_HOTKEY | EV_HOTKEY_ACTION)
+                            && (is_select(ev[1])
+                                || is_select(ev[2])
+                                || is_adjust(ev[1])
+                                || is_adjust(ev[2])
+                                || is_option(ev[1])
+                                || is_option(ev[2])
+                                || is_extra_option(ev[1])
+                                || is_extra_option(ev[2])));
+                    if is_swallow_action {
+                        let entered_ms = SESSION.lock().map(|s| s.body_tab_entered_ms).unwrap_or(0);
+                        let ctx = current_script_ctx();
+                        let shop_live = resolve_live_shop_root(ctx)
+                            .is_some_and(|(_, r, _)| (0x1_0000_0000..0x7FFF_FFFF_FFFF).contains(&r));
+                        if shop_live
+                            && now.saturating_sub(entered_ms) >= 250
+                            && !live_shop_root_shows_body_studio(ctx)
+                        {
+                            tracing::info!(
+                                "vi_body: passing through SHOP_MENU ev={:#x} (ItemSource is not Body Studio)",
+                                ev[0]
+                            );
+                            leave_body_tab("non-body ItemSource on action");
+                            on_body = false;
+                        }
+                    }
                 }
                 if on_body {
                     match ev[0] {
@@ -5635,7 +5762,11 @@ unsafe extern "win64" fn hook_ui_push_event(mgr: usize, channel: u32, ev_ptr: *c
                         }
                         _ => {}
                     }
-                } else if let Ok((true, cur_tab)) = SESSION.lock().map(|s| (s.in_wardrobe, s.cur_tab)) {
+                } else if !non_wardrobe_cat
+                    && IN_WARDROBE.load(Ordering::Acquire)
+                    && SESSION.lock().is_ok_and(|s| s.in_wardrobe)
+                {
+                    let cur_tab = SESSION.lock().map(|s| s.cur_tab).unwrap_or(u32::MAX);
                     if cur_tab == 0 {
                         match ev[0] {
                             EV_ITEM_FOCUSED if ev[2] != TAB_GROUP_ID => {
@@ -5922,5 +6053,30 @@ mod tests {
         assert_eq!(compute_visible_body_tab_idx(7, 0), 6);
         // Lucia if One Pieces hidden + Mandy & Vicki visible (7 visible tabs, 1 trailing): index 5
         assert_eq!(compute_visible_body_tab_idx(7, 1), 5);
+    }
+
+    #[test]
+    fn non_wardrobe_catalogs_are_strictly_excluded() {
+        // Uninitialized (0) and both Safehouse Wardrobe roots are allowed.
+        assert!(!is_non_wardrobe_catalog_active(0));
+        assert!(!is_non_wardrobe_catalog_active(CAT_WARDROBE_LUCIA));
+        assert!(!is_non_wardrobe_catalog_active(CAT_WARDROBE_JASON));
+        // Barber Shop (full male `0x50D3_744E` & mirror `0xE993_EC0D`), Female Salons,
+        // Nail Salon, Clothing Stores, and Tattoo Parlors must ALL be classified non-wardrobe.
+        for cat in [
+            0x50D3_744Eu32, // Barber Shop (Jason)
+            0xE993_EC0D,    // Mirror / Small Barber (Jason)
+            0x1546_FB62,    // Hair Salon (Lucia)
+            0xF524_4559,    // Mirror / Small Salon (Lucia)
+            0x817A_7937,    // Nail Salon / Clothing Shop
+            0x39C5_D33F,    // Clothing Shop (Jason)
+            0x9D28_EA9C,    // Clothing Shop (Lucia)
+            0x5552_F91C,    // Tattoo Parlor (Jason)
+        ] {
+            assert!(
+                is_non_wardrobe_catalog_active(cat),
+                "catalog {cat:#010x} must be treated as non-wardrobe"
+            );
+        }
     }
 }

@@ -25,12 +25,14 @@ use crate::rva::{
     LIMB_BIT_R_FOREARM, LIMB_BIT_R_THIGH, LIMB_BIT_R_UPPERARM, RVA_PED_POOL, RVA_VEHICLE_POOL,
     WEAPON_MELEE_CROWBAR, WEAPON_MELEE_MACHETE, WEAPON_MELEE_SLEDGEHAMMER, WEAPON_SHOTGUN_DOUBLE,
     WEAPONSPEC_MELEE_CLEAVER_01A, WEAPONSPEC_MELEE_CROWBAR_01A, WEAPONSPEC_MELEE_MACHETE_DEFAULT,
-    WEAPONSPEC_MELEE_SLEDGEHAMMER_01A, WheelGrantState, apply_damage_to_ped,
-    create_chainsaw_cobject_sync, destroy_object_native, disable_control_direct,
-    disable_player_firing, ensure_weapon_equipped_on_wheel, entity_bone_world_pos, entity_forward,
-    entity_interior_location, entity_right, entity_up, entity_world_pos, execute_dismemberment,
-    for_each_pool_item, get_control_normal, get_disabled_control_normal,
-    has_current_script_handler, has_named_ptfx_asset_loaded, is_game_paused, is_live_cobject,
+    WEAPONSPEC_MELEE_SLEDGEHAMMER_01A, WEAPONSPEC_UNARMED_DEFAULT, WheelGrantState,
+    apply_damage_to_ped, create_chainsaw_cobject_sync, destroy_object_native,
+    disable_control_direct, disable_player_firing, ensure_weapon_equipped_on_wheel,
+    entity_bone_world_pos, entity_forward, entity_interior_location, entity_right, entity_up,
+    entity_world_pos, execute_dismemberment, for_each_pool_item, get_control_normal,
+    get_disabled_control_normal, has_current_script_handler, has_named_ptfx_asset_loaded,
+    is_blocking_uiapp_active, is_game_paused, is_gameplay_camera_active, is_live_cobject,
+    is_ped_dead_or_dying, is_ped_in_vehicle, is_screen_faded_in, is_screen_faded_out,
     is_weapon_equipped_on_wheel, local_player_ped, ped_current_weapon_entity_ref16,
     ped_selected_weapon_hash, rd, request_chainsaw_model_stream, request_named_ptfx_asset,
     restore_weapon_permanent_flag, restore_weapon_wheel_tag, set_cobject_matrix,
@@ -68,11 +70,26 @@ type XInputGetStateFn = unsafe extern "system" fn(u32, *mut XInputState) -> u32;
 unsafe extern "system" {
     fn LoadLibraryA(name: *const std::ffi::c_char) -> usize;
     fn GetProcAddress(module: usize, name: *const std::ffi::c_char) -> usize;
+    fn GetCurrentProcessId() -> u32;
 }
 
 #[link(name = "user32")]
 unsafe extern "system" {
     fn GetAsyncKeyState(vkey: i32) -> i16;
+    fn GetForegroundWindow() -> usize;
+    fn GetWindowThreadProcessId(hwnd: usize, process_id: *mut u32) -> u32;
+}
+
+fn is_game_window_foreground() -> bool {
+    unsafe {
+        let hwnd = GetForegroundWindow();
+        if hwnd == 0 {
+            return false;
+        }
+        let mut fg_pid = 0u32;
+        GetWindowThreadProcessId(hwnd, &mut fg_pid);
+        fg_pid != 0 && fg_pid == GetCurrentProcessId()
+    }
 }
 
 static XINPUT_FN: OnceLock<Option<XInputGetStateFn>> = OnceLock::new();
@@ -102,15 +119,25 @@ fn xinput_get_state_fn() -> Option<XInputGetStateFn> {
 
 /// Polls connected Xbox controllers (`RT`, `LT`, `B`) AND mouse (`LMB`, `RMB`) directly so
 /// revving & sawing work with zero latency even while the game's native weapon/melee inputs are locked.
+/// Strictly gated on game-window focus (no background/desktop clicks) and ignores controller attack/aim
+/// while `LB` (Weapon Wheel) is held.
 /// Caches the connected slot and only re-probes disconnected XInput slots every 500 ms so KB/M
 /// players never hit Windows' slow disconnected-HID enumeration on every frame.
 /// Returns `(connected, attack_0_1, aim_0_1)`.
 fn poll_direct_pad_and_mouse(now: u64) -> (bool, f32, f32) {
+    if !is_game_window_foreground() {
+        return (false, 0.0, 0.0);
+    }
+
     let mut connected = false;
     let mut atk = 0.0f32;
     let mut aim = 0.0f32;
 
     let read_pad_state = |st: &XInputState, atk: &mut f32, aim: &mut f32| {
+        // Ignore attack/aim while LB (Weapon Wheel) is held
+        if (st.gamepad.buttons & 0x0100) != 0 {
+            return;
+        }
         let rt = if st.gamepad.right_trigger > 24 {
             (st.gamepad.right_trigger - 24) as f32 / 231.0
         } else {
@@ -180,6 +207,13 @@ pub static VOLUME_CHOICE: AtomicUsize = AtomicUsize::new(2); // 0=Off, 1=Low, 2=
 pub static SLOT_CHOICE: AtomicUsize = AtomicUsize::new(0); // 0=Standalone (Sledgehammer spec, keeps Knife!), 1=Machete, 2=Cleaver, 3=Crowbar, 4=Knife (Legacy)
 pub static WEDGE_CHOICE: AtomicUsize = AtomicUsize::new(0); // 0=Melee Wedge (Default), 1=Longarm Wedge
 pub static EQUIP_NOW_REQ: AtomicBool = AtomicBool::new(false);
+static GAMEPLAY_READY_SEEN: AtomicBool = AtomicBool::new(false);
+
+/// Returns true only after the player has entered interactive freeroam at least once this session.
+/// Used to ignore stale `chainsaw.equip_now = 1` persisted in `mods.ini` during initial plugin load.
+pub fn has_entered_gameplay() -> bool {
+    GAMEPLAY_READY_SEEN.load(Ordering::Acquire)
+}
 
 pub const HAPTICS_NAMES: &[&str] = &["Off", "Low", "Medium", "High"];
 pub const VOLUME_NAMES: &[&str] = &["Off", "Low", "Medium", "High"];
@@ -322,6 +356,11 @@ struct ChainsawRuntime {
     equipped: bool,
     equipped_at_ms: u64,
     freeroam_ready_since_ms: u64,
+    last_seen_ped: usize,
+    was_faded_or_cutscene: bool,
+    disarm_pending_until_ms: u64,
+    last_disarm_attempt_ms: u64,
+    auto_grant_disarm_until_ms: u64,
     last_tick_ms: u64,
     last_grant_attempt_ms: u64,
     last_wheel_verify_ms: u64,
@@ -371,6 +410,11 @@ static RT: Mutex<ChainsawRuntime> = Mutex::new(ChainsawRuntime {
     equipped: false,
     equipped_at_ms: 0,
     freeroam_ready_since_ms: 0,
+    last_seen_ped: 0,
+    was_faded_or_cutscene: true,
+    disarm_pending_until_ms: 0,
+    last_disarm_attempt_ms: 0,
+    auto_grant_disarm_until_ms: 0,
     last_tick_ms: 0,
     last_grant_attempt_ms: 0,
     last_wheel_verify_ms: 0,
@@ -469,16 +513,18 @@ pub fn refresh_dynamic_labels() {
 
 pub fn shutdown_active() {
     if let Ok(mut rt) = RT.lock() {
-        teardown_equipped(&mut rt);
+        teardown_equipped_silent(&mut rt);
         rt.icon_synced_slot = None;
         rt.wedge_synced_key = None;
         rt.pending_equip_now = false;
+        rt.disarm_pending_until_ms = 0;
+        rt.auto_grant_disarm_until_ms = 0;
     }
     icon::restore_all_icons();
     restore_weapon_wheel_tag();
     restore_weapon_permanent_flag();
     anim::stop_all();
-    audio::set_state(false, true, 0.0, 0);
+    audio::hard_silence();
     haptics::set_state(false, true, 0.0, 0, 0.0);
     dualsense::release_triggers(BASE.load(Ordering::Acquire));
 }
@@ -490,7 +536,7 @@ pub fn invalidate_wheel_config() {
     }
 }
 
-fn teardown_equipped(rt: &mut ChainsawRuntime) {
+fn teardown_equipped_inner(rt: &mut ChainsawRuntime, silent: bool) {
     disable_player_firing(0, false);
     if rt.cobj != 0 {
         if is_live_cobject(rt.cobj) {
@@ -513,9 +559,22 @@ fn teardown_equipped(rt: &mut ChainsawRuntime) {
     rt.was_crouching = false;
     rt.ped_hits.clear();
     anim::stop_all();
-    audio::set_state(false, false, 0.0, 0);
-    haptics::set_state(false, false, 0.0, 0, 0.0);
+    if silent {
+        audio::hard_silence();
+        haptics::set_state(false, true, 0.0, 0, 0.0);
+    } else {
+        audio::set_state(false, false, 0.0, 0);
+        haptics::set_state(false, false, 0.0, 0, 0.0);
+    }
     dualsense::release_triggers(BASE.load(Ordering::Acquire));
+}
+
+fn teardown_equipped(rt: &mut ChainsawRuntime) {
+    teardown_equipped_inner(rt, false);
+}
+
+fn teardown_equipped_silent(rt: &mut ChainsawRuntime) {
+    teardown_equipped_inner(rt, true);
 }
 
 /// Finds the victim's live limb/head bone closest to the chainsaw blade contact point.
@@ -623,32 +682,130 @@ pub fn tick_script_thread() -> bool {
 
     let Some(ped) = local_player_ped() else {
         rt.freeroam_ready_since_ms = 0;
+        rt.was_faded_or_cutscene = true;
+        rt.disarm_pending_until_ms = 0;
+        rt.auto_grant_disarm_until_ms = 0;
         if rt.equipped {
-            teardown_equipped(&mut rt);
+            teardown_equipped_silent(&mut rt);
+        } else {
+            audio::hard_silence();
+            haptics::set_state(false, true, 0.0, 0, 0.0);
+            dualsense::release_triggers(BASE.load(Ordering::Acquire));
         }
         return true;
     };
     let Some(ped_pos) = entity_world_pos(ped) else {
         rt.freeroam_ready_since_ms = 0;
+        rt.was_faded_or_cutscene = true;
+        if rt.equipped {
+            teardown_equipped_silent(&mut rt);
+        } else {
+            audio::hard_silence();
+            haptics::set_state(false, true, 0.0, 0, 0.0);
+            dualsense::release_triggers(BASE.load(Ordering::Acquire));
+        }
         return true;
     };
-    if rt.freeroam_ready_since_ms == 0 {
-        rt.freeroam_ready_since_ms = now;
-        return true;
-    }
-    if now.saturating_sub(rt.freeroam_ready_since_ms) < 2_500 {
-        return true;
-    }
 
-    let model_ready = request_chainsaw_model_stream();
-    if !rt.ptfx_requested {
-        request_named_ptfx_asset(PTFX_ASSET_CORE);
-        rt.ptfx_requested = true;
+    // Gate strictly on active, visible, interactive on-foot freeroam:
+    // never spawn prop, play pull-start rev, or poll inputs during boot/loading fades,
+    // intro/story cutscenes, character switches, Character Creator/Wardrobe/Phone/Map UIApps,
+    // inside vehicles, or while dead/dying.
+    let faded_out = is_screen_faded_out() || !is_screen_faded_in();
+    let gameplay_cam = is_gameplay_camera_active();
+    let blocking_ui = is_blocking_uiapp_active();
+    let in_vehicle = is_ped_in_vehicle(ped);
+    let dead_or_dying = is_ped_dead_or_dying(ped);
+
+    if faded_out || !gameplay_cam || blocking_ui || in_vehicle || dead_or_dying {
+        rt.freeroam_ready_since_ms = 0;
+        if faded_out || !gameplay_cam || blocking_ui || dead_or_dying {
+            rt.was_faded_or_cutscene = true;
+        }
+        if rt.equipped {
+            tracing::info!(
+                "chainsaw: silent teardown (faded_out={faded_out}, gameplay_cam={gameplay_cam}, blocking_ui={blocking_ui}, in_veh={in_vehicle}, dead={dead_or_dying})"
+            );
+            teardown_equipped_silent(&mut rt);
+        } else {
+            audio::hard_silence();
+            haptics::set_state(false, true, 0.0, 0, 0.0);
+            dualsense::release_triggers(BASE.load(Ordering::Acquire));
+        }
+        return true;
     }
 
     if EQUIP_NOW_REQ.swap(false, Ordering::AcqRel) {
         rt.pending_equip_now = true;
         rt.last_grant_attempt_ms = 0;
+        rt.disarm_pending_until_ms = 0;
+        rt.auto_grant_disarm_until_ms = 0;
+    }
+
+    let selected_wpn_pre = ped_selected_weapon_hash(ped);
+    let want_equipped_pre = (slot.spec_hash != 0 && selected_wpn_pre == slot.spec_hash)
+        || (!slot.spec_only_match && selected_wpn_pre == slot.weapon_hash)
+        || (slot.alt_weapon_hash != 0 && selected_wpn_pre == slot.alt_weapon_hash);
+
+    // Spawn / character-switch / post-fade disarm guard:
+    // Because clearing `DropOnHolster` lets saves or protagonist switches preserve the standalone
+    // backing weapon (`0xED6E_6008`) as Jason's/Lucia's selected weapon on tick 1, immediately
+    // holster back to Unarmed (`WEAPONSPEC_UNARMED_DEFAULT`) before equipping or revving!
+    if ped != rt.last_seen_ped || (rt.was_faded_or_cutscene && !rt.equipped) {
+        let prev_ped = rt.last_seen_ped;
+        let from_fade = rt.was_faded_or_cutscene;
+        rt.last_seen_ped = ped;
+        rt.was_faded_or_cutscene = false;
+        rt.auto_grant_disarm_until_ms = 0;
+        if want_equipped_pre && !rt.pending_equip_now {
+            rt.disarm_pending_until_ms = now + 2_500;
+            rt.last_disarm_attempt_ms = now;
+            set_current_ped_weapon(ped, WEAPONSPEC_UNARMED_DEFAULT, true);
+            tracing::info!(
+                "chainsaw[spawn-guard]: ped={ped:#x} (prev={prev_ped:#x}, from_fade={from_fade}) spawned holding 0x{selected_wpn_pre:08X}; holstering to Unarmed"
+            );
+            return true;
+        }
+    }
+
+    if rt.disarm_pending_until_ms > now {
+        if !want_equipped_pre {
+            rt.disarm_pending_until_ms = 0;
+            tracing::info!(
+                "chainsaw[spawn-guard]: holstered cleanly (selected=0x{selected_wpn_pre:08X})"
+            );
+        } else {
+            if now.saturating_sub(rt.last_disarm_attempt_ms) >= 150 {
+                rt.last_disarm_attempt_ms = now;
+                set_current_ped_weapon(ped, WEAPONSPEC_UNARMED_DEFAULT, true);
+            }
+            return true;
+        }
+    }
+
+    if rt.freeroam_ready_since_ms == 0 {
+        rt.freeroam_ready_since_ms = now;
+        return true;
+    }
+    if now.saturating_sub(rt.freeroam_ready_since_ms) < 1_500 {
+        // Also catch delayed save/character-switch weapon restoration (e.g. Jason's loadout
+        // script equipping 0xED6E_6008 200-800 ms after fade-in) before freeroam settles.
+        if want_equipped_pre && !rt.equipped && !rt.pending_equip_now {
+            rt.disarm_pending_until_ms = now + 2_500;
+            rt.last_disarm_attempt_ms = now;
+            set_current_ped_weapon(ped, WEAPONSPEC_UNARMED_DEFAULT, true);
+            tracing::info!(
+                "chainsaw[spawn-guard]: delayed settle equip 0x{selected_wpn_pre:08X} on ped={ped:#x}; holstering to Unarmed"
+            );
+        }
+        return true;
+    }
+    GAMEPLAY_READY_SEEN.store(true, Ordering::Release);
+
+    let model_ready = request_chainsaw_model_stream();
+    if !rt.ptfx_requested {
+        request_named_ptfx_asset(PTFX_ASSET_CORE);
+        rt.ptfx_requested = true;
     }
 
     // Periodic lightweight guard: if a cutscene/mission ever stripped the standalone Chainsaw from
@@ -679,6 +836,9 @@ pub fn tick_script_thread() -> bool {
             WheelGrantState::EquippedOnWheel => {
                 rt.granted_slot_idx = Some(slot_idx);
                 rt.granted_ped = ped;
+                if !want_equipped_pre {
+                    rt.auto_grant_disarm_until_ms = 0;
+                }
                 tracing::info!(
                     "chainsaw: standalone Weapon Wheel weapon READY '{}' (ped={ped:#x}, spec=0x{:08X}, wpn=0x{:08X})",
                     slot.orig_name,
@@ -686,7 +846,12 @@ pub fn tick_script_thread() -> bool {
                     slot.weapon_hash
                 );
             }
-            WheelGrantState::QueuedAdd | WheelGrantState::QueuedEquip | WheelGrantState::NotReady => {}
+            WheelGrantState::QueuedAdd | WheelGrantState::QueuedEquip => {
+                if !rt.equipped && !rt.pending_equip_now {
+                    rt.auto_grant_disarm_until_ms = now + 900;
+                }
+            }
+            WheelGrantState::NotReady => {}
         }
     }
 
@@ -710,6 +875,20 @@ pub fn tick_script_thread() -> bool {
     let want_equipped = (slot.spec_hash != 0 && selected_wpn == slot.spec_hash)
         || (!slot.spec_only_match && selected_wpn == slot.weapon_hash)
         || (slot.alt_weapon_hash != 0 && selected_wpn == slot.alt_weapon_hash);
+
+    // If `EquipWeaponInInventory` during background auto-grant auto-selected the weapon into
+    // the player's hands, immediately holster it back to Unarmed instead of spawning/revving!
+    if want_equipped && !rt.equipped && !rt.pending_equip_now && rt.auto_grant_disarm_until_ms > now
+    {
+        rt.auto_grant_disarm_until_ms = 0;
+        rt.disarm_pending_until_ms = now + 2_000;
+        rt.last_disarm_attempt_ms = now;
+        set_current_ped_weapon(ped, WEAPONSPEC_UNARMED_DEFAULT, true);
+        tracing::info!(
+            "chainsaw[spawn-guard]: auto-grant selected 0x{selected_wpn:08X} into hand; holstering to Unarmed"
+        );
+        return true;
+    }
 
     if !want_equipped {
         if rt.equipped {

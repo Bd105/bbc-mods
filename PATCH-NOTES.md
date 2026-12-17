@@ -1,3 +1,34 @@
+## BBC Mods v0.7.50 + BBC Mod Manager v0.3.50 — Patch Notes
+
+### Chainsaw Weapon (WIP) v0.1.6 (`mods/chainsaw.dll`)
+- **Fixed Chainsaw Revving During Game Boot / Loading / Cutscenes:**
+  - Gated the script tick strictly on active, visible, interactive on-foot freeroam (`IS_SCREEN_FADED_IN`, `!IS_SCREEN_FADED_OUT`, `camDominantDirector == camGameplayDirector`, no blocking UIApps such as Map/Phone/Shop/Wardrobe/Creator, not in a vehicle, and not dead/dying) with immediate silent teardown outside freeroam.
+  - Added `audio::hard_silence()` and fixed `SampleEngine::render()` so hard-muting cancels pull-start and the 200 ms shutoff tail cleanly while keeping the natural wind-down on manual holster.
+  - Gated direct mouse/XInput polling on game-window foreground focus (`GetForegroundWindow` PID check), ignored controller attack/aim while holding `LB` (Weapon Wheel), and guarded `chainsaw.equip_now` until freeroam has been entered.
+- **Fixed Spawning Holding the Chainsaw (e.g., on Jason):**
+  - Added a spawn / character-switch / post-fade disarm guard (`WEAPONSPEC_UNARMED_DEFAULT` `0x5595_784F`) that catches save-persisted or delayed loadout equips (`0xED6E_6008`) during the post-spawn settle window as well as background auto-grant hand-equips, holstering silently to Unarmed while keeping Chainsaw ready on the Weapon Wheel.
+- **Fixed Floating Accessories While Holding the Chainsaw:**
+  - Captured and re-projected `Watch_Root` (`Watch_Case`) and any root-parented (`parent_idx <= 0`) `part1+` wearable accessory bones rigidly from their pre-IK nearest anchor bone (`RB_L/R_Wrist01`, hands/forearms, head/neck/spine) onto the post-IK skeleton, writing both local rotation and translation and caching them for idempotent `crSkeleton::Update` replays with automatic rescan on outfit/accessory changes.
+
+### BBC Mod Manager v0.3.50
+- Updated built-in catalog (`v0.7.50`) and universal DLL bundle for **Chainsaw Weapon v0.1.6**.
+
+---
+
+## BBC Mods v0.7.49 + BBC Mod Manager v0.3.49 — Patch Notes
+
+### VI CBBE — Body Studio v1.4.1 (`mods/vi_body.dll`)
+- **Fixed Barber Shop Hairstyle Selection Equipping Body Studio Preset on Jason:**
+  - Added immediate Safehouse Wardrobe / Body Studio teardown in `GET_CATALOG_SUBCATEGORIES` (`hook_cat_subcats`) whenever any non-wardrobe shop catalog is queried (Barber Shop `0x50D3_744E` / `0xE993_EC0D`, Hair Salons, Nail Salons, Clothing Stores, and Tattoo Parlors).
+  - Fixed `cat_list_contains_hash` reading `cl[3]` (`+0x18`, always `0`) instead of `cl[1]` (`+0x08`, `elems_ptr`) and gated `on_ui_event_cb` so non-wardrobe `CategoryList` updates can never remap Jason's `body_tab_idx` onto Barber Shop tabs.
+  - Added an authoritative live `SHOP_ROOT` `ItemSource` verification guard in `hook_ui_push_event` and `tick` so `SHOP_MENU` `Select` / `Adjust` / `Option` inputs are never swallowed or routed into `select_row()` outside the Safehouse Wardrobe `BODY STUDIO` tab.
+  - Added `wardrobe_naked::on_non_wardrobe_catalog()` cleanup so Naked Wardrobe session state never lingers into shops or salons.
+
+### BBC Mod Manager v0.3.49
+- Updated built-in catalog (`v0.7.49`) and universal DLL bundle for **VI CBBE v1.4.1**.
+
+---
+
 ## BBC Mods v0.7.48 + BBC Mod Manager v0.3.48 — Patch Notes
 
 ### Lucia Emotes v0.1.1 (`mods/lucia_emotes.dll`)

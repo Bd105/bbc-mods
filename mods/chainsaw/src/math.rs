@@ -108,6 +108,11 @@ impl Quat {
     }
 
     #[inline]
+    pub fn is_finite(self) -> bool {
+        self.x.is_finite() && self.y.is_finite() && self.z.is_finite() && self.w.is_finite()
+    }
+
+    #[inline]
     pub fn normalize(self) -> Self {
         let l = (self.x * self.x + self.y * self.y + self.z * self.z + self.w * self.w).sqrt();
         if l > 1e-6 {

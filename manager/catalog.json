@@ -1,5 +1,5 @@
 {
-  "version": "0.7.48",
+  "version": "0.7.50",
   "base": "LARP & VODKA (Universal)",
   "package": null,
   "previous": [],
@@ -174,7 +174,7 @@
     {
       "id": "chainsaw",
       "name": "Chainsaw Weapon (WIP)",
-      "version": "0.1.5",
+      "version": "0.1.6",
       "tag": "WIP",
       "always_on": false,
       "description": "WORK IN PROGRESS (WIP) — Adds a native playable gas Chainsaw weapon to the game's Weapon Wheel (Melee wedge, coexisting alongside your Hunting Knife with a custom 256×256 icon and \"Chainsaw\" label). Features authentic Vice City 2-stroke pull-start, idle, and rev audio, two-handed procedural arm IK with pull-start crank, stationary swing combo, forward thrust (hold R2 / RT / LMB), wide horizontal crowd sweep (hold L2+R2 / LT+RT / RMB+LMB), crouch stance support, full PlayStation DualSense support (analog R2/L2, adaptive triggers, and 48 kHz USB HD haptic feedback), and native in-game gore/dismemberment, arterial blood spray, vehicle sparks, and controller rumble. Configure slot, wedge, audio volume, DualSense HD Haptics, Adaptive Triggers, or Equip Now anytime under Pause Menu > Mod Settings > Chainsaw. WIP note: minor pinching on one arm is still being refined for a follow-up update.",
@@ -243,7 +243,7 @@
     {
       "id": "vi-body",
       "name": "VI CBBE — Body Studio, OBody NPC Switcher & Naked Wardrobe",
-      "version": "1.4.0",
+      "version": "1.4.1",
       "tag": "BODY",
       "always_on": false,
       "description": "Supports Lucia, Mandy, Vicki, Jason, and all Female World NPCs via VI OBody with strict male/female preset & slider isolation (standalone repo: github.com/fxceless/VICBBE). NEW in v1.4.0: Complete Hair, Makeup, Facepaint, Tattoos, Piercings, Grillz, Ethnicity, Body Skin Shade & Eye Color Studio inside Safehouse Wardrobe BODY STUDIO with the native Salon face-zoom camera — 231 female / 257 male hairstyles (player + NPC), fully mix-and-match makeup & nails (eyeshadow, eyeliner, face, blush, lipstick, gloss, lip liner, 305 brow colors, lashes, fingernails & toenails), gender-isolated 3D lip sculpting, native Layer-0 facepaint (15 styles, 21 RGB colors, 4 PBR finishes — renders cleanly underneath all makeup), separated earrings & piercings, teeth/grillz with live mouth-open preview, 8-zone full-body tattoos, 6 ethnic head sets + 6 body skin shades + 132 skin tones + 13 iris eye colors (with full head-to-toe & nude anatomy matching + full Mandy-Areola-Patcher compatibility across Lucia, Mandy & Vicky), Jason Bodybuilder Lv5 & jacked male body types, and independent named Face Presets. Also includes Body Sweat & Body Oil, Lucia Bodybuilder Lv4/Lv5, Calf Bone, Cellulite/Stretchmarks/Tanlines, 3D Pubic/Armpit Hair, VI OBody, OUTFITS -> Naked for all 4 characters, starter presets, and VI-Body-Preset-Installer.exe. Apply the 1-click Mandy Areola Patch below once for Mandy's matching chest areolas (required for both VI CBBE and VISF).",

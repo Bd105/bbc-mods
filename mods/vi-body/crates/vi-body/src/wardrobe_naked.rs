@@ -1336,6 +1336,21 @@ pub fn on_other_clothing_selected() {
     }
 }
 
+pub fn on_non_wardrobe_catalog() {
+    TAB_BAR_VISIBLE.store(false, Ordering::Release);
+    NEED_DISCOVER.store(false, Ordering::Release);
+    if let Ok(mut st) = STATE.lock() {
+        st.outfits_session_marked = false;
+        st.live_row = None;
+        st.user_navigated_outfits = false;
+        st.hovering_native_outfit = false;
+        st.previewing_naked = false;
+        st.pre_preview_worn.clear();
+        st.post_exit_checks.clear();
+        st.queue.retain(|op| !matches!(op, PendingOp::StripAll { .. }));
+    }
+}
+
 pub fn on_wardrobe_exit(now_ms: u64) {
     if let Ok(mut st) = STATE.lock() {
         st.outfits_session_marked = false;
