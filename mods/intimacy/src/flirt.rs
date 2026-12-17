@@ -725,6 +725,7 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
             let msg = pool[(roll as usize) % pool.len()];
             let title = st.target_club.unwrap_or("VICE CITY FLIRT");
             crate::undress::request_toast(&title.to_uppercase(), msg, 5.5);
+            crate::haptics::trigger_accent_pulse(0.70);
         } else {
             let r_clips = match approach {
                 FlirtApproach::Bold => FEMALE_HARD_REJECT_CLIPS,

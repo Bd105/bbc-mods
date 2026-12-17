@@ -93,8 +93,10 @@ static ENABLED: AtomicBool = AtomicBool::new(false);
 static AUTO_UNDRESS: AtomicBool = AtomicBool::new(true);
 static SCENE_TOASTS: AtomicBool = AtomicBool::new(true);
 const HAPTICS_NAMES: &[&str] = &["Off", "Subtle", "Medium", "Strong"];
-const HAPTICS_GAINS: &[f32] = &[0.0, 0.45, 0.80, 1.20];
+const HAPTICS_GAINS: &[f32] = &[0.0, 0.55, 0.90, 1.30];
 static DS_HAPTICS_CHOICE: AtomicUsize = AtomicUsize::new(2);
+static PELVIS_IMPACT: Mutex<haptics::PelvisImpactTracker> =
+    Mutex::new(haptics::PelvisImpactTracker::new());
 static DS_TRIGGERS_ON: AtomicBool = AtomicBool::new(true);
 
 fn apply_haptics_setting() {
@@ -844,6 +846,9 @@ fn start_scene(
     SELECTED_STAGE.store(0, Ordering::Relaxed);
     NUDGE_MODE.store(2, Ordering::Relaxed);
     PENDING_USER_EXIT_AT_MS.store(0, Ordering::Release);
+    if let Ok(mut imp) = PELVIS_IMPACT.lock() {
+        imp.reset();
+    }
     SCENE_ACTIVE.store(true, Ordering::Release);
     if let Ok(mut s) = SESSION.lock() {
         *s = SceneSession {
@@ -1141,6 +1146,9 @@ fn switch_stage(delta: isize) {
 fn stop_scene(reason: &str) {
     SCENE_ACTIVE.store(false, Ordering::Release);
     PENDING_USER_EXIT_AT_MS.store(0, Ordering::Release);
+    if let Ok(mut imp) = PELVIS_IMPACT.lock() {
+        imp.reset();
+    }
     mute_dualsense_outputs();
     let (was_active, was_from_mandy_sink, a0, a1) = {
         let Ok(mut s) = SESSION.lock() else { return };
@@ -2081,6 +2089,15 @@ fn tick_frame() {
             let (lt, rt) = pad.triggers();
             lt > 0.05 || rt > 0.05
         };
+    if !blending {
+        if let Some(pelvis_dist) = skeleton::actor_pelvis_distance() {
+            if let Ok(mut imp) = PELVIS_IMPACT.lock() {
+                if let Some(strength) = imp.step(pelvis_dist, dt, now) {
+                    haptics::trigger_impact_pulse(strength);
+                }
+            }
+        }
+    }
     haptics::set_state(true, false, cur_speed, intensity, blending);
     let trig_state = dualsense::classify_trigger_state(
         true,

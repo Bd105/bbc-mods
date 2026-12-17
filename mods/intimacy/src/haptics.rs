@@ -40,6 +40,10 @@ static INTENSITY_BITS: AtomicU32 = AtomicU32::new(0x3F00_0000); // 0.5f32
 static GAIN_BITS: AtomicU32 = AtomicU32::new(0x3F4C_CCCD); // 0.80f32 (Medium default)
 static START_GEN: AtomicU32 = AtomicU32::new(0);
 static STAGE_GEN: AtomicU32 = AtomicU32::new(0);
+static IMPACT_GEN: AtomicU32 = AtomicU32::new(0);
+static IMPACT_STRENGTH_BITS: AtomicU32 = AtomicU32::new(0x3F00_0000); // 0.5f32
+static ACCENT_GEN: AtomicU32 = AtomicU32::new(0);
+static ACCENT_STRENGTH_BITS: AtomicU32 = AtomicU32::new(0x3F33_3333); // 0.7f32
 
 pub fn ensure_started() {
     if STARTED.swap(true, Ordering::AcqRel) {
@@ -63,6 +67,86 @@ pub fn trigger_scene_start() {
 
 pub fn trigger_stage_pulse() {
     STAGE_GEN.fetch_add(1, Ordering::AcqRel);
+}
+
+/// Triggers an animation-synced body-contact/thrust impact thump (`strength` in `0.2..=1.0`).
+pub fn trigger_impact_pulse(strength: f32) {
+    let s = if strength.is_finite() {
+        strength.clamp(0.2, 1.0)
+    } else {
+        0.5
+    };
+    IMPACT_STRENGTH_BITS.store(s.to_bits(), Ordering::Release);
+    IMPACT_GEN.fetch_add(1, Ordering::AcqRel);
+}
+
+/// Triggers a short standalone confirmation pulse (e.g. Flirt accepted) even outside an active scene.
+pub fn trigger_accent_pulse(strength: f32) {
+    ensure_started();
+    let s = if strength.is_finite() {
+        strength.clamp(0.2, 1.0)
+    } else {
+        0.7
+    };
+    ACCENT_STRENGTH_BITS.store(s.to_bits(), Ordering::Release);
+    ACCENT_GEN.fetch_add(1, Ordering::AcqRel);
+}
+
+/// Detects real animation-driven pelvis-to-pelvis thrust impacts from live `.panim` bone distance:
+/// fires on the exact frame closing velocity reverses at a local distance minimum within contact range.
+pub struct PelvisImpactTracker {
+    prev_dist: Option<f32>,
+    peak_closing_vel: f32,
+    was_closing: bool,
+    cooldown_until_ms: u64,
+}
+
+impl PelvisImpactTracker {
+    pub const fn new() -> Self {
+        Self {
+            prev_dist: None,
+            peak_closing_vel: 0.0,
+            was_closing: false,
+            cooldown_until_ms: 0,
+        }
+    }
+
+    pub fn reset(&mut self) {
+        self.prev_dist = None;
+        self.peak_closing_vel = 0.0;
+        self.was_closing = false;
+        self.cooldown_until_ms = 0;
+    }
+
+    pub fn step(&mut self, dist_m: f32, dt_secs: f32, now_ms: u64) -> Option<f32> {
+        if !dist_m.is_finite() || dt_secs <= 1e-4 {
+            return None;
+        }
+        let Some(prev) = self.prev_dist else {
+            self.prev_dist = Some(dist_m);
+            return None;
+        };
+        self.prev_dist = Some(dist_m);
+        let closing_vel = (prev - dist_m) / dt_secs;
+        if closing_vel > 0.08 {
+            self.was_closing = true;
+            if closing_vel > self.peak_closing_vel {
+                self.peak_closing_vel = closing_vel;
+            }
+            return None;
+        }
+        if self.was_closing && closing_vel <= 0.02 {
+            let peak = self.peak_closing_vel;
+            self.was_closing = false;
+            self.peak_closing_vel = 0.0;
+            if dist_m <= 0.58 && now_ms >= self.cooldown_until_ms {
+                self.cooldown_until_ms = now_ms.saturating_add(160);
+                let strength = ((peak - 0.08) / 0.65).clamp(0.30, 1.0);
+                return Some(strength);
+            }
+        }
+        None
+    }
 }
 
 pub fn set_state(active: bool, paused: bool, speed: f32, intensity: f32, blending: bool) {
@@ -467,6 +551,13 @@ pub struct HapticSynth {
     last_start_gen: u32,
     stage_t: f32,
     last_stage_gen: u32,
+    impact_t: f32,
+    impact_strength: f32,
+    impact_side: f32,
+    last_impact_gen: u32,
+    accent_t: f32,
+    accent_strength: f32,
+    last_accent_gen: u32,
 }
 
 impl HapticSynth {
@@ -484,12 +575,23 @@ impl HapticSynth {
             last_start_gen: 0,
             stage_t: 0.0,
             last_stage_gen: 0,
+            impact_t: 0.0,
+            impact_strength: 0.0,
+            impact_side: 1.0,
+            last_impact_gen: 0,
+            accent_t: 0.0,
+            accent_strength: 0.0,
+            last_accent_gen: 0,
         }
     }
 
     #[inline]
     pub fn is_quiet(&self) -> bool {
-        self.env < 1e-4 && self.stage_t <= 0.0 && self.start_t >= 0.45
+        self.env < 1e-4
+            && self.stage_t <= 0.0
+            && self.impact_t <= 0.0
+            && self.accent_t <= 0.0
+            && self.start_t >= 0.45
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -504,6 +606,10 @@ impl HapticSynth {
         gain: f32,
         start_gen: u32,
         stage_gen: u32,
+        impact_gen: u32,
+        impact_strength: f32,
+        accent_gen: u32,
+        accent_strength: f32,
     ) {
         if start_gen != self.last_start_gen {
             self.last_start_gen = start_gen;
@@ -513,6 +619,17 @@ impl HapticSynth {
         if stage_gen != self.last_stage_gen {
             self.last_stage_gen = stage_gen;
             self.stage_t = 0.14;
+        }
+        if impact_gen != self.last_impact_gen {
+            self.last_impact_gen = impact_gen;
+            self.impact_t = 0.115;
+            self.impact_strength = impact_strength.clamp(0.2, 1.0);
+            self.impact_side = -self.impact_side;
+        }
+        if accent_gen != self.last_accent_gen {
+            self.last_accent_gen = accent_gen;
+            self.accent_t = 0.18;
+            self.accent_strength = accent_strength.clamp(0.2, 1.0);
         }
 
         let dt = 1.0 / self.sample_rate;
@@ -530,7 +647,11 @@ impl HapticSynth {
 
         for frame in out.iter_mut() {
             self.env += (target_env - self.env) * env_slew;
-            if self.env < 1e-5 && self.stage_t <= 0.0 {
+            if self.env < 1e-5
+                && self.stage_t <= 0.0
+                && self.impact_t <= 0.0
+                && self.accent_t <= 0.0
+            {
                 *frame = [0.0, 0.0];
                 continue;
             }
@@ -560,7 +681,7 @@ impl HapticSynth {
 
             let carrier = (self.fund_phase * tau).sin() * 0.78
                 + (self.harm_phase * tau).sin() * 0.22;
-            let base_amp = (0.14 + 0.30 * self.intensity_smooth) * pulse_env * blend_duck;
+            let base_amp = (0.18 + 0.34 * self.intensity_smooth) * pulse_env * blend_duck;
             let body = carrier * base_amp;
 
             // Gentle L/R breathing pan across the two grips.
@@ -589,8 +710,36 @@ impl HapticSynth {
                 self.stage_t = (self.stage_t - dt).max(0.0);
             }
 
-            frame[0] = (left * self.env).clamp(-0.90, 0.90);
-            frame[1] = (right * self.env).clamp(-0.90, 0.90);
+            // Real animation-synced pelvis/body thrust impact transient (115 ms deep tactile thump).
+            if self.impact_t > 0.0 {
+                let t = 0.115 - self.impact_t;
+                let u = (t / 0.115).clamp(0.0, 1.0);
+                let env_imp = (u * 8.0).min(1.0) * (-u * 4.2).exp();
+                let thump = (t * 50.0 * tau).sin() * 0.72 + (t * 88.0 * tau).sin() * 0.28;
+                let amp = thump * env_imp * 0.72 * self.impact_strength;
+                let bal_l = 1.0 + 0.10 * self.impact_side;
+                let bal_r = 1.0 - 0.10 * self.impact_side;
+                left += amp * bal_l;
+                right += amp * bal_r;
+                self.impact_t = (self.impact_t - dt).max(0.0);
+            }
+
+            let mut out_l = left * self.env;
+            let mut out_r = right * self.env;
+
+            // Standalone warm confirmation pulse (e.g., Flirt accepted) scaled directly by gain.
+            if self.accent_t > 0.0 && gain > 0.001 {
+                let t = 0.18 - self.accent_t;
+                let u = (t / 0.18).clamp(0.0, 1.0);
+                let dbl = (u * pi).sin().powf(0.8) * (0.65 + 0.35 * (u * 2.0 * pi).sin().abs());
+                let wave = (t * 68.0 * tau).sin() * dbl * 0.55 * self.accent_strength * gain;
+                out_l += wave * 0.95;
+                out_r += wave;
+                self.accent_t = (self.accent_t - dt).max(0.0);
+            }
+
+            frame[0] = out_l.clamp(-0.92, 0.92);
+            frame[1] = out_r.clamp(-0.92, 0.92);
         }
     }
 }
@@ -721,8 +870,14 @@ unsafe fn play_on_device(device: &ComPtr<IMMDeviceVtbl>, name: &str) -> Result<(
         let gain = f32::from_bits(GAIN_BITS.load(Ordering::Acquire));
         let start_gen = START_GEN.load(Ordering::Acquire);
         let stage_gen = STAGE_GEN.load(Ordering::Acquire);
+        let impact_gen = IMPACT_GEN.load(Ordering::Acquire);
+        let impact_strength = f32::from_bits(IMPACT_STRENGTH_BITS.load(Ordering::Acquire));
+        let accent_gen = ACCENT_GEN.load(Ordering::Acquire);
+        let accent_strength = f32::from_bits(ACCENT_STRENGTH_BITS.load(Ordering::Acquire));
 
-        let want_idle_sleep = (!active || muted || gain <= 0.001) && synth.is_quiet();
+        let has_pending_accent = accent_gen != synth.last_accent_gen && gain > 0.001;
+        let want_idle_sleep =
+            (!active || muted || gain <= 0.001) && !has_pending_accent && synth.is_quiet();
         thread::sleep(Duration::from_millis(if want_idle_sleep { 12 } else { 3 }));
 
         let mut padding = 0u32;
@@ -756,9 +911,14 @@ unsafe fn play_on_device(device: &ComPtr<IMMDeviceVtbl>, name: &str) -> Result<(
             gain,
             start_gen,
             stage_gen,
+            impact_gen,
+            impact_strength,
+            accent_gen,
+            accent_strength,
         );
 
-        let silent = (!active || muted || gain <= 0.001) && synth.is_quiet();
+        let silent =
+            (!active || muted || gain <= 0.001) && !has_pending_accent && synth.is_quiet();
         match sample_kind {
             SampleKind::F32 => {
                 let dst = unsafe {
@@ -855,18 +1015,49 @@ mod tests {
         let mut buf = [[0.0f32; 2]; 256];
 
         // Inactive stays silent.
-        synth.render_into(&mut buf, false, true, 1.0, 0.5, false, 0.8, 0, 0);
+        synth.render_into(&mut buf, false, true, 1.0, 0.5, false, 0.8, 0, 0, 0, 0.0, 0, 0.0);
         assert!(buf.iter().all(|f| f[0] == 0.0 && f[1] == 0.0));
 
-        // Active scene emits bounded non-zero waveforms on both grips.
+        // Standalone accent pulse plays even while no scene is active.
+        let mut accent_peak = 0.0f32;
+        for _ in 0..40 {
+            synth.render_into(&mut buf, false, true, 1.0, 0.5, false, 0.8, 0, 0, 0, 0.0, 1, 0.7);
+            for f in &buf {
+                accent_peak = accent_peak.max(f[0].abs()).max(f[1].abs());
+            }
+        }
+        assert!(accent_peak > 0.1, "expected standalone accent pulse, got {accent_peak}");
+
+        // Active scene + pelvis impact thump emits bounded non-zero waveforms on both grips.
         let mut peak = 0.0f32;
         for _ in 0..180 {
-            synth.render_into(&mut buf, true, false, 1.2, 0.75, false, 0.8, 1, 1);
+            synth.render_into(&mut buf, true, false, 1.2, 0.75, false, 0.8, 1, 1, 1, 0.85, 1, 0.7);
             for f in &buf {
                 assert!(f[0].abs() <= 0.95 && f[1].abs() <= 0.95);
                 peak = peak.max(f[0].abs()).max(f[1].abs());
             }
         }
-        assert!(peak > 0.05, "expected audible actuator wave, got peak={peak}");
+        assert!(peak > 0.20, "expected audible actuator wave, got peak={peak}");
+    }
+
+    #[test]
+    fn pelvis_impact_tracker_fires_once_at_each_thrust_bottom_out() {
+        let mut tracker = PelvisImpactTracker::new();
+        // Initial frame establishes baseline.
+        assert_eq!(tracker.step(0.42, 0.033, 1000), None);
+        // Closing together rapidly (thrusting in).
+        assert_eq!(tracker.step(0.38, 0.033, 1033), None);
+        assert_eq!(tracker.step(0.32, 0.033, 1066), None);
+        assert_eq!(tracker.step(0.26, 0.033, 1099), None);
+        // Bottom out & reverse -> fires real impact impulse!
+        let imp = tracker.step(0.28, 0.033, 1132);
+        assert!(imp.is_some_and(|s| s >= 0.5), "expected impact impulse, got {imp:?}");
+        // Pulling back does not re-fire.
+        assert_eq!(tracker.step(0.35, 0.033, 1165), None);
+        assert_eq!(tracker.step(0.41, 0.033, 1198), None);
+        // Next thrust after cooldown fires again.
+        assert_eq!(tracker.step(0.34, 0.033, 1260), None);
+        assert_eq!(tracker.step(0.27, 0.033, 1293), None);
+        assert!(tracker.step(0.29, 0.033, 1326).is_some());
     }
 }
