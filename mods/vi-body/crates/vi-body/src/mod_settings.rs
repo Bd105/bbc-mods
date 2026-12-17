@@ -15,8 +15,8 @@ use std::ffi::c_void;
 use std::sync::atomic::{AtomicU8, Ordering};
 
 use body_core::{
-    ArmpitHairStyle, BodyGender, BodyPreset, CharacterSlot, HairColorChoice, NormalTier,
-    PubicHairStyle, StretchmarksStyle, TanlinesStyle,
+    ArmpitHairStyle, BodyGender, BodyPreset, CharacterSlot, FacepaintColor, FacepaintFinish,
+    FacepaintStyle, HairColorChoice, NormalTier, PubicHairStyle, StretchmarksStyle, TanlinesStyle,
 };
 
 use crate::rva;
@@ -293,6 +293,76 @@ extern "C" fn set_body_oil(i: usize) {
     update_sculpt_draft(|p| p.details.body_oil = v);
 }
 
+extern "C" fn values_facepaint_style(ctx: *mut c_void, push: CValuesPush) {
+    for t in FacepaintStyle::ALL { push_str(ctx, push, t.label()); }
+}
+extern "C" fn get_facepaint_style() -> usize {
+    let cur = current_draft_for_sculpt().details.facepaint_style;
+    FacepaintStyle::ALL.iter().position(|&x| x == cur).unwrap_or(0)
+}
+extern "C" fn set_facepaint_style(i: usize) {
+    if let Some(&t) = FacepaintStyle::ALL.get(i) {
+        update_sculpt_draft(|p| {
+            p.details.facepaint_style = t;
+            if t != FacepaintStyle::Off && p.details.facepaint_opacity < 0.05 {
+                p.details.facepaint_opacity = 1.0;
+            }
+        });
+    }
+}
+extern "C" fn values_facepaint_color(ctx: *mut c_void, push: CValuesPush) {
+    for c in FacepaintColor::ALL { push_str(ctx, push, c.label()); }
+}
+extern "C" fn get_facepaint_color() -> usize {
+    let cur = current_draft_for_sculpt().details.facepaint_color;
+    FacepaintColor::ALL.iter().position(|&x| x == cur).unwrap_or(0)
+}
+extern "C" fn set_facepaint_color(i: usize) {
+    if let Some(&c) = FacepaintColor::ALL.get(i) {
+        update_sculpt_draft(|p| {
+            p.details.facepaint_color = c;
+            if c != FacepaintColor::Default {
+                if p.details.facepaint_style == FacepaintStyle::Off {
+                    p.details.facepaint_style = FacepaintStyle::FullFaceLipSafe;
+                }
+                if p.details.facepaint_opacity < 0.05 {
+                    p.details.facepaint_opacity = 1.0;
+                }
+            }
+        });
+    }
+}
+extern "C" fn values_facepaint_finish(ctx: *mut c_void, push: CValuesPush) {
+    for f in FacepaintFinish::ALL { push_str(ctx, push, f.label()); }
+}
+extern "C" fn get_facepaint_finish() -> usize {
+    let cur = current_draft_for_sculpt().details.facepaint_finish;
+    FacepaintFinish::ALL.iter().position(|&x| x == cur).unwrap_or(0)
+}
+extern "C" fn set_facepaint_finish(i: usize) {
+    if let Some(&f) = FacepaintFinish::ALL.get(i) {
+        update_sculpt_draft(|p| {
+            p.details.facepaint_finish = f;
+            if p.details.facepaint_style == FacepaintStyle::Off {
+                p.details.facepaint_style = FacepaintStyle::FullFaceLipSafe;
+            }
+            if p.details.facepaint_opacity < 0.05 {
+                p.details.facepaint_opacity = 1.0;
+            }
+        });
+    }
+}
+extern "C" fn get_facepaint_opacity() -> usize { unit_to_idx(current_draft_for_sculpt().details.facepaint_opacity) }
+extern "C" fn set_facepaint_opacity(i: usize) {
+    let v = idx_to_unit(i);
+    update_sculpt_draft(|p| {
+        p.details.facepaint_opacity = v;
+        if v > 0.0 && p.details.facepaint_style == FacepaintStyle::Off {
+            p.details.facepaint_style = FacepaintStyle::FullFaceLipSafe;
+        }
+    });
+}
+
 extern "C" fn values_pubic_style(ctx: *mut c_void, push: CValuesPush) {
     for t in PubicHairStyle::ALL { push_str(ctx, push, t.label()); }
 }
@@ -565,8 +635,12 @@ pub fn register_all() {
     sdk::register_choice(g5, "vi_body.stretch_amt", "Stretchmarks Strength", "Stretchmark normal-map intensity (0-100%).", values_unit_pct, get_stretch_amt, set_stretch_amt);
     sdk::register_choice(g5, "vi_body.tan_style", "Tanlines Style", "Native chromophore tanline / sunburn silhouette (Bikini, Halter, Tank & Shorts, Crop, Sunburn).", values_tan_style, get_tan_style, set_tan_style);
     sdk::register_choice(g5, "vi_body.tan_amt", "Tanlines Strength", "Tanline / sunburn intensity (0-100%).", values_unit_pct, get_tan_amt, set_tan_amt);
-    sdk::register_choice(g5, "vi_body.body_sweat", "Body Sweat", "native in-game glistening sweat & anatomical Mode 9 sweat sheen (0-100%, updates live).", values_unit_pct, get_body_sweat, set_body_sweat);
-    sdk::register_choice(g5, "vi_body.body_oil", "Body Oil", "native in-game Mode 7 glossy body oil film across torso, arms, legs & light neck/face blend (0-100%, skin only).", values_unit_pct, get_body_oil, set_body_oil);
+    sdk::register_choice(g5, "vi_body.body_sweat", "Body Sweat", "Native the Xbox title glistening sweat & anatomical Mode 9 sweat sheen (0-100%, updates live).", values_unit_pct, get_body_sweat, set_body_sweat);
+    sdk::register_choice(g5, "vi_body.body_oil", "Body Oil", "Native the Xbox title Mode 7 glossy body oil film across torso, arms, legs & light neck/face blend (0-100%, skin only).", values_unit_pct, get_body_oil, set_body_oil);
+    sdk::register_choice(g5, "vi_body.facepaint_style", "Facepaint Style", "Native the Xbox title head decoration facepaint (renders cleanly under all native makeup across all 15 styles).", values_facepaint_style, get_facepaint_style, set_facepaint_style);
+    sdk::register_choice(g5, "vi_body.facepaint_color", "Facepaint Color", "Live RGB tint override for facepaint (Default, White, Porcelain, Black, Red, Pink, Gold, Green, Cyan, Blue, Purple, Silver).", values_facepaint_color, get_facepaint_color, set_facepaint_color);
+    sdk::register_choice(g5, "vi_body.facepaint_finish", "Facepaint Finish", "Smooth cosmetic surface finish for facepaint (Glossy, Wet Gloss, Satin, Matte — zero powdery grain).", values_facepaint_finish, get_facepaint_finish, set_facepaint_finish);
+    sdk::register_choice(g5, "vi_body.facepaint_opacity", "Facepaint Opacity", "Native facepaint opacity (0-100%).", values_unit_pct, get_facepaint_opacity, set_facepaint_opacity);
     sdk::register_choice(g5, "vi_body.pubic_style", "Pubic Hair Style", "Native 3D strand pubic hair density (Default, Shaved, Light, Natural, Full Bush).", values_pubic_style, get_pubic_style, set_pubic_style);
     sdk::register_choice(g5, "vi_body.pubic_color", "Pubic Hair Color", "native in-game hair colour set override for pubic hair.", values_hair_color, get_pubic_color, set_pubic_color);
     sdk::register_choice(g5, "vi_body.armpit_style", "Armpit Hair Style", "Native 3D strand armpit hair density (Default, Shaved, Stubble, Light, Regular, Thick).", values_armpit_style, get_armpit_style, set_armpit_style);

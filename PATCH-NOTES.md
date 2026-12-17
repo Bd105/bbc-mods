@@ -1,3 +1,24 @@
+## BBC Mods v0.7.47 + BBC Mod Manager v0.3.47 — Patch Notes
+
+### VI CBBE — Body Studio v1.4.0 (`mods/vi_body.dll`)
+- **Full Native Hair, Makeup, Facepaint, Tattoos, Piercings, Grillz, Ethnicity & Skin Shade Studio Inside Safehouse Wardrobe `BODY STUDIO`:**
+  - **Native Salon Face-Zoom Camera:** Automatically uses the game's real salon/barbershop close-up face camera while browsing hair, makeup, facepaint, piercings, eyes, lips, or ethnicity rows, and zooms smoothly back out for body sliders.
+  - **All Player + NPC Hairstyles (Strictly Gender-Isolated):** `231` female and `257` male hairstyles + `52`/`63` hair colors + Jason facial hair styles & colors right inside `BODY STUDIO`.
+  - **Full Mix-and-Match Makeup, Nails & 3D Lips:** Independent rows for Full Presets, Eyeshadow, Eyeliner, Face/Foundation, Blush, Lipstick, Lip Gloss, Lip Liner, Eyebrows (`305` colors), Eyelashes, Fingernails, Toenails, and gender-isolated 3D Lip Sculpting (`FaceEngine` DOFs).
+  - **Native Layer-0 Facepaint (`15` Styles, `21` Colors, `4` Finishes, `0–100%` Opacity):** Renders via `CPedDecoration` / `PS_DecorationBlend` cleanly underneath all retail makeup so lipstick, eyeshadow, eyeliner, and blush layer properly over every facepaint style with Glossy / Wet Gloss / Satin / Matte finishes.
+  - **Separated Earrings, Piercings, Teeth/Grillz & 8-Zone Tattoos:** Independent Earrings, Earlobe, Left/Right Upper Ear, Nose, Lip, and Left/Right Eyebrow piercings; Teeth/Grillz with live automatic mouth-open preview; and full-body tattoos across Head/Neck, Left/Right Arm, Hands/Fingers, Chest, Back, and Left/Right Leg.
+  - **Ethnicity / Race, Body Skin Shade, Skin Tones & Iris Eye Colors:** `6` ethnic head sets, `6` body skin shades (`Porcelain Fair` → `Deep Ebony` + `Match Ethnicity`), `132` native skin tones, and `13` iris eye colors with seamless head-to-toe & nude anatomy matching across Lucia, Mandy, Vicky, and Jason — preserving `Mandy-Areola-Patcher` on default/Light Mandy, providing native calibrated `fr1` areolas on Mandy's other 5 shades, and keeping Lucia & Vicky's native areolas and private areas intact on every shade.
+  - **Jason Bodybuilder Lv5 & Jacked Male Body Types + Independent Named Face Presets:** Proportionate male Level 5 steroid/bodybuilder normals & presets for Jason, plus independent Face Preset saving/renaming/loading separate from Body Presets.
+
+### NEW — Salon Plus v0.1.0 (`mods/salon_plus.dll`, Standalone Optional Plugin)
+- **Retain Salon Hairstyles & Makeup:** Automatically retains and reapplies your hairstyle, hair color, facial hair, and makeup after sleeping, showering, freshening up, or using "Get Dressed".
+- **All Styles at Every Salon:** Unlocks all same-gender hairstyles, hair colors, makeup, and facial hair styles at every salon, hair salon, and barbershop (toggleable independently in BBC Mod Manager & Pause Menu → Mod Settings → Salon Plus).
+
+### BBC Mod Manager v0.3.47
+- Updated built-in catalog (`v0.7.47`) and universal DLL bundle for **VI CBBE v1.4.0** and standalone **Salon Plus v0.1.0**.
+
+---
+
 ## BBC Mods v0.7.46 + BBC Mod Manager v0.3.46 — Patch Notes
 
 ### VISF — VI Sex Framework (WIP) v0.1.15 (`bbc_mods.dll`)

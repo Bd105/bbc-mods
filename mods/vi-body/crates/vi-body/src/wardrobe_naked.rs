@@ -102,7 +102,6 @@ const FULL_NAKED_STRIP: &[u32] = &[
     0xE06D_30CE, // Coats
     0x485E_E834, // Vests
     0x1F46_FAEE, // Sweaters
-    0x1B2A_E76C, // Sweaters / Tops
     0x1D4C_528A, // Pants
     0x9173_11A8, // Shorts
     0xA0E3_AB7F, // Skirts
@@ -129,17 +128,17 @@ const FULL_NAKED_STRIP: &[u32] = &[
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct WornPiece {
-    item: u32,
-    variant: u32,
-    slot: u32,
+pub(crate) struct WornPiece {
+    pub(crate) item: u32,
+    pub(crate) variant: u32,
+    pub(crate) slot: u32,
 }
 
 #[derive(Clone, Copy, Debug)]
-struct Step {
-    item: u32,
-    variant: u32,
-    add: bool,
+pub(crate) struct Step {
+    pub(crate) item: u32,
+    pub(crate) variant: u32,
+    pub(crate) add: bool,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -371,6 +370,31 @@ pub(crate) fn worn_item_hashes(ped: usize) -> Vec<u32> {
     worn(ped).into_iter().map(|p| p.item).collect()
 }
 
+pub(crate) fn worn_pieces(ped: usize) -> Vec<WornPiece> {
+    worn(ped)
+}
+
+pub(crate) fn apply_pieces_locked(ped: usize, steps: &[Step]) -> Result<(), u8> {
+    if steps.is_empty() {
+        return Ok(());
+    }
+    let b = base();
+    if b == 0 || !is_valid_ptr(ped) {
+        return Err(1);
+    }
+    if current_script_ctx() == 0 || !wardrobe_studio::have_natives_unlock() {
+        return Err(0);
+    }
+    unsafe {
+        let lock: extern "win64" fn(usize) = std::mem::transmute(b + rva::RVA_LOCK);
+        let unlock: extern "win64" fn(usize) = std::mem::transmute(b + rva::RVA_UNLOCK);
+        lock(b + rva::RVA_NATIVES_LOCK);
+        let r = put_pieces_atomic(ped, steps);
+        unlock(b + rva::RVA_NATIVES_LOCK);
+        r
+    }
+}
+
 /// Reads every currently worn piece from a ped's `CPedVariation` component (`+0x160` count, `+0x168` pages).
 fn worn(ped: usize) -> Vec<WornPiece> {
     let b = base();
@@ -484,7 +508,7 @@ fn put_pieces_atomic(ped: usize, steps: &[Step]) -> Result<(), u8> {
         let req_init: extern "win64" fn(u32) = std::mem::transmute(b + RVA_REQ_INIT);
         let req_attach: extern "win64" fn(usize, u32) = std::mem::transmute(b + RVA_REQ_ATTACH);
         let req_remove: extern "win64" fn(u32, u32) = std::mem::transmute(b + RVA_REQ_REMOVE);
-        let req_add: extern "win64" fn(*const [u32; 2], u32, u32, u32) =
+        let req_add: extern "win64" fn(*const [u32; 2], u32, u32, u32) -> u8 =
             std::mem::transmute(b + RVA_REQ_ADD);
         let req_submit: extern "win64" fn(u32, u8, *const [usize; 4], *const [usize; 4]) =
             std::mem::transmute(b + RVA_REQ_SUBMIT);
@@ -497,6 +521,8 @@ fn put_pieces_atomic(ped: usize, steps: &[Step]) -> Result<(), u8> {
         }
         req_init(req_id);
         req_attach(ped, req_id);
+        let removed_in_batch: Vec<u32> = steps.iter().filter(|s| !s.add).map(|s| s.item).collect();
+        let pre_worn = worn(ped);
         for s in steps.iter().filter(|s| !s.add) {
             req_remove(s.item, req_id);
         }
@@ -505,7 +531,27 @@ fn put_pieces_atomic(ped: usize, steps: &[Step]) -> Result<(), u8> {
                 whitelist_nude_token_locked(b, s.item, s.variant);
             }
             let pair = [s.item, s.variant];
-            req_add(&pair, req_id, 0, 0);
+            let mut ok = req_add(&pair, req_id, 0, 0);
+            if ok == 0 {
+                // `req_add` returns 0 when the piece is already worn with the same variant and
+                // was not removed (e.g. `refresh_body_normals_on_ped` re-submitting body pieces).
+                let already_same = !removed_in_batch.contains(&s.item)
+                    && pre_worn
+                        .iter()
+                        .any(|w| w.item == s.item && (w.variant == s.variant || w.variant == 0));
+                if !already_same {
+                    // Retry once after checking if the piece carried a gated `0x92F4B557` token.
+                    whitelist_nude_token_locked(b, s.item, s.variant);
+                    ok = req_add(&pair, req_id, 0, 0);
+                    if ok == 0 {
+                        tracing::warn!(
+                            "vi_body [composer]: req_add rejected item={:#010x} var={:#010x}",
+                            s.item,
+                            s.variant
+                        );
+                    }
+                }
+            }
         }
 
         let ctx1: [u32; 2] = [guid, req_id];
@@ -589,6 +635,7 @@ pub fn sync_body_details_on_ped(
     details: body_core::BodyDetails,
     refresh_skin: bool,
     refresh_hair: bool,
+    refresh_appearance: bool,
 ) -> Result<bool, u8> {
     use body_core::{ArmpitHairStyle, PubicHairStyle};
     use crate::body_details::{
@@ -752,6 +799,21 @@ pub fn sync_body_details_on_ped(
         }
     }
 
+    // Also re-submit worn 3D strand eyebrows (`SLOT_BROWS = 0x7C50_AD43`) when hair details
+    // changed so `ResolveStrandHair` immediately re-evaluates `details.eyebrow_color`!
+    if refresh_hair {
+        const SLOT_BROWS: u32 = 0x7C50_AD43;
+        for p in cur.iter().filter(|p| p.slot == SLOT_BROWS) {
+            if !steps.iter().any(|s| s.item == p.item && s.add) {
+                steps.push(Step {
+                    item: p.item,
+                    variant: if p.variant != 0 { p.variant } else { BASE_VARIANT },
+                    add: true,
+                });
+            }
+        }
+    }
+
     if refresh_skin {
         let is_body_piece = |item: u32| -> bool {
             match slot {
@@ -767,6 +829,31 @@ pub fn sync_body_details_on_ped(
         };
         for p in &cur {
             if is_body_piece(p.item) && !steps.iter().any(|s| s.item == p.item && s.add) {
+                steps.push(Step {
+                    item: p.item,
+                    variant: if p.variant != 0 { p.variant } else { BASE_VARIANT },
+                    add: true,
+                });
+            }
+        }
+    }
+
+    // Re-submit worn head (`SLOT_HEADS`), eyes (`SLOT_EYES`), body skin (`SLOT_BODYUPPERS` /
+    // `SLOT_BODYLOWERS`), and nude anatomy patches (`SLOT_BODYNIPPLES` / `SLOT_FEMALE_GENITALS` /
+    // `SLOT_MALE_GENITALS`) when `HeadEthnicity`, `BodySkinShade`, or `EyeColor` changed so
+    // `ComposeVariation` -> `ResolvePieceAssets` -> `BuildSkinOverlays` immediately resolves all
+    // matching textures and color-calibrates face + neck + full nude body together.
+    if refresh_appearance {
+        for p in cur.iter().filter(|p| {
+            p.slot == crate::body_details::SLOT_HEADS
+                || p.slot == crate::body_details::SLOT_EYES
+                || p.slot == crate::body_details::SLOT_BODYUPPERS
+                || p.slot == crate::body_details::SLOT_BODYLOWERS
+                || p.slot == crate::body_details::SLOT_BODYNIPPLES
+                || p.slot == crate::body_details::SLOT_FEMALE_GENITALS
+                || p.slot == crate::body_details::SLOT_MALE_GENITALS
+        }) {
+            if !steps.iter().any(|s| s.item == p.item && s.add) {
                 steps.push(Step {
                     item: p.item,
                     variant: if p.variant != 0 { p.variant } else { BASE_VARIANT },
@@ -792,7 +879,7 @@ pub fn sync_body_details_on_ped(
 }
 
 /// Returns the player ped AND any same-character Wardrobe preview/clone ped within 25 m.
-fn target_peds_for_player() -> Vec<(usize, CharacterSlot)> {
+pub(crate) fn target_peds_for_player() -> Vec<(usize, CharacterSlot)> {
     let mut out = Vec::new();
     let Some(pp) = rva::local_player_ped() else {
         return out;

@@ -1,5 +1,5 @@
 {
-  "version": "0.7.46",
+  "version": "0.7.47",
   "base": "LARP & VODKA (Universal)",
   "package": null,
   "previous": [],
@@ -217,12 +217,36 @@
       ]
     },
     {
+      "id": "salon-plus",
+      "name": "Salon Plus — Retain Hairstyles & Makeup + All Styles at Every Salon",
+      "version": "0.1.0",
+      "tag": "WARDROBE",
+      "always_on": false,
+      "description": "Standalone universal plugin (mods/salon_plus.dll) that retains your salon and Body Studio hairstyles, hair colors, facial hair, and makeup after sleeping, showering, freshening up, or using 'Get Dressed', and unlocks all hairstyles, hair colors, makeup, and facial hair styles offered across the map at every salon, hair salon, and barbershop.",
+      "switches": [
+        {
+          "key": "salon_plus.retain",
+          "label": "Retain Salon Hair & Makeup",
+          "help": "Automatically retain and reapply your hairstyle, hair color, facial hair, and makeup after sleeping, showering, freshening up, or getting dressed.",
+          "needs": null,
+          "default_on": true
+        },
+        {
+          "key": "salon_plus.all_salons",
+          "label": "All Styles at Every Salon",
+          "help": "Unlocks all same-gender hairstyles, hair colors, makeup, and facial hair styles at every salon, hair salon, and barbershop.",
+          "needs": null,
+          "default_on": true
+        }
+      ]
+    },
+    {
       "id": "vi-body",
       "name": "VI CBBE — Body Studio, OBody NPC Switcher & Naked Wardrobe",
-      "version": "1.3.2",
+      "version": "1.4.0",
       "tag": "BODY",
       "always_on": false,
-      "description": "Supports Lucia, Mandy, Vicki, Jason (WIP), and all Female World NPCs via VI OBody with strict male/female preset & slider isolation (standalone repo: github.com/fxceless/VICBBE). NEW in v1.3.2: Native Body Sweat (0-100%, live per-frame native sweat & Mode 9 anatomical sweat sheen with zero reload) and Native Body Oil (0-100%, Mode 7 skin-only mirror-gloss oil film across torso, arms, legs & light 55% face/neck blend with zero waist or neck seams — never affects clothes or hair) in Wardrobe BODY STUDIO (53 female rows) and Pause Menu > Mod Settings > Body: Skin & Hair for Lucia, Mandy, Vicky & Jason. Includes v1.3.1 Lucia's native Tier 4 Ripped & Tier 5 Steroid Bodybuilder (Chapter 4 Making Gainz vascular normals), full female upper-body muscle/mass sliders, 2 Female Bodybuilder presets, v1.3.0 Calf Hyper Bone, native GPU Skin Overlays (Cellulite, Stretchmarks, dynamically calibrated Tanlines / Sunburn) & 3D Strand Body Hair (Pubic & Armpit Hair in 22 colors), VI OBody (press O / LB + D-Pad Down), native BODY STUDIO tabs in both Safehouse Wardrobes, native OUTFITS -> Naked for all 4 characters, 14 starter presets (9 female + 5 male), and VI-Body-Preset-Installer.exe. Apply the 1-click Mandy Areola Patch below once for Mandy's matching chest areolas (required for both VI CBBE and VISF).",
+      "description": "Supports Lucia, Mandy, Vicki, Jason, and all Female World NPCs via VI OBody with strict male/female preset & slider isolation (standalone repo: github.com/fxceless/VICBBE). NEW in v1.4.0: Complete Hair, Makeup, Facepaint, Tattoos, Piercings, Grillz, Ethnicity, Body Skin Shade & Eye Color Studio inside Safehouse Wardrobe BODY STUDIO with the native Salon face-zoom camera — 231 female / 257 male hairstyles (player + NPC), fully mix-and-match makeup & nails (eyeshadow, eyeliner, face, blush, lipstick, gloss, lip liner, 305 brow colors, lashes, fingernails & toenails), gender-isolated 3D lip sculpting, native Layer-0 facepaint (15 styles, 21 RGB colors, 4 PBR finishes — renders cleanly underneath all makeup), separated earrings & piercings, teeth/grillz with live mouth-open preview, 8-zone full-body tattoos, 6 ethnic head sets + 6 body skin shades + 132 skin tones + 13 iris eye colors (with full head-to-toe & nude anatomy matching + full Mandy-Areola-Patcher compatibility across Lucia, Mandy & Vicky), Jason Bodybuilder Lv5 & jacked male body types, and independent named Face Presets. Also includes Body Sweat & Body Oil, Lucia Bodybuilder Lv4/Lv5, Calf Bone, Cellulite/Stretchmarks/Tanlines, 3D Pubic/Armpit Hair, VI OBody, OUTFITS -> Naked for all 4 characters, starter presets, and VI-Body-Preset-Installer.exe. Apply the 1-click Mandy Areola Patch below once for Mandy's matching chest areolas (required for both VI CBBE and VISF).",
       "switches": [
         {
           "key": "vi_body.enabled",

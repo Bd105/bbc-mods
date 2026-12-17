@@ -1,0 +1,24 @@
+[package]
+name = "salon_plus"
+version = "0.1.0"
+edition = "2024"
+description = "the Xbox title Salon Plus: Retain salon hairstyles & makeup after sleep/shower/Get Dressed + unlock all hairstyles & makeup at every salon (BBC Mods C-ABI SDK)"
+
+[lib]
+name = "salon_plus"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_System_Diagnostics_Debug",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Memory",
+    "Win32_System_Threading",
+] }
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+panic = "abort"

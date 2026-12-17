@@ -1425,6 +1425,7 @@ fn detect_install(app: &App, layout: &Layout, cat: &Catalog) -> (Option<String>,
             "mods/vi_body.dll",
             "mods/car_wardrobe.dll",
             "mods/lucia_emotes.dll",
+            "mods/salon_plus.dll",
         ]
             .iter()
             .all(|rel| layout.dir.join(rel).is_file());
@@ -2380,6 +2381,7 @@ fn restore_backup(layout: &Layout) -> Result<(), String> {
         layout.dir.join("mods").join("vi_body.dll"),
         layout.dir.join("mods").join("car_wardrobe.dll"),
         layout.dir.join("mods").join("lucia_emotes.dll"),
+        layout.dir.join("mods").join("salon_plus.dll"),
     ] {
         if dll.is_file() {
             fs::remove_file(&dll).map_err(|e| format!("Could not remove {}: {e}", dll.display()))?;
@@ -3852,6 +3854,8 @@ mod tests {
         z.write_all(b"CAR_WARDROBE_PLUGIN").unwrap();
         z.start_file("bin/mods/lucia_emotes.dll", o).unwrap();
         z.write_all(b"LUCIA_EMOTES_PLUGIN").unwrap();
+        z.start_file("bin/mods/salon_plus.dll", o).unwrap();
+        z.write_all(b"SALON_PLUS_PLUGIN").unwrap();
         z.start_file("mods/lucia_emotes/poses/01_tease_sway.panim", o).unwrap();
         z.write_all(b"PANM_STARTER").unwrap();
         z.start_file("custom-radios/Edit-Radio-Stations.cmd", o).unwrap();
@@ -3902,6 +3906,7 @@ mod tests {
         assert_eq!(fs::read(dir.join("bin").join("mods").join("chainsaw.dll")).unwrap(), b"CHAINSAW_PLUGIN");
         assert_eq!(fs::read(dir.join("bin").join("mods").join("car_wardrobe.dll")).unwrap(), b"CAR_WARDROBE_PLUGIN");
         assert_eq!(fs::read(dir.join("bin").join("mods").join("lucia_emotes.dll")).unwrap(), b"LUCIA_EMOTES_PLUGIN");
+        assert_eq!(fs::read(dir.join("bin").join("mods").join("salon_plus.dll")).unwrap(), b"SALON_PLUS_PLUGIN");
         assert_eq!(fs::read(dir.join("mods").join("lucia_emotes").join("poses").join("01_tease_sway.panim")).unwrap(), b"PANM_STARTER");
         assert!(dir.join("custom-radios").join("Edit-Radio-Stations.cmd").is_file());
         // Existing user stations.ini must NOT be overwritten on install/update!
@@ -3917,6 +3922,7 @@ mod tests {
         assert_eq!(fs::read(dir.join("bin").join("mods").join("chainsaw.dll")).unwrap(), b"CHAINSAW_PLUGIN");
         assert_eq!(fs::read(dir.join("bin").join("mods").join("car_wardrobe.dll")).unwrap(), b"CAR_WARDROBE_PLUGIN");
         assert_eq!(fs::read(dir.join("bin").join("mods").join("lucia_emotes.dll")).unwrap(), b"LUCIA_EMOTES_PLUGIN");
+        assert_eq!(fs::read(dir.join("bin").join("mods").join("salon_plus.dll")).unwrap(), b"SALON_PLUS_PLUGIN");
         assert_eq!(fs::read_to_string(dir.join("mods.ini")).unwrap(), "custom_radio.on = 1\n");
         assert_eq!(fs::read_to_string(dir.join("custom-radios").join("stations.ini")).unwrap(), "yeat\n");
         assert_eq!(fs::read(dir.join("data").join("save.dat")).unwrap(), b"MY_SAVE");
@@ -3930,6 +3936,7 @@ mod tests {
         assert!(!dir.join("bin").join("mods").join("chainsaw.dll").exists());
         assert!(!dir.join("bin").join("mods").join("car_wardrobe.dll").exists());
         assert!(!dir.join("bin").join("mods").join("lucia_emotes.dll").exists());
+        assert!(!dir.join("bin").join("mods").join("salon_plus.dll").exists());
         assert!(dir.join("mods").join("lucia_emotes").join("poses").join("01_tease_sway.panim").is_file());
         assert!(dir.join("custom-radios").join("Edit-Radio-Stations.cmd").is_file());
         assert_eq!(fs::read_to_string(dir.join("custom-radios").join("stations.ini")).unwrap(), "yeat\n");
@@ -4372,6 +4379,7 @@ mod tests {
         assert_eq!(fs::read(dir.join("mods").join("chainsaw.dll")).unwrap(), b"CHAINSAW_PLUGIN");
         assert_eq!(fs::read(dir.join("mods").join("car_wardrobe.dll")).unwrap(), b"CAR_WARDROBE_PLUGIN");
         assert_eq!(fs::read(dir.join("mods").join("lucia_emotes.dll")).unwrap(), b"LUCIA_EMOTES_PLUGIN");
+        assert_eq!(fs::read(dir.join("mods").join("salon_plus.dll")).unwrap(), b"SALON_PLUS_PLUGIN");
         assert_eq!(fs::read(dir.join("mods").join("lucia_emotes").join("poses").join("01_tease_sway.panim")).unwrap(), b"PANM_STARTER");
 
         write_switch(&l.ini(), "Classic Mode", "classic_mode.free_combat", true).unwrap();
@@ -4385,6 +4393,7 @@ mod tests {
         assert!(!dir.join("mods").join("chainsaw.dll").exists());
         assert!(!dir.join("mods").join("car_wardrobe.dll").exists());
         assert!(!dir.join("mods").join("lucia_emotes.dll").exists());
+        assert!(!dir.join("mods").join("salon_plus.dll").exists());
         assert!(dir.join("mods").join("lucia_emotes").join("poses").join("01_tease_sway.panim").is_file());
         fs::remove_dir_all(&dir).unwrap();
     }
@@ -4533,6 +4542,7 @@ mod tests {
         plugins.insert("mods/vi_body.dll".into(), "cccc".into());
         plugins.insert("mods/car_wardrobe.dll".into(), "dddd".into());
         plugins.insert("mods/lucia_emotes.dll".into(), "eeee".into());
+        plugins.insert("mods/salon_plus.dll".into(), "ffff".into());
         cat.universal = Some(UniversalPackage {
             file: "bbc-mods-universal-0.7.29.zip".into(),
             sha256: "0000".into(),

@@ -75,6 +75,12 @@ jobs:
           cargo test --lib --manifest-path mods/lucia-emotes/Cargo.toml
           cargo build --release --manifest-path mods/lucia-emotes/Cargo.toml
 
+      - name: Test & build Salon Plus plugin (salon_plus.dll)
+        shell: pwsh
+        run: |
+          cargo test --lib --manifest-path mods/salon-plus/Cargo.toml
+          cargo build --release --manifest-path mods/salon-plus/Cargo.toml
+
       - name: Test & build VI CBBE plugin & Preset Installer (vi_body.dll + VI-Body-Preset-Installer.exe)
         shell: pwsh
         run: |
@@ -115,6 +121,7 @@ jobs:
             --plugin "mods/vi-body/target/release/vi_body.dll" `
             --plugin "mods/car-wardrobe/target/release/car_wardrobe.dll" `
             --plugin "mods/lucia-emotes/target/release/lucia_emotes.dll" `
+            --plugin "mods/salon-plus/target/release/salon_plus.dll" `
             --radio-tools "mods/custom-radio/tools" `
             --intimacy-packs "mods/intimacy/packs" `
             --body-presets "mods/vi-body/starter-presets" `
@@ -140,6 +147,7 @@ jobs:
             --plugin "mods/vi-body/target/release/vi_body.dll" `
             --plugin "mods/car-wardrobe/target/release/car_wardrobe.dll" `
             --plugin "mods/lucia-emotes/target/release/lucia_emotes.dll" `
+            --plugin "mods/salon-plus/target/release/salon_plus.dll" `
             --radio-tools "mods/custom-radio/tools" `
             --intimacy-packs "mods/intimacy/packs" `
             --body-presets "mods/vi-body/starter-presets" `

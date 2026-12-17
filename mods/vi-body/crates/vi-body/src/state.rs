@@ -7,8 +7,8 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
 
 use body_core::{
-    BodyGender, BodyPreset, BodyStore, CharacterAssignments, CharacterSlot, GarmentRefitConfig,
-    LivePreviewPayload, ObodyConfig,
+    BodyGender, BodyPreset, BodyStore, CharacterAssignments, CharacterSlot, FacePreset,
+    GarmentRefitConfig, LivePreviewPayload, ObodyConfig,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -29,6 +29,7 @@ struct ObodyLivePreview {
 struct RuntimeState {
     store: BodyStore,
     presets: BTreeMap<String, BodyPreset>,
+    face_presets: BTreeMap<String, FacePreset>,
     assignments: CharacterAssignments,
     garment_refit: GarmentRefitConfig,
     obody_config: ObodyConfig,
@@ -74,6 +75,7 @@ pub fn init() -> PathBuf {
         tracing::warn!("vi_body: store init warning: {e}");
     }
     let presets = store.load_all_presets();
+    let face_presets = store.load_all_face_presets();
     let assignments = store.load_assignments();
     let garment_refit = store.load_garment_refit();
     let obody_config = store.load_obody_config();
@@ -86,6 +88,7 @@ pub fn init() -> PathBuf {
     let _ = STATE.set(Mutex::new(RuntimeState {
         store,
         presets,
+        face_presets,
         assignments,
         garment_refit,
         obody_config,
@@ -151,6 +154,7 @@ pub fn poll_hot_reload() -> bool {
     }
     st.last_fingerprint = fp;
     st.presets = st.store.load_all_presets();
+    st.face_presets = st.store.load_all_face_presets();
     st.assignments = st.store.load_assignments();
     st.garment_refit = st.store.load_garment_refit();
     st.obody_config = st.store.load_obody_config();
@@ -159,8 +163,9 @@ pub fn poll_hot_reload() -> bool {
     APPLY_TO_NPCS.store(st.assignments.apply_to_npcs, Ordering::Release);
     bump_generation();
     tracing::info!(
-        "vi_body: hot-reloaded {} presets (live_preview={})",
+        "vi_body: hot-reloaded {} body presets, {} face presets (live_preview={})",
         st.presets.len(),
+        st.face_presets.len(),
         st.live_preview.is_some()
     );
     true
@@ -175,8 +180,54 @@ pub fn garment_refit() -> GarmentRefitConfig {
         .unwrap_or_default()
 }
 
+/// Merges a character slot's assigned Body Preset + independent Face Preset.
+/// - If both are assigned, starts from the Body Preset and overlays the Face Preset's face fields.
+/// - If only a Body Preset is assigned, returns it as-is (100% backward compatible with legacy presets).
+/// - If only a Face Preset is assigned (body is Vanilla Stock), returns a stock BodyPreset with
+///   the Face Preset's face fields applied so facepaint/lips/eyebrow color still render live.
+fn merge_slot_preset(st: &RuntimeState, slot: CharacterSlot, is_male: bool) -> Option<BodyPreset> {
+    let body_slug = st.assignments.preset_for(slot);
+    let body = (!body_slug.is_empty())
+        .then(|| {
+            st.presets
+                .get(body_slug)
+                .filter(|p| p.is_compatible_with_gender(is_male))
+                .cloned()
+        })
+        .flatten();
+    let face_slug = st.assignments.face_preset_for(slot);
+    let face = (!face_slug.is_empty())
+        .then(|| {
+            st.face_presets
+                .get(face_slug)
+                .filter(|f| f.is_compatible_with_gender(is_male))
+        })
+        .flatten();
+
+    match (body, face) {
+        (Some(mut b), Some(f)) => {
+            b.apply_face_from(f);
+            Some(b)
+        }
+        (Some(b), None) => Some(b),
+        (None, Some(f)) => {
+            let mut b = BodyPreset::stock(
+                "Vanilla Stock",
+                if is_male {
+                    BodyGender::Male
+                } else {
+                    BodyGender::Female
+                },
+            );
+            b.apply_face_from(f);
+            Some(b)
+        }
+        (None, None) => None,
+    }
+}
+
 /// Resolves the effective `BodyPreset` for a given character slot (`Mandy`, `Vicky`, `Lucia`, `Jason`).
-/// Priority: (1) Active in-game Body Studio draft -> (2) Desktop Live Preview -> (3) Assigned preset.
+/// Priority: (1) Active in-game Body Studio draft -> (2) Desktop Live Preview -> (3) Assigned Body + Face preset.
 pub fn effective_preset(slot: CharacterSlot) -> Option<BodyPreset> {
     if !is_enabled() {
         return None;
@@ -193,14 +244,7 @@ pub fn effective_preset(slot: CharacterSlot) -> Option<BodyPreset> {
             return Some(lp.preset.clone());
         }
     }
-    let slug = st.assignments.preset_for(slot);
-    if slug.is_empty() {
-        return None;
-    }
-    st.presets
-        .get(slug)
-        .filter(|p| p.is_compatible_with(slot))
-        .cloned()
+    merge_slot_preset(&st, slot, slot.is_male())
 }
 
 /// Returns `[("", "Vanilla Stock (Off)")]` plus ONLY presets compatible with `slot`'s gender:
@@ -298,6 +342,7 @@ pub fn is_starter_slug(slug: &str) -> bool {
 
 /// Computes the next unused numbered custom preset name for `slot`
 /// (e.g. `"Lucia Preset 1"`, `"Lucia Preset 2"`, ...).
+#[allow(dead_code)]
 pub fn next_new_preset_name(slot: CharacterSlot) -> String {
     let prefix = format!("{} Preset", slot.display_name());
     if let Some(m) = STATE.get() {
@@ -335,26 +380,61 @@ pub fn save_and_assign_preset(slot: CharacterSlot, preset: &BodyPreset) -> Resul
     Ok(slug)
 }
 
-/// Creates a brand-new numbered custom preset (`"<Character> Preset N"`) from `preset`,
-/// writes it to `mods/body_studio/presets/<slug>.json`, adds it to the live preset list,
-/// and assigns it as `slot`'s auto-load preset. Returns `(slug, display_name)`.
-pub fn save_new_preset_and_assign(
+/// Sanitizes a user-typed preset name (strips control chars and Scaleform markup tags `< > ~`,
+/// collapses whitespace, and caps length at 32 characters).
+pub fn sanitize_preset_name(raw: &str) -> String {
+    let cleaned: String = raw
+        .chars()
+        .filter(|&c| !c.is_control() && !matches!(c, '<' | '>' | '~' | '\0'))
+        .collect();
+    let collapsed = cleaned.split_whitespace().collect::<Vec<_>>().join(" ");
+    collapsed.chars().take(32).collect()
+}
+
+/// Creates a brand-new custom preset with a user-chosen name (falling back to
+/// `"<Character> Preset N"` if empty) from `preset`, writes it to
+/// `mods/body_studio/presets/<slug>.json`, adds it to the live preset list,
+/// and assigns it as `slot`'s auto-load preset. Never overwrites starter or
+/// unrelated existing presets on slug collision (appends ` 2`, ` 3`, ...).
+pub fn save_named_new_preset_and_assign(
     slot: CharacterSlot,
+    requested_name: &str,
     preset: &BodyPreset,
 ) -> Result<(String, String), String> {
     let m = STATE.get().ok_or_else(|| "state not initialized".to_owned())?;
     let mut st = m.lock().unwrap_or_else(|e| e.into_inner());
-    let prefix = format!("{} Preset", slot.display_name());
-    let mut new_name = format!("{prefix} 1");
-    for n in 1..=999u32 {
-        let candidate = format!("{prefix} {n}");
-        let cand_slug = body_core::slugify(&candidate);
-        if !st.presets.contains_key(&cand_slug) {
-            new_name = candidate;
-            break;
+
+    let clean = sanitize_preset_name(requested_name);
+    let base_name = if clean.is_empty() || body_core::slugify(&clean).is_empty() {
+        let prefix = format!("{} Preset", slot.display_name());
+        let mut fallback = format!("{prefix} 1");
+        for n in 1..=999u32 {
+            let cand = format!("{prefix} {n}");
+            let cand_slug = body_core::slugify(&cand);
+            if !st.presets.contains_key(&cand_slug) && !is_starter_slug(&cand_slug) {
+                fallback = cand;
+                break;
+            }
+        }
+        fallback
+    } else {
+        clean
+    };
+
+    let mut new_name = base_name.clone();
+    let mut slug = body_core::slugify(&new_name);
+    if is_starter_slug(&slug) || st.presets.contains_key(&slug) {
+        for n in 2..=999u32 {
+            let cand = format!("{base_name} {n}");
+            let cand_slug = body_core::slugify(&cand);
+            if !is_starter_slug(&cand_slug) && !st.presets.contains_key(&cand_slug) {
+                new_name = cand;
+                slug = cand_slug;
+                break;
+            }
         }
     }
-    let slug = body_core::slugify(&new_name);
+
     let mut to_save = preset.clone();
     to_save.name = new_name.clone();
     to_save.author = "Custom (In-Game)".to_owned();
@@ -376,6 +456,88 @@ pub fn save_new_preset_and_assign(
     drop(st);
     bump_generation();
     Ok((slug, new_name))
+}
+
+/// Creates a brand-new numbered custom preset (`"<Character> Preset N"`) from `preset`.
+pub fn save_new_preset_and_assign(
+    slot: CharacterSlot,
+    preset: &BodyPreset,
+) -> Result<(String, String), String> {
+    save_named_new_preset_and_assign(slot, "", preset)
+}
+
+/// Renames a user-created custom preset on disk & in memory (never touches built-in starters),
+/// updating all character and OBody assignments cleanly. Returns `(new_slug, final_name)`.
+pub fn rename_custom_preset(
+    old_slug: &str,
+    requested_name: &str,
+    slot: CharacterSlot,
+    updated_preset: Option<&BodyPreset>,
+) -> Result<(String, String), String> {
+    if old_slug.is_empty() || is_starter_slug(old_slug) {
+        return Err("built-in starter presets cannot be renamed".to_owned());
+    }
+    let clean = sanitize_preset_name(requested_name);
+    if clean.is_empty() || body_core::slugify(&clean).is_empty() {
+        return Err("preset name cannot be empty".to_owned());
+    }
+    let m = STATE.get().ok_or_else(|| "state not initialized".to_owned())?;
+    let mut st = m.lock().unwrap_or_else(|e| e.into_inner());
+    let mut preset = updated_preset
+        .cloned()
+        .or_else(|| st.presets.get(old_slug).cloned())
+        .ok_or_else(|| format!("preset {old_slug:?} not found"))?;
+
+    let mut new_name = clean.clone();
+    let mut new_slug = body_core::slugify(&new_name);
+    if is_starter_slug(&new_slug) || (new_slug != old_slug && st.presets.contains_key(&new_slug)) {
+        for n in 2..=999u32 {
+            let cand = format!("{clean} {n}");
+            let cand_slug = body_core::slugify(&cand);
+            if !is_starter_slug(&cand_slug)
+                && (cand_slug == old_slug || !st.presets.contains_key(&cand_slug))
+            {
+                new_name = cand;
+                new_slug = cand_slug;
+                break;
+            }
+        }
+    }
+
+    preset.name = new_name.clone();
+    preset.gender = if slot.is_male() {
+        BodyGender::Male
+    } else {
+        BodyGender::Female
+    };
+    st.store.save_preset(&new_slug, &preset)?;
+    st.presets.insert(new_slug.clone(), preset);
+
+    if new_slug != old_slug {
+        let _ = st.store.delete_preset(old_slug);
+        st.presets.remove(old_slug);
+        for s in CharacterSlot::ALL {
+            if st.assignments.preset_for(s) == old_slug {
+                st.assignments.set_preset(s, new_slug.clone());
+            }
+        }
+        let mut obody_changed = false;
+        for val in st.obody_config.npc_model_assignments.values_mut() {
+            if val == old_slug {
+                *val = new_slug.clone();
+                obody_changed = true;
+            }
+        }
+        if obody_changed {
+            let _ = st.store.save_obody_config(&st.obody_config);
+        }
+    }
+    st.assignments.set_preset(slot, new_slug.clone());
+    st.store.save_assignments(&st.assignments)?;
+    st.last_fingerprint = st.store.fingerprint();
+    drop(st);
+    bump_generation();
+    Ok((new_slug, new_name))
 }
 
 /// Deletes a user-created custom preset from disk & memory (never deletes built-in starters).
@@ -407,6 +569,244 @@ pub fn delete_custom_preset(slug: &str) -> Result<bool, String> {
         .retain(|_, v| v != slug);
     if st.obody_config.npc_model_assignments.len() != before_models {
         let _ = st.store.save_obody_config(&st.obody_config);
+    }
+    st.last_fingerprint = st.store.fingerprint();
+    drop(st);
+    bump_generation();
+    Ok(true)
+}
+
+// =================================================================================================
+// Independent Face Presets (`mods/body_studio/face_presets/<slug>.json`)
+// =================================================================================================
+
+/// Returns `[("", "None (Keep Current)")]` plus ONLY Face Presets compatible with `slot`'s gender.
+pub fn face_preset_list_for_slot(slot: CharacterSlot) -> Vec<(String, String)> {
+    let mut out = vec![(String::new(), "None (Keep Current)".to_owned())];
+    if let Some(m) = STATE.get() {
+        let st = m.lock().unwrap_or_else(|e| e.into_inner());
+        for (slug, fp) in &st.face_presets {
+            if fp.is_compatible_with(slot) {
+                out.push((slug.clone(), fp.name.clone()));
+            }
+        }
+    }
+    out
+}
+
+pub fn assigned_face_slug(slot: CharacterSlot) -> String {
+    STATE
+        .get()
+        .map(|m| {
+            let st = m.lock().unwrap_or_else(|e| e.into_inner());
+            st.assignments.face_preset_for(slot).to_owned()
+        })
+        .unwrap_or_default()
+}
+
+pub fn load_face_preset_by_slug(slug: &str) -> Option<FacePreset> {
+    if slug.is_empty() {
+        return None;
+    }
+    let m = STATE.get()?;
+    let st = m.lock().unwrap_or_else(|e| e.into_inner());
+    st.face_presets.get(slug).cloned()
+}
+
+pub fn assign_face_preset_slug(slot: CharacterSlot, slug: String) {
+    if let Some(m) = STATE.get() {
+        let mut st = m.lock().unwrap_or_else(|e| e.into_inner());
+        if !slug.is_empty() {
+            if let Some(fp) = st.face_presets.get(&slug) {
+                if !fp.is_compatible_with(slot) {
+                    tracing::warn!(
+                        "vi_body [blocked]: refused incompatible face preset {slug:?} ({:?}) for {}",
+                        fp.gender,
+                        slot.display_name()
+                    );
+                    return;
+                }
+            }
+        }
+        st.assignments.set_face_preset(slot, slug.clone());
+        if let Err(e) = st.store.save_assignments(&st.assignments) {
+            tracing::warn!("vi_body: failed to save assignments.json: {e}");
+        } else {
+            tracing::info!(
+                "vi_body [saved]: slot={} face_preset_slug={slug:?}",
+                slot.display_name()
+            );
+        }
+        st.last_fingerprint = st.store.fingerprint();
+    }
+    bump_generation();
+}
+
+/// Saves `face` under `face_presets/<slug>.json` and assigns it to `slot` as its auto-load Face Preset.
+pub fn save_and_assign_face_preset(slot: CharacterSlot, face: &FacePreset) -> Result<String, String> {
+    let m = STATE.get().ok_or_else(|| "state not initialized".to_owned())?;
+    let mut st = m.lock().unwrap_or_else(|e| e.into_inner());
+    let mut to_save = face.clone();
+    to_save.gender = if slot.is_male() {
+        BodyGender::Male
+    } else {
+        BodyGender::Female
+    };
+    let slug = body_core::slugify(&to_save.name);
+    st.store.save_face_preset(&slug, &to_save)?;
+    st.face_presets.insert(slug.clone(), to_save);
+    st.assignments.set_face_preset(slot, slug.clone());
+    st.store.save_assignments(&st.assignments)?;
+    st.last_fingerprint = st.store.fingerprint();
+    drop(st);
+    bump_generation();
+    Ok(slug)
+}
+
+/// Creates a brand-new named Face Preset (falling back to `"<Character> Face N"` if empty),
+/// writes it to `mods/body_studio/face_presets/<slug>.json`, and assigns it to `slot`.
+pub fn save_named_new_face_preset_and_assign(
+    slot: CharacterSlot,
+    requested_name: &str,
+    face: &FacePreset,
+) -> Result<(String, String), String> {
+    let m = STATE.get().ok_or_else(|| "state not initialized".to_owned())?;
+    let mut st = m.lock().unwrap_or_else(|e| e.into_inner());
+
+    let clean = sanitize_preset_name(requested_name);
+    let base_name = if clean.is_empty() || body_core::slugify(&clean).is_empty() {
+        let prefix = format!("{} Face", slot.display_name());
+        let mut fallback = format!("{prefix} 1");
+        for n in 1..=999u32 {
+            let cand = format!("{prefix} {n}");
+            let cand_slug = body_core::slugify(&cand);
+            if !st.face_presets.contains_key(&cand_slug) {
+                fallback = cand;
+                break;
+            }
+        }
+        fallback
+    } else {
+        clean
+    };
+
+    let mut new_name = base_name.clone();
+    let mut slug = body_core::slugify(&new_name);
+    if st.face_presets.contains_key(&slug) {
+        for n in 2..=999u32 {
+            let cand = format!("{base_name} {n}");
+            let cand_slug = body_core::slugify(&cand);
+            if !st.face_presets.contains_key(&cand_slug) {
+                new_name = cand;
+                slug = cand_slug;
+                break;
+            }
+        }
+    }
+
+    let mut to_save = face.clone();
+    to_save.name = new_name.clone();
+    to_save.author = "Custom (In-Game)".to_owned();
+    to_save.gender = if slot.is_male() {
+        BodyGender::Male
+    } else {
+        BodyGender::Female
+    };
+    if to_save.description.trim().is_empty() {
+        to_save.description = format!("Custom face preset created in-game for {}.", slot.display_name());
+    }
+    st.store.save_face_preset(&slug, &to_save)?;
+    st.face_presets.insert(slug.clone(), to_save);
+    st.assignments.set_face_preset(slot, slug.clone());
+    st.store.save_assignments(&st.assignments)?;
+    st.last_fingerprint = st.store.fingerprint();
+    drop(st);
+    bump_generation();
+    Ok((slug, new_name))
+}
+
+/// Renames an existing Face Preset on disk & in memory, updating all character face assignments.
+pub fn rename_face_preset(
+    old_slug: &str,
+    requested_name: &str,
+    slot: CharacterSlot,
+    updated_face: Option<&FacePreset>,
+) -> Result<(String, String), String> {
+    if old_slug.is_empty() {
+        return Err("no face preset selected".to_owned());
+    }
+    let clean = sanitize_preset_name(requested_name);
+    if clean.is_empty() || body_core::slugify(&clean).is_empty() {
+        return Err("face preset name cannot be empty".to_owned());
+    }
+    let m = STATE.get().ok_or_else(|| "state not initialized".to_owned())?;
+    let mut st = m.lock().unwrap_or_else(|e| e.into_inner());
+    let mut face = updated_face
+        .cloned()
+        .or_else(|| st.face_presets.get(old_slug).cloned())
+        .ok_or_else(|| format!("face preset {old_slug:?} not found"))?;
+
+    let mut new_name = clean.clone();
+    let mut new_slug = body_core::slugify(&new_name);
+    if new_slug != old_slug && st.face_presets.contains_key(&new_slug) {
+        for n in 2..=999u32 {
+            let cand = format!("{clean} {n}");
+            let cand_slug = body_core::slugify(&cand);
+            if cand_slug == old_slug || !st.face_presets.contains_key(&cand_slug) {
+                new_name = cand;
+                new_slug = cand_slug;
+                break;
+            }
+        }
+    }
+
+    face.name = new_name.clone();
+    face.gender = if slot.is_male() {
+        BodyGender::Male
+    } else {
+        BodyGender::Female
+    };
+    st.store.save_face_preset(&new_slug, &face)?;
+    st.face_presets.insert(new_slug.clone(), face);
+
+    if new_slug != old_slug {
+        let _ = st.store.delete_face_preset(old_slug);
+        st.face_presets.remove(old_slug);
+        for s in CharacterSlot::ALL {
+            if st.assignments.face_preset_for(s) == old_slug {
+                st.assignments.set_face_preset(s, new_slug.clone());
+            }
+        }
+    }
+    st.assignments.set_face_preset(slot, new_slug.clone());
+    st.store.save_assignments(&st.assignments)?;
+    st.last_fingerprint = st.store.fingerprint();
+    drop(st);
+    bump_generation();
+    Ok((new_slug, new_name))
+}
+
+/// Deletes a custom Face Preset from disk & memory, clearing any character assignments to it.
+pub fn delete_face_preset(slug: &str) -> Result<bool, String> {
+    if slug.is_empty() {
+        return Ok(false);
+    }
+    let m = STATE.get().ok_or_else(|| "state not initialized".to_owned())?;
+    let mut st = m.lock().unwrap_or_else(|e| e.into_inner());
+    if !st.face_presets.contains_key(slug) {
+        return Ok(false);
+    }
+    st.store.delete_face_preset(slug)?;
+    st.face_presets.remove(slug);
+    let mut assignments_changed = false;
+    for slot in CharacterSlot::ALL {
+        if st.assignments.face_preset_for(slot) == slug {
+            st.assignments.set_face_preset(slot, String::new());
+            assignments_changed = true;
+        }
+    }
+    if assignments_changed {
+        let _ = st.store.save_assignments(&st.assignments);
     }
     st.last_fingerprint = st.store.fingerprint();
     drop(st);
@@ -711,15 +1111,12 @@ pub fn effective_preset_for_ped(
         return None;
     }
 
-    // 4. Story character assignment (`assignments.json`).
+    // 4. Story character assignment (`assignments.json` -> merged Body + Face preset).
     if let Some(slot) = story_slot {
-        let slug = st.assignments.preset_for(slot);
-        if !slug.is_empty() {
-            return st
-                .presets
-                .get(slug)
-                .filter(|p| p.is_compatible_with_gender(is_male) && !p.is_vanilla_passthrough())
-                .cloned();
+        if let Some(merged) = merge_slot_preset(&st, slot, is_male) {
+            if !merged.is_vanilla_passthrough() {
+                return Some(merged);
+            }
         }
     }
 

@@ -115,6 +115,39 @@ static FEM_LOWER_HEAVY: FlexTex31266 = FlexTex31266 {
     d677df1b8: 0xB7A8_92D9_4937_FDF0,
 };
 
+// Verified native male `mr1` sculpted normal/cavity sets extracted from `packs.rpf@0x146b010`
+// (`0x6A43EEE0` Heavy/Ripped Muscle Lv4 & `0x9FA193C9` Vascular Steroid Bodybuilder Lv5).
+// Shares Jason's exact `mr1` UV layout, flex wrinkle (`b4932687`), and micro-pore (`d677df1b8`)
+// while preserving Jason's diffuse texture, body hair, and tattoos 100%.
+static MALE_UPPER_RIPPED: FlexTex31266 = FlexTex31266 {
+    vtable: 0,
+    b4932687: 0xAE1C_1168_88BE_974A,
+    cca891ec: 0x94D9_0DC0_3961_CA40,
+    d5d6bb54: 0x80F4_B425_234A_D127,
+    d677df1b8: 0xDAFE_12AA_AEA8_B2A9,
+};
+static MALE_LOWER_RIPPED: FlexTex31266 = FlexTex31266 {
+    vtable: 0,
+    b4932687: 0xE7EB_D80F_9E39_11BD,
+    cca891ec: 0x1D04_B1EC_0777_3CF4,
+    d5d6bb54: 0x08FF_1131_FC21_16E2,
+    d677df1b8: 0xFA80_965C_1D0B_A1E0,
+};
+static MALE_UPPER_BODYBUILDER: FlexTex31266 = FlexTex31266 {
+    vtable: 0,
+    b4932687: 0xAE1C_1168_88BE_974A,
+    cca891ec: 0x5D6E_B683_EDFD_7B41,
+    d5d6bb54: 0x4C01_ECD4_2DB8_A298,
+    d677df1b8: 0xDAFE_12AA_AEA8_B2A9,
+};
+static MALE_LOWER_BODYBUILDER: FlexTex31266 = FlexTex31266 {
+    vtable: 0,
+    b4932687: 0xE7EB_D80F_9E39_11BD,
+    cca891ec: 0xE331_A3D8_CB86_6964,
+    d5d6bb54: 0x7030_8359_1300_8F3F,
+    d677df1b8: 0xFA80_965C_1D0B_A1E0,
+};
+
 static ORIG_APPLY_BODYSHAPE: AtomicUsize = AtomicUsize::new(0);
 static ORIG_LOOKUP_FLEX31266: AtomicUsize = AtomicUsize::new(0);
 static LOG_BUDGET: AtomicU32 = AtomicU32::new(60);
@@ -405,13 +438,39 @@ unsafe extern "system" fn hook_lookup_flex31266(
 
     if let Some(slot) = native_slot {
         let tier = DESIRED_TIER[slot_idx(slot)].load(Ordering::Acquire);
+        // Jason Tier 4 (`Ripped` = `0x6A43EEE0` bulky powerlifter) & Tier 5 (`Bodybuilder` =
+        // `0x9FA193C9` vascular male steroid bodybuilder): supply Rockstar's verified `mr1`
+        // male `FlexTex31266` directly (identical proven pattern to Mandy/Vicky below) while
+        // keeping Jason's diffuse, tattoos, and body hair 100% intact.
+        if slot == CharacterSlot::Jason && matches!(tier, TIER_RIPPED | TIER_BODYBUILDER) {
+            let orig_res = unsafe { orig(variant, piece_id, bodytype_tag, store) };
+            if orig_res == 0 {
+                return 0;
+            }
+            let is_upper = JASON_BODYUPPERS.contains(&piece_id);
+            let out: *const FlexTex31266 = match (is_upper, tier) {
+                (true, TIER_RIPPED) => &MALE_UPPER_RIPPED,
+                (false, TIER_RIPPED) => &MALE_LOWER_RIPPED,
+                (true, TIER_BODYBUILDER) => &MALE_UPPER_BODYBUILDER,
+                (false, TIER_BODYBUILDER) => &MALE_LOWER_BODYBUILDER,
+                _ => return orig_res,
+            };
+            if FLEX_LOG_BUDGET
+                .try_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_sub(1))
+                .is_ok()
+            {
+                tracing::info!(
+                    "vi_body [flex31266]: slot=Jason piece={piece_id:#010x} upper={is_upper} -> male_mr1 tier={tier}"
+                );
+            }
+            return out as usize;
+        }
+
         let new_tag = match (slot, tier) {
             (_, TIER_ATHLETIC) => TAG_ATHLETIC,
             (_, TIER_MAX_MUSCLE) => TAG_MAX_MUSCLE,
             (CharacterSlot::Lucia, TIER_RIPPED) => TAG_RIPPED,
             (CharacterSlot::Lucia, TIER_BODYBUILDER) => TAG_BODYBUILDER,
-            // Jason's retail catalogue tops out at `0xB81F_A1E0` (Tier 3/Max Muscle).
-            (CharacterSlot::Jason, TIER_RIPPED | TIER_BODYBUILDER) => TAG_MAX_MUSCLE,
             (_, TIER_HEAVY) => TAG_HEAVY,
             (_, TIER_SMOOTH) => TAG_SMOOTH,
             _ => bodytype_tag,

@@ -14,6 +14,7 @@ use crate::rva::{
     entity_is_visible, has_line_of_sight, is_ped_dead_or_dying, is_valid_ptr, rd, unpack_world_pos,
 };
 
+const F_RIGHT: usize = 0x00;
 const F_FORWARD: usize = 0x10;
 const F_POS: usize = 0x30;
 
@@ -31,6 +32,35 @@ static CAM_POS_Z: AtomicU32 = AtomicU32::new(0);
 static CAM_FWD_X: AtomicU32 = AtomicU32::new(0);
 static CAM_FWD_Y: AtomicU32 = AtomicU32::new(0x3F80_0000);
 static CAM_FWD_Z: AtomicU32 = AtomicU32::new(0);
+static CAM_RIGHT_X: AtomicU32 = AtomicU32::new(0x3F80_0000);
+static CAM_RIGHT_Y: AtomicU32 = AtomicU32::new(0);
+static CAM_RIGHT_Z: AtomicU32 = AtomicU32::new(0);
+
+/// Read-only snapshot of the latest live camera `(pos, fwd, right)` from `PropagateFrame`.
+pub fn live_camera_frame() -> Option<(Vec3, Vec3, Vec3)> {
+    if !HAS_CAM.load(Ordering::Acquire) {
+        return None;
+    }
+    let pos = Vec3::new(
+        f32::from_bits(CAM_POS_X.load(Ordering::Relaxed)),
+        f32::from_bits(CAM_POS_Y.load(Ordering::Relaxed)),
+        f32::from_bits(CAM_POS_Z.load(Ordering::Relaxed)),
+    );
+    let fwd = Vec3::new(
+        f32::from_bits(CAM_FWD_X.load(Ordering::Relaxed)),
+        f32::from_bits(CAM_FWD_Y.load(Ordering::Relaxed)),
+        f32::from_bits(CAM_FWD_Z.load(Ordering::Relaxed)),
+    );
+    let right = Vec3::new(
+        f32::from_bits(CAM_RIGHT_X.load(Ordering::Relaxed)),
+        f32::from_bits(CAM_RIGHT_Y.load(Ordering::Relaxed)),
+        f32::from_bits(CAM_RIGHT_Z.load(Ordering::Relaxed)),
+    );
+    if !pos.x.is_finite() || !fwd.x.is_finite() || !right.x.is_finite() {
+        return None;
+    }
+    Some((pos, fwd, right))
+}
 
 #[derive(Clone, Debug)]
 pub struct TargetedPed {
@@ -67,6 +97,16 @@ unsafe extern "system" fn hook_propagate_frame(frame: usize) {
                 CAM_FWD_X.store(nf.x.to_bits(), Ordering::Relaxed);
                 CAM_FWD_Y.store(nf.y.to_bits(), Ordering::Relaxed);
                 CAM_FWD_Z.store(nf.z.to_bits(), Ordering::Relaxed);
+                if let Some(r) = unsafe { rd::<[f32; 3]>(frame + F_RIGHT) } {
+                    let rv = Vec3::new(r[0], r[1], r[2]);
+                    let rlen = rv.len();
+                    if rlen > 0.25 && rv.x.is_finite() && rv.y.is_finite() && rv.z.is_finite() {
+                        let nr = rv.scale(1.0 / rlen);
+                        CAM_RIGHT_X.store(nr.x.to_bits(), Ordering::Relaxed);
+                        CAM_RIGHT_Y.store(nr.y.to_bits(), Ordering::Relaxed);
+                        CAM_RIGHT_Z.store(nr.z.to_bits(), Ordering::Relaxed);
+                    }
+                }
                 HAS_CAM.store(true, Ordering::Release);
             }
         }

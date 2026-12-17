@@ -12,6 +12,8 @@
 mod body_details;
 mod bones;
 mod detour;
+mod face_lips;
+mod hair_makeup;
 mod mod_settings;
 mod morphs;
 mod obody_target;
@@ -19,6 +21,7 @@ mod obody_ui;
 mod rva;
 mod sdk;
 mod state;
+mod wardrobe_cam;
 mod wardrobe_naked;
 mod wardrobe_studio;
 
@@ -29,7 +32,7 @@ use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Mutex, Once, OnceLock};
 use std::time::Instant;
 
-use body_core::{BodyDetails, BodyPreset, CharacterSlot};
+use body_core::{BodyDetails, BodyPreset, CharacterSlot, LipSculpt};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct AppliedPedState {
@@ -37,6 +40,8 @@ struct AppliedPedState {
     morphed: bool,
     tier: u32,
     details_bits: u64,
+    facepaint_bits: u32,
+    appearance_bits: u32,
 }
 
 static INIT_ONCE: Once = Once::new();
@@ -135,6 +140,7 @@ unsafe extern "system" fn hook_scr_update_all(ins_count: u32) {
         let refit_cfg = state::garment_refit();
         let player = rva::local_player_ped();
         let mut bone_entries: Vec<(usize, bool, BodyPreset)> = Vec::new();
+        let mut face_entries: Vec<(usize, usize, LipSculpt)> = Vec::new();
         let mut live_keys: Vec<(usize, u32)> = Vec::with_capacity(live_peds.len());
         let applied_map = APPLIED_PEDS.get_or_init(|| Mutex::new(HashMap::new()));
 
@@ -159,6 +165,8 @@ unsafe extern "system" fn hook_scr_update_all(ins_count: u32) {
                 morphed: false,
                 tier: u32::MAX,
                 details_bits: u64::MAX,
+                facepaint_bits: u32::MAX,
+                appearance_bits: u32::MAX,
             });
             let mut next = prev_st;
 
@@ -180,9 +188,16 @@ unsafe extern "system" fn hook_scr_update_all(ins_count: u32) {
                     next.applied_gen = cur_gen;
                     next.morphed = true;
                 }
-                if !preset.bones.is_neutral() || bones::needs_garment_refit(&preset, &refit_cfg) {
+                let need_bones = !preset.bones.is_neutral() || bones::needs_garment_refit(&preset, &refit_cfg);
+                let need_lips = !preset.lips.is_neutral();
+                if need_bones || need_lips {
                     if let Some(skel) = rva::entity_skeleton(row.ped) {
-                        bone_entries.push((skel, row.is_male, preset.clone()));
+                        if need_bones {
+                            bone_entries.push((skel, row.is_male, preset.clone()));
+                        }
+                        if need_lips {
+                            face_entries.push((row.ped, skel, preset.lips));
+                        }
                     }
                 }
             } else if prev_st.morphed {
@@ -207,6 +222,8 @@ unsafe extern "system" fn hook_scr_update_all(ins_count: u32) {
                     BodyDetails::default()
                 };
                 let want_bits = want_details.pack_u64();
+                let want_fp_bits = want_details.pack_facepaint_u32();
+                let want_app_bits = want_details.pack_appearance_u32();
 
                 let tier_changed = if next.tier == u32::MAX
                     && matches!(want_tier, morphs::TIER_PASSTHROUGH | morphs::TIER_SMOOTH)
@@ -217,22 +234,38 @@ unsafe extern "system" fn hook_scr_update_all(ins_count: u32) {
                     next.tier != want_tier
                 };
 
-                let (skin_changed, hair_changed) = if next.details_bits == u64::MAX {
+                let (skin_changed, hair_changed, app_changed) = if next.details_bits == u64::MAX {
                     let s = want_details.skin_overlay_sig() != 0;
                     let h = want_details.body_hair_sig() != 0;
-                    if !s && !h {
+                    let a = want_details.appearance_sig() != 0;
+                    if !s && !h && !a {
                         next.details_bits = want_bits;
+                        next.facepaint_bits = want_fp_bits;
+                        next.appearance_bits = want_app_bits;
                     }
-                    (s, h)
+                    (s, h, a)
                 } else {
-                    let prev_d = BodyDetails::unpack_u64(next.details_bits);
+                    let prev_d = BodyDetails::unpack_all(
+                        next.details_bits,
+                        if next.facepaint_bits == u32::MAX {
+                            0
+                        } else {
+                            next.facepaint_bits
+                        },
+                        if next.appearance_bits == u32::MAX {
+                            0
+                        } else {
+                            next.appearance_bits
+                        },
+                    );
                     (
                         prev_d.skin_overlay_sig() != want_details.skin_overlay_sig(),
                         prev_d.body_hair_sig() != want_details.body_hair_sig(),
+                        prev_d.appearance_sig() != want_details.appearance_sig(),
                     )
                 };
 
-                if tier_changed || skin_changed || hair_changed {
+                if tier_changed || skin_changed || hair_changed || app_changed {
                     let need_skin_refresh = tier_changed || skin_changed;
                     match wardrobe_naked::sync_body_details_on_ped(
                         row.ped,
@@ -240,10 +273,11 @@ unsafe extern "system" fn hook_scr_update_all(ins_count: u32) {
                         want_details,
                         need_skin_refresh,
                         hair_changed,
+                        app_changed,
                     ) {
                         Ok(true) => {
                             tracing::info!(
-                                "vi_body [composer]: slot={} ped={:#x} player={is_player} tier={}->{} skin_chg={skin_changed} hair_chg={hair_changed} Ok",
+                                "vi_body [composer]: slot={} ped={:#x} player={is_player} tier={}->{} skin_chg={skin_changed} hair_chg={hair_changed} app_chg={app_changed} Ok",
                                 slot.display_name(),
                                 row.ped,
                                 next.tier,
@@ -251,10 +285,14 @@ unsafe extern "system" fn hook_scr_update_all(ins_count: u32) {
                             );
                             next.tier = want_tier;
                             next.details_bits = want_bits;
+                            next.facepaint_bits = want_fp_bits;
+                            next.appearance_bits = want_app_bits;
                         }
                         Ok(false) => {
-                            if !need_skin_refresh {
+                            if !need_skin_refresh && !app_changed {
                                 next.details_bits = want_bits;
+                                next.facepaint_bits = want_fp_bits;
+                                next.appearance_bits = want_app_bits;
                             }
                         }
                         Err(_) => {}
@@ -273,6 +311,7 @@ unsafe extern "system" fn hook_scr_update_all(ins_count: u32) {
         }
         state::retain_live_npc_overrides(&live_keys);
         bones::refresh_tracked_skeletons(&bone_entries, &refit_cfg);
+        face_lips::refresh_tracked_faces(&face_entries);
     }
 }
 
@@ -295,6 +334,8 @@ pub extern "C" fn bbc_mod_init(base: usize, tls_index: u32) {
         morphs::install(base);
         body_details::install(base);
         bones::install(base);
+        face_lips::install(base);
+        wardrobe_cam::install(base);
         wardrobe_studio::install(base);
         wardrobe_naked::install_stream_hook(base);
         obody_target::install(base);

@@ -94,12 +94,76 @@ pub const RVA_PACK_MODE4_OVERLAYS: usize = 0x00AD_13A0;
 pub const ENTRY_PACK_MODE4_OVERLAYS: &[u8] = &[
     0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53, 0x48, 0x83, 0xEC, 0x38,
 ];
+/// Verified 1.0.2.1 Mode 5 GPU skin-overlay packer (`0x140AD25D0`, called at `0x140AD0C84` right
+/// after `PackMode4Overlays`, writes `0x5C`-byte Mode 5 records with `delta_chromo` at `+0x00..+0x0B`).
+pub const RVA_PACK_MODE5_OVERLAYS: usize = 0x00AD_25D0;
+pub const ENTRY_PACK_MODE5_OVERLAYS: &[u8] = &[
+    0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53, 0x48, 0x81, 0xEC, 0xE8,
+    0x00, 0x00, 0x00,
+];
 /// Verified 1.0.2.1 Mode 7 GPU skin-roughness overlay packer (`0x140AD1D90`, called from
 /// `0x140AD0C10`, writes 48-byte roughness overlay record at `out_buf + (offset_packed >> 16)`).
 pub const RVA_PACK_MODE7_OVERLAYS: usize = 0x00AD_1D90;
 pub const ENTRY_PACK_MODE7_OVERLAYS: &[u8] = &[
     0x41, 0x57, 0x41, 0x56, 0x41, 0x54, 0x56, 0x57, 0x53, 0x48, 0x81, 0xEC, 0xC8, 0x00, 0x00, 0x00,
 ];
+/// Verified 1.0.2.1 `CPedDecoration` / `PS_DecorationBlend` pipeline RVAs for native
+/// Layer-0 head facepaint (renders cleanly under all retail makeup on both genders):
+/// - `RVA_PED_DECO_STORE_PTR` (`0x08F0_2DD8`): global `CPedDecorationStore*` (`+0x0C` count, `+0x10` arr).
+/// - `RVA_LOOKUP_TEXTURE_BY_HASH` (`0x04F6_6960`): thread-safe read-only texture store lookup `(u64) -> *const u32`.
+/// - `RVA_COLLECT_PED_DECORATIONS` (`0x0278_EF10`): collects `(dec_hash, opacity)` pairs per worn item.
+/// - `RVA_FIND_PED_DECORATION` (`0x025D_C910`): binary-searches `CPedDecoration` (`0xE0` stride) by hash.
+/// - `RVA_CAN_SKIP_DECO_BAKE` (`0x00C8_E6B0`): fast-path skip check for single-decoration pass.
+/// - `RVA_PED_DECO_COMPOSE` (`0x00C8_E2D0`): populates `ped_comp + 0x120` streamed decoration list.
+/// - `RVA_APPLY_PED_DECORATIONS` (`0x0374_5230`): actual render compositor that builds the ped's `Entry24` deco list.
+/// - `RVA_GET_ITEM_TAG_HASHES` (`0x03E4_6150`): reads tag `0xD9F1_087B` decoration hashes inside `ApplyPedDecorations`.
+/// - `RVA_ENQUEUE_DECO_BAKE` (`0x025D_A200`): single bake-queue submitter (`0x158`-byte requests in `[mgr+0x08]`).
+/// - `RVA_UPDATE_DECO_JOBS` (`0x0023_1120`): streams textures, validates RTs, merges layers, emits GPU jobs.
+/// - `RVA_RENDER_DECORATION_BLEND` (`0x0152_98E0`): uploads `0x130`-byte GPU layers & dispatches `PS_DecorationBlend`.
+pub const RVA_PED_DECO_STORE_PTR: usize = 0x08F0_2DD8;
+pub const RVA_LOOKUP_TEXTURE_BY_HASH: usize = 0x04F6_6960;
+
+pub const RVA_COLLECT_PED_DECORATIONS: usize = 0x0278_EF10;
+pub const ENTRY_COLLECT_PED_DECORATIONS: &[u8] = &[
+    0x55, 0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x53,
+];
+
+pub const RVA_FIND_PED_DECORATION: usize = 0x025D_C910;
+pub const ENTRY_FIND_PED_DECORATION: &[u8] = &[0x56, 0x41, 0x89, 0xC9, 0x48, 0x89, 0xD0];
+
+pub const RVA_CAN_SKIP_DECO_BAKE: usize = 0x00C8_E6B0;
+pub const ENTRY_CAN_SKIP_DECO_BAKE: &[u8] = &[0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x20];
+
+pub const RVA_PED_DECO_COMPOSE: usize = 0x00C8_E2D0;
+pub const ENTRY_PED_DECO_COMPOSE: &[u8] = &[
+    0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53, 0x48, 0x83, 0xEC, 0x58,
+];
+
+pub const RVA_APPLY_PED_DECORATIONS: usize = 0x0374_5230;
+pub const ENTRY_APPLY_PED_DECORATIONS: &[u8] = &[
+    0x55, 0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x53,
+];
+
+pub const RVA_GET_ITEM_TAG_HASHES: usize = 0x03E4_6150;
+pub const ENTRY_GET_ITEM_TAG_HASHES: &[u8] = &[
+    0x41, 0x57, 0x41, 0x56, 0x56, 0x57, 0x55, 0x53, 0x48, 0x83, 0xEC, 0x28,
+];
+
+pub const RVA_ENQUEUE_DECO_BAKE: usize = 0x025D_A200;
+pub const ENTRY_ENQUEUE_DECO_BAKE: &[u8] = &[
+    0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53, 0x48, 0x83, 0xEC, 0x78,
+];
+
+pub const RVA_UPDATE_DECO_JOBS: usize = 0x0023_1120;
+pub const ENTRY_UPDATE_DECO_JOBS: &[u8] = &[
+    0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53,
+];
+
+pub const RVA_RENDER_DECORATION_BLEND: usize = 0x0152_98E0;
+pub const ENTRY_RENDER_DECORATION_BLEND: &[u8] = &[
+    0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53,
+];
+
 /// Verified 1.0.2.1 per-frame ped shader instance updater (`0x1450B59F0`, updates `3b316b01` at
 /// `owner + 0x20`, including native sweat at `owner + 0x8C`) + dirty-flag helper (`0x1450B6BD0`).
 pub const RVA_UPDATE_PED_SHADER_INSTANCE: usize = 0x050B_59F0;
@@ -117,6 +181,20 @@ pub const ENTRY_RESOLVE_STRAND_HAIR: &[u8] = &[
 ];
 pub const RVA_VALIDATE_HAIR_COLOR: usize = 0x0087_4610;
 pub const RVA_VALIDATE_HAIR_MATMAP: usize = 0x0053_E4C0;
+
+/// Verified 1.0.2.1 ped variation composer (`0x142791FA0`, 19-byte RIP-free prologue) and sole
+/// piece asset resolver (`0x142790680`, 14-byte RIP-free prologue, sole caller of `ResolveTex`
+/// `0x14257FF60`) for player-isolated `EyeColor` (`SLOT_EYES`) and `HeadEthnicity` (`SLOT_HEADS`).
+pub const RVA_COMPOSE_VARIATION: usize = 0x0279_1FA0;
+pub const ENTRY_COMPOSE_VARIATION: &[u8] = &[
+    0x55, 0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x53, 0x48, 0x81, 0xEC, 0x98,
+    0x01, 0x00, 0x00,
+];
+pub const RVA_RESOLVE_PIECE_ASSETS: usize = 0x0279_0680;
+pub const ENTRY_RESOLVE_PIECE_ASSETS: &[u8] = &[
+    0x41, 0x57, 0x41, 0x56, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53, 0x48, 0x83, 0xEC, 0x50,
+];
+pub const RVA_ITEM_DEF_LOOKUP: usize = 0x0006_5FB0;
 
 // --- Direct game calls ---
 pub const RVA_GET_ENT_TBL: usize = 0x04D9_FA40;
