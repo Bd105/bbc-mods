@@ -5529,3 +5529,35 @@ pub fn remove_scenario_blocking_area_native(handle: i32) {
         remove_area(handle);
     }
 }
+
+/// Verified build 1.0.2.1 `PAD::SET_CONTROL_SHAKE` (`0x04BD_F010`) — routes standard controller
+/// vibration through the engine's `ioPad` / Vodka rumble bridge for Xbox, Bluetooth DualSense,
+/// DualShock 4, and any non-USB-HD controller.
+const RVA_SET_PAD_SHAKE: usize = 0x04BD_F010;
+const ENTRY_SET_PAD_SHAKE: &[u8] = &[0x56, 0x57, 0x48, 0x83, 0xEC, 0x28, 0x41, 0x81, 0xF8, 0x00];
+static PAD_SHAKE_VERIFIED: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+pub fn set_pad_shake(pad_idx: i32, duration_ms: i32, intensity: i32) {
+    let b = base();
+    if b == 0 || intensity <= 0 {
+        return;
+    }
+    let state = PAD_SHAKE_VERIFIED.load(Ordering::Acquire);
+    let ok = if state != 0 {
+        state == 2
+    } else {
+        let matched = unsafe {
+            let ptr = (b + RVA_SET_PAD_SHAKE) as *const u8;
+            is_valid_ptr(ptr as usize)
+                && std::slice::from_raw_parts(ptr, ENTRY_SET_PAD_SHAKE.len()) == ENTRY_SET_PAD_SHAKE
+        };
+        PAD_SHAKE_VERIFIED.store(if matched { 2 } else { 1 }, Ordering::Release);
+        matched
+    };
+    if !ok {
+        return;
+    }
+    let f: unsafe extern "win64" fn(i32, i32, i32) =
+        unsafe { std::mem::transmute(b + RVA_SET_PAD_SHAKE) };
+    unsafe { f(pad_idx, duration_ms.clamp(10, 500), intensity.clamp(0, 255)) };
+}

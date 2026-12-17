@@ -106,6 +106,37 @@ fn apply_haptics_setting() {
     haptics::set_gain(HAPTICS_GAINS[idx]);
 }
 
+/// Computes standard controller rumble intensity (`0..=255`) for Xbox / Bluetooth controllers when
+/// DualSense USB HD haptics is unavailable (`usb_connected == false`), scaled by `HAPTICS_GAINS`.
+#[inline]
+fn compute_rumble_fallback_intensity(
+    usb_connected: bool,
+    choice_idx: usize,
+    base_intensity: f32,
+) -> i32 {
+    if usb_connected || choice_idx == 0 {
+        return 0;
+    }
+    let gain = HAPTICS_GAINS[choice_idx.min(HAPTICS_GAINS.len() - 1)];
+    if gain <= 0.001 || !base_intensity.is_finite() {
+        return 0;
+    }
+    (base_intensity * gain).round().clamp(0.0, 255.0) as i32
+}
+
+/// Fires native `PAD::SET_CONTROL_SHAKE` rumble on Xbox, Bluetooth DualSense, and other standard
+/// controllers whenever DualSense USB 4-channel HD haptics is not connected.
+pub(crate) fn trigger_pad_rumble_fallback(duration_ms: i32, base_intensity: f32) {
+    let intensity = compute_rumble_fallback_intensity(
+        haptics::is_usb_connected(),
+        DS_HAPTICS_CHOICE.load(Ordering::Acquire),
+        base_intensity,
+    );
+    if intensity > 0 {
+        rva::set_pad_shake(0, duration_ms, intensity);
+    }
+}
+
 fn mute_dualsense_outputs() {
     haptics::set_state(false, true, 1.0, 0.0, false);
     dualsense::update_triggers(rva::base(), dualsense::IntimacyTriggerState::Off);
@@ -874,6 +905,7 @@ fn start_scene(
     let now = now_ms();
     haptics::ensure_started();
     haptics::trigger_scene_start();
+    trigger_pad_rumble_fallback(130, 110.0);
     audio::start_scene_audio(actor0, actor1, &stage_id, &stage_label, oral_mouth_open, oral_role, speed, now);
     face::start_scene(&stage_id, &stage_label, oral_mouth_open, oral_role, speed, now);
     DIAG_FOLLOWUP_AT_MS.store(now + 4500, Ordering::Relaxed);
@@ -1129,6 +1161,7 @@ fn switch_stage(delta: isize) {
         scene_toast("INTIMACY", &toast_body, if crossed_pack { 4.5 } else { 3.5 });
         let now = now_ms();
         haptics::trigger_stage_pulse();
+        trigger_pad_rumble_fallback(75, 95.0);
         audio::update_stage(&stage_id, &label, oral_mouth_open, oral_role, speed, now);
         face::update_stage(&stage_id, &label, oral_mouth_open, oral_role, speed, now);
         if crossed_pack {
@@ -2094,6 +2127,7 @@ fn tick_frame() {
             if let Ok(mut imp) = PELVIS_IMPACT.lock() {
                 if let Some(strength) = imp.step(pelvis_dist, dt, now) {
                     haptics::trigger_impact_pulse(strength);
+                    trigger_pad_rumble_fallback(110, 70.0 + 165.0 * strength);
                 }
             }
         }
@@ -3359,5 +3393,20 @@ mod tests {
             step_pending_user_exit(exit_at + 40, exit_at, false),
             PendingExitStep::Fire
         );
+    }
+
+    #[test]
+    fn standard_rumble_fallback_drives_xbox_and_bluetooth_when_usb_hd_absent() {
+        use super::compute_rumble_fallback_intensity;
+
+        // When DualSense USB HD haptics is connected, fallback stays silent to avoid double rumble.
+        assert_eq!(compute_rumble_fallback_intensity(true, 2, 200.0), 0);
+        // When user turns haptics Off (0), fallback stays silent.
+        assert_eq!(compute_rumble_fallback_intensity(false, 0, 200.0), 0);
+        // Xbox / Bluetooth controllers scale cleanly across Subtle / Medium / Strong and clamp at 255.
+        let low = compute_rumble_fallback_intensity(false, 1, 180.0);
+        let med = compute_rumble_fallback_intensity(false, 2, 180.0);
+        let high = compute_rumble_fallback_intensity(false, 3, 220.0);
+        assert!(low > 0 && med > low && high == 255, "got low={low} med={med} high={high}");
     }
 }
