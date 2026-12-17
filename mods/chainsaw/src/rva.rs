@@ -34,6 +34,8 @@ pub const WEAPON_SLEDGEHAMMER_LABEL: u32 = 0x027D_F103;
 pub const WEAPON_MELEE_CROWBAR: u32 = 0x0365_E128;
 pub const WEAPONSPEC_MELEE_CROWBAR_01A: u32 = 0xD39B_ACD9;
 pub const WEAPON_UNARMED: u32 = 0xA271_9263;
+/// `joaat("WEAPONSPEC_UNARMED_DEFAULT") = 0x5595_784F` — live `CWeaponInventoryComponent` Fists spec.
+pub const WEAPONSPEC_UNARMED_DEFAULT: u32 = 0x5595_784F;
 
 /// Verified `CWeaponInfo + 0x370` (`WheelTags`) JOAAT hashes (`DoesWeaponItemMatchWheelTags` `0x01A1_B4E0`).
 pub const WHEEL_TAG_MELEE: u32 = 0x3B8F_078A;
@@ -446,6 +448,39 @@ pub const RVA_USER_PAUSE: usize = 0x0ABB_E2E0;
 pub const RVA_MENU_PAUSE: usize = 0x0ABB_E2E1;
 pub const RVA_SYS_PAUSE: usize = 0x0744_6278;
 
+/// Verified camera director globals (`custom-radio/src/game_bridge.rs`):
+/// during cutscenes, switches, loading intros, and studio UIApps, `dominant != gameplay`.
+pub const RVA_CAM_GAMEPLAY_DIRECTOR: usize = 0x099F_ECE8;
+pub const RVA_CAM_DOMINANT_DIRECTOR: usize = 0x098C_14E8;
+
+/// Verified screen fade natives (`another-life/src/rva.rs` & 1.0.2.1 disassembly).
+pub const RVA_IS_SCREEN_FADED_OUT: usize = 0x04F8_62F0;
+pub const ENTRY_IS_SCREEN_FADED_OUT: &[u8] =
+    &[0x48, 0x83, 0xEC, 0x28, 0xE8, 0x27, 0x00, 0x00, 0x00];
+pub const RVA_IS_SCREEN_FADED_IN: usize = 0x04F6_1CE0;
+pub const ENTRY_IS_SCREEN_FADED_IN: &[u8] =
+    &[0x48, 0x83, 0xEC, 0x28, 0xE8, 0x37, 0x46, 0x02, 0x00];
+
+/// Verified vehicle & mortality checks (`custom-radio/src/game_bridge.rs` & `another-life/src/rva.rs`).
+pub const RVA_GET_VEHICLE_PED_IS_IN: usize = 0x04DD_7510;
+pub const ENTRY_GET_VEHICLE_PED_IS_IN: &[u8] =
+    &[0x48, 0x83, 0xEC, 0x28, 0xE8, 0x27, 0x00, 0x00, 0x00];
+pub const RVA_IS_PED_DEAD_OR_DYING: usize = 0x04E2_3920;
+pub const ENTRY_IS_PED_DEAD_OR_DYING: &[u8] =
+    &[0x48, 0x83, 0xEC, 0x28, 0xE8, 0x17, 0x00, 0x00, 0x00, 0x83];
+
+/// Verified `g_UiAppMgr` singleton (`another-life/src/rva.rs`, entries at `+0x20`, count `u16` at `+0x28`,
+/// stride 16 `{ u32 hash, u32 pad, usize ptr }`, state byte `[ptr + 0x3A]` = `2` active / `3` transitioning).
+/// Note: `pause_menu` (`0x01C4_6AD2`) is intentionally excluded here because `is_game_paused()` already mutes
+/// audio/haptics while preserving `rt.equipped` cleanly across Pause Menu open/close transitions.
+pub const RVA_UIAPP_MGR_PTR: usize = 0x0999_ABD8;
+const BLOCKING_UIAPP_HASHES: &[u32] = &[
+    0x8646_B488, // map
+    0xC44A_10D7, // cellphone
+    0x4CE0_2008, // shop_menu / wardrobe
+    0x2848_F83F, // generic_dynamic_list (Character Creator / Salon / etc.)
+];
+
 const RVA_MAP_COUNT: usize = 0x076D_5CD4;
 const RVA_MAP_BUCKETS: usize = 0x076D_5CD8;
 const RVA_IN_USE: usize = 0x076D_5CC0;
@@ -520,6 +555,10 @@ pub fn verify_all_entries(base: usize) -> bool {
         ("ComputeUnremappedBoneObj", RVA_COMPUTE_BONE_OBJ, ENTRY_COMPUTE_BONE_OBJ),
         ("SecMoSyncNodeFlags", RVA_SECMO_SYNC_NODE_FLAGS, ENTRY_SECMO_SYNC_NODE_FLAGS),
         ("SecMoInitNodeFlags", RVA_SECMO_INIT_NODE_FLAGS, ENTRY_SECMO_INIT_NODE_FLAGS),
+        ("IsScreenFadedOut", RVA_IS_SCREEN_FADED_OUT, ENTRY_IS_SCREEN_FADED_OUT),
+        ("IsScreenFadedIn", RVA_IS_SCREEN_FADED_IN, ENTRY_IS_SCREEN_FADED_IN),
+        ("GetVehiclePedIsIn", RVA_GET_VEHICLE_PED_IS_IN, ENTRY_GET_VEHICLE_PED_IS_IN),
+        ("IsPedDeadOrDying", RVA_IS_PED_DEAD_OR_DYING, ENTRY_IS_PED_DEAD_OR_DYING),
         ("CritLock", RVA_CRIT_LOCK, ENTRY_CRIT_LOCK),
         ("Unlock", RVA_UNLOCK, ENTRY_UNLOCK),
         ("GetCurrentScriptHandler", RVA_GET_CURRENT_SCRIPT_HANDLER, ENTRY_GET_CURRENT_SCRIPT_HANDLER),
@@ -665,6 +704,96 @@ pub fn is_game_paused() -> bool {
     let mp = rd::<u8>(b + RVA_MENU_PAUSE).unwrap_or(0) != 0;
     let sp = rd::<u32>(b + RVA_SYS_PAUSE).unwrap_or(0) != 0;
     fe || up || mp || sp
+}
+
+pub fn is_screen_faded_out() -> bool {
+    if !prologues_verified() {
+        return true;
+    }
+    let b = BASE.load(Ordering::Acquire);
+    let f: extern "win64" fn() -> u8 = unsafe { std::mem::transmute(b + RVA_IS_SCREEN_FADED_OUT) };
+    f() != 0
+}
+
+pub fn is_screen_faded_in() -> bool {
+    if !prologues_verified() {
+        return false;
+    }
+    let b = BASE.load(Ordering::Acquire);
+    let f: extern "win64" fn() -> u8 = unsafe { std::mem::transmute(b + RVA_IS_SCREEN_FADED_IN) };
+    f() != 0
+}
+
+/// Returns true only when the live dominant camera director IS the gameplay camera director
+/// (false during boot, loading, cutscenes, character switches, and studio UIApp cameras).
+pub fn is_gameplay_camera_active() -> bool {
+    let b = BASE.load(Ordering::Acquire);
+    if b == 0 {
+        return false;
+    }
+    let dom = rd::<usize>(b + RVA_CAM_DOMINANT_DIRECTOR).unwrap_or(0);
+    let gp = rd::<usize>(b + RVA_CAM_GAMEPLAY_DIRECTOR).unwrap_or(0);
+    is_valid_ptr(dom) && is_valid_ptr(gp) && dom == gp
+}
+
+/// Returns true if any blocking UIApp (Pause Menu, Map, Phone, Shop/Wardrobe, Creator/Salon)
+/// is active (`state == 2`) or transitioning (`state == 3`).
+pub fn is_blocking_uiapp_active() -> bool {
+    let b = BASE.load(Ordering::Acquire);
+    if b == 0 {
+        return true;
+    }
+    let Some(mgr) = crate::sdk::safe_read::<usize>(b + RVA_UIAPP_MGR_PTR).filter(|&p| is_valid_ptr(p)) else {
+        return false;
+    };
+    let Some(entries) = crate::sdk::safe_read::<usize>(mgr + 0x20).filter(|&p| is_valid_ptr(p)) else {
+        return false;
+    };
+    let count = crate::sdk::safe_read::<u16>(mgr + 0x28).unwrap_or(0) as usize;
+    if count == 0 || count > 256 {
+        return false;
+    }
+    for i in 0..count {
+        let Some(h) = crate::sdk::safe_read::<u32>(entries + i * 16) else {
+            break;
+        };
+        if !BLOCKING_UIAPP_HASHES.contains(&h) {
+            continue;
+        }
+        if let Some(app) = crate::sdk::safe_read::<usize>(entries + i * 16 + 8).filter(|&p| is_valid_ptr(p))
+            && let Some(st) = crate::sdk::safe_read::<u8>(app + 0x3A)
+            && (st == 2 || st == 3)
+        {
+            return true;
+        }
+    }
+    false
+}
+
+pub fn is_ped_in_vehicle(ped: usize) -> bool {
+    if !prologues_verified() || !is_valid_ptr(ped) {
+        return false;
+    }
+    let Some(ped_id) = rd::<u32>(ped + ENT_ID_OFF).filter(|&h| h != 0) else {
+        return false;
+    };
+    let b = BASE.load(Ordering::Acquire);
+    let f: extern "win64" fn(u32) -> usize =
+        unsafe { std::mem::transmute(b + RVA_GET_VEHICLE_PED_IS_IN) };
+    is_valid_ptr(f(ped_id))
+}
+
+pub fn is_ped_dead_or_dying(ped: usize) -> bool {
+    if !prologues_verified() || !is_valid_ptr(ped) {
+        return false;
+    }
+    let Some(ped_id) = rd::<u32>(ped + ENT_ID_OFF).filter(|&h| h != 0) else {
+        return false;
+    };
+    let b = BASE.load(Ordering::Acquire);
+    let f: extern "win64" fn(u32) -> u8 =
+        unsafe { std::mem::transmute(b + RVA_IS_PED_DEAD_OR_DYING) };
+    f(ped_id) != 0
 }
 
 pub fn local_player_ped() -> Option<usize> {

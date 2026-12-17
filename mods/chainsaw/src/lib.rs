@@ -180,7 +180,9 @@ extern "C" fn get_equip_now() -> bool {
     EQUIP_NOW_REQ.load(Ordering::Acquire)
 }
 extern "C" fn set_equip_now(v: bool) {
-    if v {
+    // Ignore stale `chainsaw.equip_now = 1` replayed from `mods.ini` during initial plugin load
+    // before the player has entered interactive freeroam.
+    if v && chainsaw::has_entered_gameplay() {
         EQUIP_NOW_REQ.store(true, Ordering::Release);
     }
 }

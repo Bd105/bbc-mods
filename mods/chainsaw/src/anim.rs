@@ -75,6 +75,41 @@ const TRACKED_HASHES: [u32; 12] = [
     BONE_PELVIS,  // 11
 ];
 
+const BONE_WATCH_ROOT: u32 = joaat32("Watch_Root");
+
+/// Live skeleton anchor bones used to re-project root-parented accessories (`Watch_Root` and any
+/// `part1+` accessory bones with `parent_idx <= 0`) from the untouched pre-IK pose onto the post-IK
+/// pose so wristwatches and root-parented wearables never float at the hip while holding the chainsaw.
+const ANCHOR_DEFS: [(&str, u32); 14] = [
+    // 0..6: wrist / hand / forearm (strict candidate set for Watch_Root so hip-level idle never grabs spine)
+    ("RB_L_Wrist01", joaat32("RB_L_Wrist01")),
+    ("RB_R_Wrist01", joaat32("RB_R_Wrist01")),
+    ("SKEL_L_Hand", joaat32("SKEL_L_Hand")),
+    ("SKEL_R_Hand", joaat32("SKEL_R_Hand")),
+    ("SKEL_L_Forearm", joaat32("SKEL_L_Forearm")),
+    ("SKEL_R_Forearm", joaat32("SKEL_R_Forearm")),
+    // 6..14: upper arm / head / neck / upper torso (additional candidates for non-watch part1+ root accessories)
+    ("SKEL_L_UpperArm", joaat32("SKEL_L_UpperArm")),
+    ("SKEL_R_UpperArm", joaat32("SKEL_R_UpperArm")),
+    ("SKEL_Head", joaat32("SKEL_Head")),
+    ("SKEL_Neck0", joaat32("SKEL_Neck0")),
+    ("SKEL_Spine6", joaat32("SKEL_Spine6")),
+    ("SKEL_Spine4", joaat32("SKEL_Spine4")),
+    ("SKEL_Spine3", joaat32("SKEL_Spine3")),
+    ("SKEL_Spine2", joaat32("SKEL_Spine2")),
+];
+const WATCH_ANCHOR_COUNT: usize = 6;
+const MAX_ROOT_ACCESSORIES: usize = 32;
+const ACCESSORY_SNAP_MAX_DIST_SQ: f32 = 0.28 * 0.28;
+
+#[derive(Clone)]
+struct RootAccessoryBone {
+    bone_idx: i32,
+    parent_idx: i32,
+    is_watch: bool,
+    name: String,
+}
+
 #[derive(Clone, Copy)]
 struct BoneBindDef {
     bone_idx: i32,
@@ -124,12 +159,17 @@ struct AnimState {
     params: SawPoseParams,
     cached_ped: usize,
     cached_skel: usize,
+    cached_total_bones: i32,
+    cached_num_parts: u32,
     bone_indices: [i32; 12],
+    anchor_indices: [i32; 14],
+    root_accessories: Vec<RootAccessoryBone>,
+    logged_accessories: bool,
     l_wrist: Option<WristRollRig>,
     r_wrist: Option<WristRollRig>,
-    /// Exact final local quaternions computed by `hook_pose_and_update_fused` this frame,
+    /// Exact final local `(q, optional t)` computed by `hook_pose_and_update_fused` this frame,
     /// re-applied idempotently by `hook_skeleton_update` so additive deltas never stack!
-    cached_locals: Vec<(i32, Quat)>,
+    cached_locals: Vec<(i32, Quat, Option<Vec3>)>,
 }
 
 static STATE: Mutex<AnimState> = Mutex::new(AnimState {
@@ -149,7 +189,12 @@ static STATE: Mutex<AnimState> = Mutex::new(AnimState {
     },
     cached_ped: 0,
     cached_skel: 0,
+    cached_total_bones: 0,
+    cached_num_parts: 0,
     bone_indices: [-1; 12],
+    anchor_indices: [-1; 14],
+    root_accessories: Vec::new(),
+    logged_accessories: false,
     l_wrist: None,
     r_wrist: None,
     cached_locals: Vec::new(),
@@ -215,6 +260,172 @@ fn extract_twist_x_rad(dq: Quat) -> f32 {
     2.0 * x.atan2(w)
 }
 
+fn is_skipped_root_part1_name(lower: &str) -> bool {
+    lower.starts_with("oh_")
+        || lower.starts_with("ik_")
+        || lower.starts_with("xh_")
+        || lower.starts_with("ch_")
+        || lower.starts_with("wh_")
+        || lower.starts_with("camera_")
+        || lower.starts_with("capsule_")
+        || lower.starts_with("fb_retargeting")
+        || lower.contains("ground")
+        || lower.contains("mover")
+        || lower.contains("facing")
+        || lower.contains("facial")
+        || lower.contains("flipper")
+        || lower.contains("flipflop")
+        || lower.contains("foot")
+        || lower.contains("toe")
+        || lower.contains("heel")
+}
+
+/// Scans `part0` for `Watch_Root` (`parent = SKEL_ROOT`) and `part1+` attached drawable skeletons
+/// for any root-parented (`parent_idx <= 0`) accessory bones that RAGE's expressions position
+/// relative to `SKEL_ROOT` before `PoseAndUpdateFused`.
+fn resolve_root_accessories(skel: usize) -> (i32, u32, Vec<RootAccessoryBone>) {
+    let part0_count = rd::<i32>(skel + 0x1D0).unwrap_or(0);
+    let total_bones = rd::<i32>(skel + 0x1D4).unwrap_or(0);
+    let num_parts = rd::<u32>(skel + 0x14).unwrap_or(0);
+    let mut out = Vec::new();
+    if total_bones <= 0 || num_parts == 0 {
+        return (total_bones, num_parts, out);
+    }
+
+    let sd0 = rd::<usize>(skel + 0x18).unwrap_or(0);
+    let part0_parents = if is_valid_ptr(sd0) {
+        rd::<usize>(sd0 + 0x40).unwrap_or(0)
+    } else {
+        0
+    };
+    let extra_parents = rd::<usize>(skel + 0x198).unwrap_or(0);
+
+    // 1. Always check `Watch_Root` (570 in female / equivalent in male): its parent is `SKEL_ROOT` (0),
+    //    with child `Watch_Case` (571), so our arm IK leaves it behind at the hip unless re-projected!
+    let watch_idx = bone_index_from_tag(skel, BONE_WATCH_ROOT);
+    if watch_idx >= 0 && watch_idx < total_bones {
+        let p_idx = unsafe { get_bone_parent(watch_idx, part0_count, part0_parents, extra_parents) };
+        if p_idx <= 0 {
+            out.push(RootAccessoryBone {
+                bone_idx: watch_idx,
+                parent_idx: p_idx,
+                is_watch: true,
+                name: "Watch_Root".to_owned(),
+            });
+        }
+    }
+
+    // 2. Scan `part1+` attached wearable/accessory skeletons for any bone with `parent_idx <= 0`.
+    let mut cum_idx = 0i32;
+    let parts_capped = (num_parts as usize).min(32);
+    for p in 0..parts_capped {
+        let sd = rd::<usize>(skel + 0x18 + p * 8).unwrap_or(0);
+        if !is_valid_ptr(sd) {
+            break;
+        }
+        let cnt = rd::<u16>(sd + 0x6C).unwrap_or(0) as i32;
+        if p >= 1 && cnt > 0 && out.len() < MAX_ROOT_ACCESSORIES {
+            let bones_ptr = rd::<usize>(sd + 0x28).unwrap_or(0);
+            for k in 0..cnt {
+                if out.len() >= MAX_ROOT_ACCESSORIES {
+                    break;
+                }
+                let bone_idx = cum_idx + k;
+                if bone_idx < part0_count || bone_idx >= total_bones {
+                    continue;
+                }
+                let parent_idx =
+                    unsafe { get_bone_parent(bone_idx, part0_count, part0_parents, extra_parents) };
+                if parent_idx > 0 {
+                    continue;
+                }
+
+                let mut name_str: Option<String> = None;
+                if is_valid_ptr(bones_ptr) {
+                    let rec = bones_ptr + (k as usize) * 0x50;
+                    let name_ptr = crate::sdk::safe_read::<usize>(rec + 0x30).unwrap_or(0);
+                    if is_valid_ptr(name_ptr) {
+                        let mut buf = [0u8; 64];
+                        let mut len = 0usize;
+                        while len < buf.len() {
+                            let Some(ch) = crate::sdk::safe_read::<u8>(name_ptr + len) else {
+                                break;
+                            };
+                            if ch == 0 {
+                                break;
+                            }
+                            buf[len] = ch;
+                            len += 1;
+                        }
+                        if len > 0
+                            && let Ok(s) = std::str::from_utf8(&buf[..len])
+                        {
+                            name_str = Some(s.to_owned());
+                        }
+                    }
+                }
+
+                let name = name_str.unwrap_or_else(|| format!("part1_bone_{bone_idx}"));
+                let lower = name.to_ascii_lowercase();
+                if is_skipped_root_part1_name(&lower) {
+                    continue;
+                }
+                out.push(RootAccessoryBone {
+                    bone_idx,
+                    parent_idx,
+                    is_watch: lower.contains("watch"),
+                    name,
+                });
+            }
+        }
+        cum_idx += cnt;
+    }
+
+    (total_bones, num_parts, out)
+}
+
+#[inline]
+fn capture_rigid_offset(
+    acc_pre_q: Quat,
+    acc_pre_t: Vec3,
+    anc_pre_q: Quat,
+    anc_pre_t: Vec3,
+) -> (Quat, Vec3) {
+    let anc_qn = anc_pre_q.normalize();
+    let rel_q = anc_qn.conj().mul(acc_pre_q.normalize()).normalize();
+    let rel_t = anc_qn.conj().rotate_vec(acc_pre_t.sub(anc_pre_t));
+    (rel_q, rel_t)
+}
+
+#[inline]
+fn project_rigid_to_parent_local(
+    rel_q: Quat,
+    rel_t: Vec3,
+    anc_post_q: Quat,
+    anc_post_t: Vec3,
+    parent_q: Quat,
+    parent_t: Vec3,
+    parent_s: Vec3,
+) -> Option<(Quat, Vec3)> {
+    let anc_qn = anc_post_q.normalize();
+    let acc_post_q = anc_qn.mul(rel_q).normalize();
+    let acc_post_t = anc_post_t.add(anc_qn.rotate_vec(rel_t));
+
+    let pq_n = parent_q.normalize();
+    let q_loc = pq_n.conj().mul(acc_post_q).normalize();
+    let delta_t = pq_n.conj().rotate_vec(acc_post_t.sub(parent_t));
+    let t_loc = Vec3::new(
+        if parent_s.x.abs() > 1e-4 { delta_t.x / parent_s.x } else { delta_t.x },
+        if parent_s.y.abs() > 1e-4 { delta_t.y / parent_s.y } else { delta_t.y },
+        if parent_s.z.abs() > 1e-4 { delta_t.z / parent_s.z } else { delta_t.z },
+    );
+    if q_loc.is_finite() && t_loc.is_finite() {
+        Some((q_loc, t_loc))
+    } else {
+        None
+    }
+}
+
 pub fn set_equipped(ped: usize, params: SawPoseParams) {
     if params.mode == SawAnimMode::Inactive || !is_valid_ptr(ped) {
         stop_all();
@@ -231,6 +442,14 @@ pub fn set_equipped(ped: usize, params: SawPoseParams) {
         for (i, &h) in TRACKED_HASHES.iter().enumerate() {
             st.bone_indices[i] = bone_index_from_tag(skel, h);
         }
+        for (i, &(_, h)) in ANCHOR_DEFS.iter().enumerate() {
+            st.anchor_indices[i] = bone_index_from_tag(skel, h);
+        }
+        let (tot, nparts, accs) = resolve_root_accessories(skel);
+        st.cached_total_bones = tot;
+        st.cached_num_parts = nparts;
+        st.root_accessories = accs;
+        st.logged_accessories = false;
         st.l_wrist = resolve_wrist_rig(skel, "L", st.bone_indices[6]);
         st.r_wrist = resolve_wrist_rig(skel, "R", st.bone_indices[10]);
         st.cached_locals.clear();
@@ -246,6 +465,7 @@ pub fn set_equipped(ped: usize, params: SawPoseParams) {
     if st.mode == SawAnimMode::Inactive {
         st.equip_started_ms = now;
         st.cached_locals.clear();
+        st.logged_accessories = false;
     }
     if st.mode != params.mode {
         st.mode = params.mode;
@@ -284,6 +504,31 @@ unsafe fn write_local_q(pose_buf: usize, slot: i16, q: Quat) -> Quat {
         std::ptr::write_unaligned(p as *mut [f32; 4], [qn.x, qn.y, qn.z, qn.w]);
     }
     qn
+}
+
+#[inline]
+unsafe fn write_local_qt(pose_buf: usize, slot: i16, q: Quat, t: Vec3) -> (Quat, Vec3) {
+    let qn = q.normalize();
+    let p = pose_buf + (slot as usize) * 0x30;
+    unsafe {
+        std::ptr::write_unaligned(p as *mut [f32; 4], [qn.x, qn.y, qn.z, qn.w]);
+        // Preserve +0x1C (t_w / flags) and +0x20..+0x2F (local scale) untouched!
+        std::ptr::write_unaligned((p + 0x10) as *mut [f32; 3], [t.x, t.y, t.z]);
+    }
+    (qn, t)
+}
+
+#[inline]
+unsafe fn read_slot_qts(base: usize, slot: i16) -> (Quat, Vec3, Vec3) {
+    let p = base + (slot as usize) * 0x30;
+    let q = rd::<[f32; 4]>(p).unwrap_or([0.0, 0.0, 0.0, 1.0]);
+    let t = rd::<[f32; 4]>(p + 0x10).unwrap_or([0.0; 4]);
+    let s = rd::<[f32; 4]>(p + 0x20).unwrap_or([1.0, 1.0, 1.0, 0.0]);
+    (
+        Quat::new(q[0], q[1], q[2], q[3]).normalize(),
+        Vec3::new(t[0], t[1], t[2]),
+        Vec3::new(s[0], s[1], s[2]),
+    )
 }
 
 /// Exact translation of `0x144DA5A50(skel, bone_idx)`: reads the skeletonData parent index
@@ -533,8 +778,20 @@ unsafe fn solve_and_apply_chainsaw_pose(skel: usize) {
         return;
     }
 
+    // Re-scan root-parented accessories (`Watch_Root` + `part1+` bones with `parent <= 0`) whenever
+    // the player equips/swaps outfits, watches, or accessories mid-session.
+    let num_parts = rd::<u32>(skel + 0x14).unwrap_or(0);
+    if total_bones != st.cached_total_bones || num_parts != st.cached_num_parts {
+        let (tot, nparts, accs) = resolve_root_accessories(skel);
+        st.cached_total_bones = tot;
+        st.cached_num_parts = nparts;
+        st.root_accessories = accs;
+        st.logged_accessories = false;
+    }
+
     let n = active_slots as usize;
-    let obj_base = pose_buf + (n + 1) * 0x30;
+    let root_obj_ptr = pose_buf + n * 0x30;
+    let obj_base = root_obj_ptr + 0x30;
     let remap_base = pose_buf + n * 0x60 + 0x30;
 
     let slot_for_bone = |idx: i32| -> i16 {
@@ -544,6 +801,70 @@ unsafe fn solve_and_apply_chainsaw_pose(skel: usize) {
         let s = rd::<i16>(remap_base + (idx as usize) * 2).unwrap_or(-1);
         if s >= 0 && (s as i32) < active_slots { s } else { -1 }
     };
+
+    // 0. Snapshot every root-parented accessory (`Watch_Root` and `part1+` bones with `parent <= 0`)
+    //    in its nearest live anchor bone's untouched pre-IK frame BEFORE we modify spine/arms!
+    #[derive(Clone, Copy)]
+    struct SnappedAcc {
+        acc_idx: usize,
+        anchor_slot_idx: usize,
+        rel_q: Quat,
+        rel_t: Vec3,
+        dist_m: f32,
+    }
+    let mut snapped: [Option<SnappedAcc>; MAX_ROOT_ACCESSORIES] = [None; MAX_ROOT_ACCESSORIES];
+    let mut snapped_len = 0usize;
+    if !st.root_accessories.is_empty() {
+        let mut anc_pre: [Option<(Quat, Vec3)>; 14] = [None; 14];
+        for (ai, &abone) in st.anchor_indices.iter().enumerate() {
+            let aslot = slot_for_bone(abone);
+            if aslot >= 0 {
+                let qt = unsafe { read_slot_qt(obj_base, aslot) };
+                if qt.1.is_finite() {
+                    anc_pre[ai] = Some(qt);
+                }
+            }
+        }
+        for (acc_i, acc) in st.root_accessories.iter().enumerate() {
+            if snapped_len >= MAX_ROOT_ACCESSORIES {
+                break;
+            }
+            let aslot = slot_for_bone(acc.bone_idx);
+            if aslot < 0 {
+                continue;
+            }
+            let (q_acc_pre, t_acc_pre) = unsafe { read_slot_qt(obj_base, aslot) };
+            // Unused `Watch_Root` rests at bind floor `(0, 0, -0.968)`; skip non-finite / floor-parked bones.
+            if !t_acc_pre.is_finite() || t_acc_pre.len_sq() < 1e-6 || t_acc_pre.z < -0.88 {
+                continue;
+            }
+            let max_anc = if acc.is_watch { WATCH_ANCHOR_COUNT } else { ANCHOR_DEFS.len() };
+            let mut best_ai: Option<usize> = None;
+            let mut best_d2 = ACCESSORY_SNAP_MAX_DIST_SQ;
+            for ai in 0..max_anc {
+                if let Some((_, anc_t)) = anc_pre[ai] {
+                    let d2 = t_acc_pre.sub(anc_t).len_sq();
+                    if d2 < best_d2 {
+                        best_d2 = d2;
+                        best_ai = Some(ai);
+                    }
+                }
+            }
+            if let Some(ai) = best_ai
+                && let Some((anc_q, anc_t)) = anc_pre[ai]
+            {
+                let (rel_q, rel_t) = capture_rigid_offset(q_acc_pre, t_acc_pre, anc_q, anc_t);
+                snapped[snapped_len] = Some(SnappedAcc {
+                    acc_idx: acc_i,
+                    anchor_slot_idx: ai,
+                    rel_q,
+                    rel_t,
+                    dist_m: best_d2.sqrt(),
+                });
+                snapped_len += 1;
+            }
+        }
+    }
 
     let b_spine1 = st.bone_indices[0];
     let b_spine2 = st.bone_indices[1];
@@ -623,7 +944,7 @@ unsafe fn solve_and_apply_chainsaw_pose(skel: usize) {
         let dq_twist = Quat::from_axis_angle(Vec3::UP, -twist_rad * frac);
         let dq_lean = Quat::from_axis_angle(Vec3::RIGHT, -lean_rad * frac);
         if let Some(q) = unsafe { apply_obj_delta(pose_buf, obj_base, s_slot, dq_twist.mul(dq_lean)) } {
-            st.cached_locals.push((b_idx, q));
+            st.cached_locals.push((b_idx, q, None));
         }
     }
 
@@ -633,14 +954,14 @@ unsafe fn solve_and_apply_chainsaw_pose(skel: usize) {
         let dq_r_clav = Quat::from_axis_angle(Vec3::UP, r_drv * 8.0f32.to_radians())
             .mul(Quat::from_axis_angle(Vec3::FWD, r_drv.min(0.0) * 10.0f32.to_radians()));
         if let Some(q) = unsafe { apply_obj_delta(pose_buf, obj_base, s_r_clav, dq_r_clav) } {
-            st.cached_locals.push((b_r_clav, q));
+            st.cached_locals.push((b_r_clav, q, None));
         }
     }
     let l_drv = p.l_clav_drive.clamp(-1.0, 1.0) * w;
     if l_drv.abs() > 0.01 {
         let dq_l_clav = Quat::from_axis_angle(Vec3::UP, -l_drv * 8.0f32.to_radians());
         if let Some(q) = unsafe { apply_obj_delta(pose_buf, obj_base, s_l_clav, dq_l_clav) } {
-            st.cached_locals.push((b_l_clav, q));
+            st.cached_locals.push((b_l_clav, q, None));
         }
     }
 
@@ -654,7 +975,7 @@ unsafe fn solve_and_apply_chainsaw_pose(skel: usize) {
         let dq_head = Quat::from_axis_angle(Vec3::UP, twist_rad * 0.55)
             .mul(Quat::from_axis_angle(Vec3::RIGHT, lean_rad * 0.45));
         if let Some(q) = unsafe { apply_obj_delta(pose_buf, obj_base, s_head, dq_head) } {
-            st.cached_locals.push((b_head, q));
+            st.cached_locals.push((b_head, q, None));
         }
     }
 
@@ -672,8 +993,8 @@ unsafe fn solve_and_apply_chainsaw_pose(skel: usize) {
             w,
         )
     } {
-        st.cached_locals.push((b_l_upper, qu));
-        st.cached_locals.push((b_l_fore, qf));
+        st.cached_locals.push((b_l_upper, qu, None));
+        st.cached_locals.push((b_l_fore, qf, None));
     }
     if let Some((qu, qf)) = unsafe {
         solve_two_bone_arm_ik(
@@ -688,8 +1009,8 @@ unsafe fn solve_and_apply_chainsaw_pose(skel: usize) {
             w,
         )
     } {
-        st.cached_locals.push((b_r_upper, qu));
-        st.cached_locals.push((b_r_fore, qf));
+        st.cached_locals.push((b_r_upper, qu, None));
+        st.cached_locals.push((b_r_fore, qf, None));
     }
 
     // 7. Relax `SKEL_L/R_Hand` toward their true `crSkeletonData` bind default (`hand_q_def`, NOT
@@ -709,7 +1030,7 @@ unsafe fn solve_and_apply_chainsaw_pose(skel: usize) {
         let hand_q_def = wrig_opt.map(|r| r.hand_q_def).unwrap_or(Quat::IDENTITY);
         let (q_h, _) = unsafe { read_slot_qt(pose_buf, s_hand) };
         let q_hand_out = unsafe { write_local_q(pose_buf, s_hand, q_h.slerp(hand_q_def, 0.78 * w)) };
-        st.cached_locals.push((b_hand, q_hand_out));
+        st.cached_locals.push((b_hand, q_hand_out, None));
 
         if let Some(wrig) = wrig_opt {
             let dq = wrig.hand_q_def.conj().mul(q_hand_out).normalize();
@@ -726,21 +1047,116 @@ unsafe fn solve_and_apply_chainsaw_pose(skel: usize) {
                         let target_q = bdef.q_def.mul(Quat::from_axis_angle(axis_x, twist * frac)).normalize();
                         let (q_cur, _) = unsafe { read_slot_qt(pose_buf, ws) };
                         let q_out = unsafe { write_local_q(pose_buf, ws, q_cur.slerp(target_q, w)) };
-                        st.cached_locals.push((bdef.bone_idx, q_out));
+                        st.cached_locals.push((bdef.bone_idx, q_out, None));
                     }
                 }
             }
         }
     }
 
-    // 9. Final exact object-matrix rebuild over ALL `0..total_bones` (`part0` + `part1+` clothing!)
-    //    right before `fwAnimDirector::UpdateSecondaryMotion` runs the game's native cloth pass!
+    // 8. Exact object-matrix rebuild over ALL `0..total_bones` (`part0` + `part1+` clothing!)
+    //    so all anchor bones (`RB_*_Wrist01`, `SKEL_*_Hand`, `SKEL_Head`, `SKEL_Spine*`) have final post-IK matrices.
     unsafe { rebuild_object_matrices_range(skel, 0, total_bones) };
+
+    // 9. Re-project snapped root-parented accessories (`Watch_Root` + `part1+` bones with `parent <= 0`)
+    //    onto their anchor's post-IK transform and rebuild `min_acc_idx..total_bones` so `Watch_Case`
+    //    and any attached accessory children ride locked to the wrist/body with zero floating!
+    if snapped_len > 0 {
+        let r0 = rd::<[f32; 4]>(root_obj_ptr).unwrap_or([0.0, 0.0, 0.0, 1.0]);
+        let r1 = rd::<[f32; 4]>(root_obj_ptr + 0x10).unwrap_or([0.0; 4]);
+        let r2 = rd::<[f32; 4]>(root_obj_ptr + 0x20).unwrap_or([1.0, 1.0, 1.0, 0.0]);
+        let root_q = Quat::new(r0[0], r0[1], r0[2], r0[3]);
+        let root_t = Vec3::new(r1[0], r1[1], r1[2]);
+        let root_s = Vec3::new(r2[0], r2[1], r2[2]);
+
+        let b = BASE.load(Ordering::Acquire);
+        let compute_unremapped: Option<unsafe extern "win64" fn(usize, *mut [f32; 12], i32)> =
+            if b != 0 {
+                Some(unsafe { std::mem::transmute(b + RVA_COMPUTE_BONE_OBJ) })
+            } else {
+                None
+            };
+        #[repr(C, align(16))]
+        struct Aligned12([f32; 12]);
+
+        let mut min_acc_idx = total_bones;
+        let should_log = !st.logged_accessories;
+        let mut log_items: Vec<String> = if should_log { Vec::new() } else { Vec::new() };
+
+        for i in 0..snapped_len {
+            let Some(sn) = snapped[i] else { continue };
+            let acc_bone_idx = st.root_accessories[sn.acc_idx].bone_idx;
+            let acc_parent_idx = st.root_accessories[sn.acc_idx].parent_idx;
+            let acc_slot = slot_for_bone(acc_bone_idx);
+            let anc_slot = slot_for_bone(st.anchor_indices[sn.anchor_slot_idx]);
+            if acc_slot < 0 || anc_slot < 0 {
+                continue;
+            }
+            let (anc_post_q, anc_post_t) = unsafe { read_slot_qt(obj_base, anc_slot) };
+            let (pq, pt, ps) = if acc_parent_idx < 0 || acc_parent_idx >= total_bones {
+                (root_q, root_t, root_s)
+            } else {
+                let pslot = slot_for_bone(acc_parent_idx);
+                if pslot >= 0 {
+                    unsafe { read_slot_qts(obj_base, pslot) }
+                } else if let Some(f) = compute_unremapped {
+                    let mut tmp =
+                        Aligned12([0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 0.0]);
+                    unsafe { f(skel, &mut tmp.0, acc_parent_idx) };
+                    (
+                        Quat::new(tmp.0[0], tmp.0[1], tmp.0[2], tmp.0[3]),
+                        Vec3::new(tmp.0[4], tmp.0[5], tmp.0[6]),
+                        Vec3::new(tmp.0[8], tmp.0[9], tmp.0[10]),
+                    )
+                } else {
+                    (Quat::IDENTITY, Vec3::ZERO, Vec3::new(1.0, 1.0, 1.0))
+                }
+            };
+
+            if let Some((q_loc, t_loc)) =
+                project_rigid_to_parent_local(sn.rel_q, sn.rel_t, anc_post_q, anc_post_t, pq, pt, ps)
+            {
+                let (qw, tw) = unsafe { write_local_qt(pose_buf, acc_slot, q_loc, t_loc) };
+                st.cached_locals.push((acc_bone_idx, qw, Some(tw)));
+                if acc_bone_idx < min_acc_idx {
+                    min_acc_idx = acc_bone_idx;
+                }
+                if should_log {
+                    log_items.push(format!(
+                        "{}[{}]->{}({:.1}cm)",
+                        st.root_accessories[sn.acc_idx].name,
+                        acc_bone_idx,
+                        ANCHOR_DEFS[sn.anchor_slot_idx].0,
+                        sn.dist_m * 100.0
+                    ));
+                }
+            }
+        }
+
+        if min_acc_idx < total_bones {
+            unsafe { rebuild_object_matrices_range(skel, min_acc_idx, total_bones) };
+        }
+        if should_log {
+            st.logged_accessories = true;
+            tracing::info!(
+                "chainsaw[acc]: bound {}/{} root accessories (total_bones={total_bones}, parts={num_parts}): [{}]",
+                log_items.len(),
+                st.root_accessories.len(),
+                log_items.join(", ")
+            );
+        }
+    } else if !st.logged_accessories {
+        st.logged_accessories = true;
+        tracing::info!(
+            "chainsaw[acc]: 0/{} root accessories active within 28cm (total_bones={total_bones}, parts={num_parts})",
+            st.root_accessories.len()
+        );
+    }
 }
 
 /// Idempotent re-application for subsequent `crSkeleton::Update` calls in the same frame:
-/// writes our cached absolute local quaternions (ZERO additive stacking!) and rebuilds all
-/// `0..total_bones` (`part0` + `part1+` clothing) using `0x144DA5740`'s exact pass!
+/// writes our cached absolute local `(q, optional t)` (ZERO additive stacking!) and rebuilds all
+/// `0..total_bones` (`part0` + `part1+` clothing & accessories) using `0x144DA5740`'s exact pass!
 unsafe fn reapply_cached_pose_and_rebuild(skel: usize) -> bool {
     if !ACTIVE.load(Ordering::Relaxed)
         || skel != PLAYER_SKEL.load(Ordering::Relaxed)
@@ -764,11 +1180,15 @@ unsafe fn reapply_cached_pose_and_rebuild(skel: usize) -> bool {
     }
     let n = active_slots as usize;
     let remap_base = pose_buf + n * 0x60 + 0x30;
-    for &(bone_idx, q) in &st.cached_locals {
+    for &(bone_idx, q, t_opt) in &st.cached_locals {
         if bone_idx >= 0 && bone_idx < total_bones {
             let slot = rd::<i16>(remap_base + (bone_idx as usize) * 2).unwrap_or(-1);
             if slot >= 0 && (slot as i32) < active_slots {
-                unsafe { write_local_q(pose_buf, slot, q) };
+                if let Some(t) = t_opt {
+                    unsafe { write_local_qt(pose_buf, slot, q, t) };
+                } else {
+                    unsafe { write_local_q(pose_buf, slot, q) };
+                }
             }
         }
     }
@@ -871,5 +1291,68 @@ pub unsafe extern "win64" fn hook_secmo_init_node_flags(ctx: usize, node: usize)
         }
     } else {
         unsafe { orig(ctx, node) };
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rigid_accessory_reprojection_matches_rebuild_math() {
+        // Pre-IK wrist at hip level, watch rigidly offset by 3.5 cm from wrist
+        let anc_pre_q = Quat::from_euler_deg(15.0, -25.0, 40.0);
+        let anc_pre_t = Vec3::new(-0.24, 0.04, 0.02);
+        let true_rel_q = Quat::from_euler_deg(10.0, 0.0, -90.0);
+        let true_rel_t = Vec3::new(0.035, -0.012, 0.008);
+
+        let acc_pre_q = anc_pre_q.mul(true_rel_q).normalize();
+        let acc_pre_t = anc_pre_t.add(anc_pre_q.rotate_vec(true_rel_t));
+
+        let (rel_q, rel_t) = capture_rigid_offset(acc_pre_q, acc_pre_t, anc_pre_q, anc_pre_t);
+        assert!(rel_t.sub(true_rel_t).len() < 1e-5);
+
+        // Post-IK wrist lifted up to chainsaw top handle with non-trivial parent (SKEL_ROOT) transform
+        let anc_post_q = Quat::from_euler_deg(-60.0, 35.0, 110.0);
+        let anc_post_t = Vec3::new(0.08, 0.34, 0.38);
+        let parent_q = Quat::from_euler_deg(0.0, 0.0, 22.0);
+        let parent_t = Vec3::new(0.01, -0.02, -0.032);
+        let parent_s = Vec3::new(1.02, 0.98, 1.05);
+
+        let (q_loc, t_loc) = project_rigid_to_parent_local(
+            rel_q, rel_t, anc_post_q, anc_post_t, parent_q, parent_t, parent_s,
+        )
+        .expect("projection must succeed");
+
+        // Reconstruct via exact `rebuild_object_matrices_range` formula
+        let rebuilt_q = parent_q.mul(q_loc).normalize();
+        let scaled_lt = Vec3::new(parent_s.x * t_loc.x, parent_s.y * t_loc.y, parent_s.z * t_loc.z);
+        let rebuilt_t = parent_t.add(parent_q.rotate_vec(scaled_lt));
+
+        let expected_q = anc_post_q.mul(true_rel_q).normalize();
+        let expected_t = anc_post_t.add(anc_post_q.rotate_vec(true_rel_t));
+
+        assert!(
+            rebuilt_t.sub(expected_t).len() < 1e-4,
+            "pos mismatch: got {rebuilt_t:?}, expected {expected_t:?}"
+        );
+        let qdot = (rebuilt_q.x * expected_q.x
+            + rebuilt_q.y * expected_q.y
+            + rebuilt_q.z * expected_q.z
+            + rebuilt_q.w * expected_q.w)
+            .abs();
+        assert!(qdot > 0.9999, "quat mismatch: dot={qdot}");
+    }
+
+    #[test]
+    fn skipped_part1_root_filter_keeps_wearables_and_skips_helpers() {
+        assert!(!is_skipped_root_part1_name("watch_root"));
+        assert!(!is_skipped_root_part1_name("bracelet_l_01"));
+        assert!(!is_skipped_root_part1_name("necklace_chain_root"));
+        assert!(!is_skipped_root_part1_name("part1_bone_612"));
+        assert!(is_skipped_root_part1_name("oh_facingdir"));
+        assert!(is_skipped_root_part1_name("fb_retargeting_jaw"));
+        assert!(is_skipped_root_part1_name("flipflop_l_foot"));
+        assert!(is_skipped_root_part1_name("camera_attach_helper"));
     }
 }

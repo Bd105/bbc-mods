@@ -1,3 +1,20 @@
+## BBC Mods v0.7.50 + BBC Mod Manager v0.3.50 — Patch Notes
+
+### Chainsaw Weapon (WIP) v0.1.6 (`mods/chainsaw.dll`)
+- **Fixed Chainsaw Revving During Game Boot / Loading / Cutscenes:**
+  - Gated the script tick strictly on active, visible, interactive on-foot freeroam (`IS_SCREEN_FADED_IN`, `!IS_SCREEN_FADED_OUT`, `camDominantDirector == camGameplayDirector`, no blocking UIApps such as Map/Phone/Shop/Wardrobe/Creator, not in a vehicle, and not dead/dying) with immediate silent teardown outside freeroam.
+  - Added `audio::hard_silence()` and fixed `SampleEngine::render()` so hard-muting cancels pull-start and the 200 ms shutoff tail cleanly while keeping the natural wind-down on manual holster.
+  - Gated direct mouse/XInput polling on game-window foreground focus (`GetForegroundWindow` PID check), ignored controller attack/aim while holding `LB` (Weapon Wheel), and guarded `chainsaw.equip_now` until freeroam has been entered.
+- **Fixed Spawning Holding the Chainsaw (e.g., on Jason):**
+  - Added a spawn / character-switch / post-fade disarm guard (`WEAPONSPEC_UNARMED_DEFAULT` `0x5595_784F`) that catches save-persisted or delayed loadout equips (`0xED6E_6008`) during the post-spawn settle window as well as background auto-grant hand-equips, holstering silently to Unarmed while keeping Chainsaw ready on the Weapon Wheel.
+- **Fixed Floating Accessories While Holding the Chainsaw:**
+  - Captured and re-projected `Watch_Root` (`Watch_Case`) and any root-parented (`parent_idx <= 0`) `part1+` wearable accessory bones rigidly from their pre-IK nearest anchor bone (`RB_L/R_Wrist01`, hands/forearms, head/neck/spine) onto the post-IK skeleton, writing both local rotation and translation and caching them for idempotent `crSkeleton::Update` replays with automatic rescan on outfit/accessory changes.
+
+### BBC Mod Manager v0.3.50
+- Updated built-in catalog (`v0.7.50`) and universal DLL bundle for **Chainsaw Weapon v0.1.6**.
+
+---
+
 ## BBC Mods v0.7.49 + BBC Mod Manager v0.3.49 — Patch Notes
 
 ### VI CBBE — Body Studio v1.4.1 (`mods/vi_body.dll`)
