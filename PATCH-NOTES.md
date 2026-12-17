@@ -1,3 +1,15 @@
+## BBC Mods v0.7.45 + BBC Mod Manager v0.3.45 — Patch Notes
+
+### VISF — VI Sex Framework (WIP) v0.1.14 (`bbc_mods.dll`)
+- **Fixed Jack of Hearts `[Y] Clock In` Prompt Appearing / Sticking Outside the Club:**
+  - Updated Jack of Hearts interior detection (`strip_club.rs` & `flirt.rs`) to match the club's exact live `CInteriorProxy` archetype key (`0xA759_5277_6FFE_DEE3`) and removed the 48 m proximity fallback so the prompt only activates when genuinely inside Jack of Hearts.
+  - Fixed prompt ownership handoff between `strip_club` and `escort` (`PROMPT_CLEAR_PENDING` + `was_club_owned`) so native `CUiPrompt` slots `[6..9]` always clear immediately when stepping outside the club, entering a vehicle, or clocking out.
+
+### BBC Mod Manager v0.3.45
+- Updated built-in catalog (`v0.7.45`) and universal DLL bundle for **VISF v0.1.14**.
+
+---
+
 ## BBC Mods v0.7.44 + BBC Mod Manager v0.3.44 — Patch Notes
 
 ### NEW — Lucia Emotes v0.1.0 (`mods/lucia_emotes.dll`)

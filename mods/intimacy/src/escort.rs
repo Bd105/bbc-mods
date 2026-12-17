@@ -488,6 +488,7 @@ struct EscortState {
     prompt_secondary: Option<&'static str>,
     prompt_cancel: Option<&'static str>,
     prompts_dirty: bool,
+    was_club_owned: bool,
 }
 
 impl EscortState {
@@ -562,6 +563,7 @@ impl EscortState {
             prompt_secondary: None,
             prompt_cancel: None,
             prompts_dirty: false,
+            was_club_owned: false,
         }
     }
 }
@@ -2865,9 +2867,15 @@ pub fn tick_frame(
     // 6) Compute Desired Native Bottom-Right `CUiPrompt`s (`slot[6..9]`)
     // Only write prompt slots when `strip_club` is NOT currently owning them for indoor club actions.
     if !club_owns_prompts {
+        let handed_back = st.was_club_owned;
+        st.was_club_owned = false;
         let (want_p, want_s, want_c) = compute_desired_prompts(&st, ppos, in_veh, companion_active);
         set_desired_prompts(&mut st, want_p, want_s, want_c);
+        if handed_back {
+            st.prompts_dirty = true;
+        }
     } else {
+        st.was_club_owned = true;
         // Clear cached labels so returning from club prompts always re-syncs cleanly.
         st.prompt_primary = None;
         st.prompt_secondary = None;

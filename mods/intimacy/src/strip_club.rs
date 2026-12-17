@@ -1,7 +1,7 @@
 //! Native Strip Club Job System for Lucia (and Character-Swapped Mandy / Vicki).
 //!
 //! Launches first at **The Jack of Hearts** (`NM19_CLB_1_BESPOKE`, `CInteriorProxy` `arch_key =
-//! 0xCE36_ABD4_777C_722A`) using a data-driven `ClubVenue` table so additional venues plug in cleanly.
+//! 0xA759_5277_6FFE_DEE3`) using a data-driven `ClubVenue` table so additional venues plug in cleanly.
 //!
 //! ## Core Loop (100% Native In-Game UI, Clips, MLO Props, 3D Flying Cash PTFX & Real Wallet Cash)
 //! 1. **Clock In & Shift Outfit:** Entering The Jack of Hearts as Lucia/Mandy/Vicki surfaces a
@@ -130,9 +130,10 @@ pub struct ClubVenue {
     pub name: &'static str,
     /// Exact `CInteriorProxy[+0x00]` 64-bit `mm3_64` MLO archetype key from `levels.rpf`.
     pub arch_key: u64,
-    /// Exterior world reference coordinate (used as interior-vestibule proximity fallback when
-    /// `get_interior_at_coords != 0`).
+    /// Exterior world reference coordinate for this venue.
+    #[allow(dead_code)]
     pub exterior_pos: Vec3,
+    #[allow(dead_code)]
     pub interior_radius_m: f32,
     pub lap_dance_usd: u32,
     pub vip_happy_ending_usd: u32,
@@ -147,8 +148,8 @@ pub struct ClubVenue {
     pub vip_booths: &'static [ClubVipBoothSpec],
 }
 
-/// Verified `NM19_CLB_1_BESPOKE` (`levels.rpf @ 0x17ccf3000`, `nm1_interiors_metadata`).
-pub const JACK_OF_HEARTS_ARCH_KEY: u64 = 0xCE36_ABD4_777C_722A;
+/// Live-verified `CInteriorProxy[+0x00]` 64-bit `arch_key` of The Jack of Hearts (`proxy_idx=1103`).
+pub const JACK_OF_HEARTS_ARCH_KEY: u64 = 0xA759_5277_6FFE_DEE3;
 
 /// Verified Jack of Hearts raised stages (`levels.rpf@0xf8648000` `nm_19_jack_of_hearts_stage_blocking`
 /// `row=571` + live stage dancer sweeps across both stepped 1st-floor levels).
@@ -585,7 +586,18 @@ impl StripClubState {
 static ENABLED: AtomicBool = AtomicBool::new(true);
 static HAS_SCRIPT_WORK: AtomicBool = AtomicBool::new(false);
 static OWNS_PROMPTS: AtomicBool = AtomicBool::new(false);
+static PROMPT_CLEAR_PENDING: AtomicBool = AtomicBool::new(false);
 static ON_SHIFT_FLAG: AtomicBool = AtomicBool::new(false);
+
+fn set_owns_prompts(want: bool) {
+    let prev = OWNS_PROMPTS.swap(want, Ordering::AcqRel);
+    if prev && !want {
+        PROMPT_CLEAR_PENDING.store(true, Ordering::Release);
+        HAS_SCRIPT_WORK.store(true, Ordering::Release);
+    } else if want {
+        PROMPT_CLEAR_PENDING.store(false, Ordering::Release);
+    }
+}
 static STATE: Mutex<StripClubState> = Mutex::new(StripClubState::new());
 /// Leaf-lock storage for real live stage-pole positions recorded from active stage dancers right
 /// before clearing them on clock-in (zero lock-order overlap with `STATE` or `escort::STATE`).
@@ -972,23 +984,17 @@ pub fn reapply_shift_outfit(player: usize) {
 // ============================================================================
 
 /// Resolves which supported strip club `ppos` is currently inside using live `CInteriorProxy`
-/// `arch_key` first, then interior-handle proximity fallback for entry vestibules.
+/// `arch_key` strictly (no 48m coordinate fallback that can bleed into nearby interiors).
 pub(crate) fn match_venue_by_arch_or_pos(
     interior_handle: i32,
     arch_key: Option<u64>,
-    ppos: Vec3,
+    _ppos: Vec3,
 ) -> Option<usize> {
     if interior_handle == 0 {
         return None;
     }
-    if let Some(ak) = arch_key {
-        if let Some(idx) = CLUB_VENUES.iter().position(|v| v.arch_key == ak) {
-            return Some(idx);
-        }
-    }
-    CLUB_VENUES
-        .iter()
-        .position(|v| ppos.dist_2d(v.exterior_pos) <= v.interior_radius_m)
+    let ak = arch_key?;
+    CLUB_VENUES.iter().position(|v| v.arch_key == ak)
 }
 
 fn detect_current_club_venue(ppos: Vec3) -> Option<usize> {
@@ -1549,7 +1555,7 @@ fn clock_out_inner(st: &mut StripClubState, player: Option<usize>, reason: &str,
     set_desired_objective(st, None);
     set_desired_prompts(st, None, None, None);
     ON_SHIFT_FLAG.store(false, Ordering::Release);
-    OWNS_PROMPTS.store(false, Ordering::Release);
+    set_owns_prompts(false);
     HAS_SCRIPT_WORK.store(true, Ordering::Release);
 }
 
@@ -1629,7 +1635,7 @@ pub fn tick_frame(game_foreground: bool, game_paused: bool, scene_active: bool) 
     }
 
     if scene_active {
-        OWNS_PROMPTS.store(false, Ordering::Release);
+        set_owns_prompts(false);
         if let Ok(mut st) = STATE.lock() {
             set_desired_prompts(&mut st, None, None, None);
         }
@@ -1637,7 +1643,7 @@ pub fn tick_frame(game_foreground: bool, game_paused: bool, scene_active: bool) 
     }
 
     let Some(player) = local_player_ped() else {
-        OWNS_PROMPTS.store(false, Ordering::Release);
+        set_owns_prompts(false);
         return;
     };
     if !is_lucia_ped(player) || is_ped_dead_or_dying(player) {
@@ -1958,7 +1964,7 @@ pub fn tick_frame(game_foreground: bool, game_paused: bool, scene_active: bool) 
                 st.client_entered_phase_ms = now;
                 set_desired_objective(&mut st, None);
                 set_desired_prompts(&mut st, None, None, None);
-                OWNS_PROMPTS.store(false, Ordering::Release);
+                set_owns_prompts(false);
                 HAS_SCRIPT_WORK.store(true, Ordering::Release);
             }
             return;
@@ -2025,7 +2031,16 @@ pub fn tick_frame(game_foreground: bool, game_paused: bool, scene_active: bool) 
             st.venue_idx = Some(vidx);
             st.outside_since_ms = 0;
         } else if st.phase == ClubPhase::OffShift {
-            st.venue_idx = None;
+            if let Some(prev) = st.venue_idx.take() {
+                tracing::info!(
+                    "intimacy[club]: exited '{}' (in_veh={}, pos=({:.1},{:.1},{:.1})) -> clearing club prompts",
+                    CLUB_VENUES[prev].name,
+                    in_veh.is_some(),
+                    ppos.x,
+                    ppos.y,
+                    ppos.z
+                );
+            }
         } else {
             if st.outside_since_ms == 0 {
                 st.outside_since_ms = now;
@@ -2050,7 +2065,7 @@ pub fn tick_frame(game_foreground: bool, game_paused: bool, scene_active: bool) 
     let want_own_prompts = !companion_active
         && in_veh.is_none()
         && (in_club_owned_state || (inside_club && !escort_active));
-    OWNS_PROMPTS.store(want_own_prompts, Ordering::Release);
+    set_owns_prompts(want_own_prompts);
 
     if !inside_club && st.phase == ClubPhase::OffShift {
         set_desired_prompts(&mut st, None, None, None);
@@ -2255,7 +2270,7 @@ pub fn tick_frame(game_foreground: bool, game_paused: bool, scene_active: bool) 
         ClubPhase::OffShift => {
             if near_pole {
                 if p_primary {
-                    OWNS_PROMPTS.store(false, Ordering::Release);
+                    set_owns_prompts(false);
                     crate::prompt::reset_escort_latches();
                     drop(st);
                     let _ = crate::escort::request_start_nearby_pole_dance();
@@ -2296,7 +2311,7 @@ pub fn tick_frame(game_foreground: bool, game_paused: bool, scene_active: bool) 
 
             if near_pole {
                 if p_primary {
-                    OWNS_PROMPTS.store(false, Ordering::Release);
+                    set_owns_prompts(false);
                     crate::prompt::reset_escort_latches();
                     drop(st);
                     let _ = crate::escort::request_start_nearby_pole_dance();
@@ -2471,6 +2486,7 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
     // Snapshot `escort` state BEFORE locking `strip_club::STATE` so we maintain a strict
     // acyclic lock order (`escort::STATE` never acquired while holding `strip_club::STATE`).
     let escort_active = crate::escort::is_active_dance_or_solicit();
+    let escort_near_pole = crate::escort::is_near_pole();
 
     let Ok(mut st) = STATE.lock() else { return };
 
@@ -2530,10 +2546,19 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
         }
     }
 
-    // 1) Sync native `CUiPrompt` slots [6..9] when owned by `strip_club`
-    if st.prompts_dirty && OWNS_PROMPTS.load(Ordering::Acquire) {
+    // 1) Sync native `CUiPrompt` slots [6..9] when owned by `strip_club`, OR clear them on
+    // ownership release so `[Y] Clock In at Jack of Hearts` never sticks outside the club.
+    if OWNS_PROMPTS.load(Ordering::Acquire) {
+        PROMPT_CLEAR_PENDING.store(false, Ordering::Release);
+        if st.prompts_dirty {
+            st.prompts_dirty = false;
+            crate::prompt::set_escort_prompts(st.prompt_primary, st.prompt_secondary, st.prompt_cancel);
+        }
+    } else if PROMPT_CLEAR_PENDING.swap(false, Ordering::AcqRel) {
         st.prompts_dirty = false;
-        crate::prompt::set_escort_prompts(st.prompt_primary, st.prompt_secondary, st.prompt_cancel);
+        if !escort_active && !escort_near_pole {
+            crate::prompt::set_escort_prompts(None, None, None);
+        }
     }
 
     // 2) Sync native bottom-center objective bar (`uiObjectivesDataProvider`)
@@ -3124,6 +3149,7 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
     }
 
     let still_busy = st.prompts_dirty
+        || PROMPT_CLEAR_PENDING.load(Ordering::Acquire)
         || st.lap_anim_req.is_some_and(|r| !r.dispatched)
         || st.pending_stop_lap_anim.is_some()
         || !st.pending_payouts.is_empty()
@@ -3167,11 +3193,10 @@ mod tests {
             match_venue_by_arch_or_pos(0, Some(JACK_OF_HEARTS_ARCH_KEY), inside_pos),
             None
         );
-        // Interior vestibule fallback inside club radius matches Jack of Hearts.
-        assert_eq!(match_venue_by_arch_or_pos(42, None, inside_pos), Some(0));
-        // Unrelated interior far away does not match.
+        // Missing or unrelated arch_key must never match via 48m radius fallback.
+        assert_eq!(match_venue_by_arch_or_pos(42, None, inside_pos), None);
         assert_eq!(
-            match_venue_by_arch_or_pos(42, Some(0x1111_2222_3333_4444), Vec3::new(1000.0, 1000.0, 5.0)),
+            match_venue_by_arch_or_pos(42, Some(0x1111_2222_3333_4444), inside_pos),
             None
         );
     }
