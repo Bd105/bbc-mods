@@ -101,7 +101,7 @@ static PELVIS_IMPACT: Mutex<haptics::PelvisImpactTracker> =
     Mutex::new(haptics::PelvisImpactTracker::new());
 static LAST_THRUST_RUMBLE_MS: AtomicU64 = AtomicU64::new(0);
 static LOGGED_FIRST_THRUST_RUMBLE: AtomicBool = AtomicBool::new(false);
-static RUMBLE_CHOICE: AtomicUsize = AtomicUsize::new(2); // 0=Off, 1=Low, 2=Medium (default), 3=High
+static RUMBLE_CHOICE: AtomicUsize = AtomicUsize::new(1); // 0=Off, 1=Low (default), 2=Medium, 3=High
 static DS_TRIGGERS_ON: AtomicBool = AtomicBool::new(true);
 
 fn apply_haptics_setting() {

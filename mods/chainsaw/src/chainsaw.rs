@@ -200,7 +200,9 @@ fn poll_direct_pad_and_mouse(now: u64) -> (bool, f32, f32) {
 pub static ENABLED: AtomicBool = AtomicBool::new(true);
 pub static AUTO_GRANT: AtomicBool = AtomicBool::new(true);
 pub static GORE_VFX_ON: AtomicBool = AtomicBool::new(true);
-pub static RUMBLE_ON: AtomicBool = AtomicBool::new(true);
+pub const RUMBLE_NAMES: &[&str] = &["Off", "Low", "Medium", "High"];
+const RUMBLE_SCALES: &[f32] = &[0.0, 0.32, 0.62, 1.00];
+pub static RUMBLE_CHOICE: AtomicUsize = AtomicUsize::new(1); // 0=Off, 1=Low (default), 2=Medium, 3=High
 pub static DS_HAPTICS_CHOICE: AtomicUsize = AtomicUsize::new(2); // 0=Off, 1=Low, 2=Medium, 3=High
 pub static DS_TRIGGERS_ON: AtomicBool = AtomicBool::new(true);
 pub static VOLUME_CHOICE: AtomicUsize = AtomicUsize::new(2); // 0=Off, 1=Low, 2=Medium, 3=High
@@ -1665,18 +1667,20 @@ pub fn tick_script_thread() -> bool {
         }
     }
 
-    // 6. Controller rumble + DualSense USB HD Haptics + DualSense Adaptive Triggers
-    let ds_usb = haptics::is_usb_connected() && DS_HAPTICS_CHOICE.load(Ordering::Acquire) > 0;
-    if RUMBLE_ON.load(Ordering::Acquire) && !ds_usb && now.saturating_sub(rt.last_rumble_ms) >= 70 {
-        let intensity = if in_pull_start {
-            65
+    // 6. Controller rumble (Off / Low / Medium / High) + DualSense USB HD Haptics + DualSense Adaptive Triggers
+    let rumble_idx = RUMBLE_CHOICE.load(Ordering::Acquire);
+    if rumble_idx > 0 && now.saturating_sub(rt.last_rumble_ms) >= 70 {
+        let base_intensity = if in_pull_start {
+            65.0
         } else if contact_mode != 0 {
-            240
+            240.0
         } else if rt.throttle_smooth > 0.20 {
-            (55.0 + 115.0 * rt.throttle_smooth) as i32
+            55.0 + 115.0 * rt.throttle_smooth
         } else {
-            0
+            0.0
         };
+        let scale = RUMBLE_SCALES[rumble_idx.min(RUMBLE_SCALES.len() - 1)];
+        let intensity = (base_intensity * scale).round().clamp(0.0, 255.0) as i32;
         if intensity > 0 {
             rt.last_rumble_ms = now;
             set_pad_shake(0, 85, intensity);

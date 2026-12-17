@@ -36,7 +36,8 @@ use crate::anim::{
 };
 use crate::chainsaw::{
     AUTO_GRANT, DS_HAPTICS_CHOICE, DS_TRIGGERS_ON, ENABLED, EQUIP_NOW_REQ, GORE_VFX_ON,
-    HAPTICS_NAMES, RUMBLE_ON, SLOT_CHOICE, SLOT_NAMES, VOLUME_CHOICE, VOLUME_NAMES,
+    HAPTICS_NAMES, RUMBLE_CHOICE, RUMBLE_NAMES, SLOT_CHOICE, SLOT_NAMES, VOLUME_CHOICE,
+    VOLUME_NAMES,
     WEDGE_CHOICE, WEDGE_NAMES,
 };
 use crate::rva::{
@@ -194,11 +195,16 @@ extern "C" fn set_gore_vfx(v: bool) {
     GORE_VFX_ON.store(v, Ordering::Release);
 }
 
-extern "C" fn get_rumble() -> bool {
-    RUMBLE_ON.load(Ordering::Acquire)
+extern "C" fn rumble_values(ctx: *mut c_void, push: sdk::CValuesPush) {
+    for &name in RUMBLE_NAMES {
+        push(ctx, name.as_ptr(), name.len());
+    }
 }
-extern "C" fn set_rumble(v: bool) {
-    RUMBLE_ON.store(v, Ordering::Release);
+extern "C" fn get_rumble_choice() -> usize {
+    RUMBLE_CHOICE.load(Ordering::Acquire)
+}
+extern "C" fn set_rumble_choice(idx: usize) {
+    RUMBLE_CHOICE.store(idx.min(RUMBLE_NAMES.len() - 1), Ordering::Release);
 }
 
 extern "C" fn ds_haptics_values(ctx: *mut c_void, push: sdk::CValuesPush) {
@@ -322,13 +328,14 @@ fn register_mod_settings() {
         get_gore_vfx,
         set_gore_vfx,
     );
-    sdk::register_switch(
+    sdk::register_choice(
         "Chainsaw",
-        "chainsaw.rumble",
+        "chainsaw.rumble_level",
         "Controller Rumble",
-        "Triggers native controller vibration when revving and sawing through targets.",
-        get_rumble,
-        set_rumble,
+        "Vibration strength (Off / Low / Medium / High) when revving and sawing through targets on DualSense, Xbox, and Bluetooth controllers.",
+        rumble_values,
+        get_rumble_choice,
+        set_rumble_choice,
     );
     sdk::register_choice(
         "Chainsaw",
@@ -465,7 +472,7 @@ pub extern "C" fn bbc_mod_init(base: usize, tls_index: u32) {
             SLOT_NAMES[SLOT_CHOICE.load(Ordering::Acquire)],
             WEDGE_NAMES[WEDGE_CHOICE.load(Ordering::Acquire)],
             GORE_VFX_ON.load(Ordering::Acquire),
-            RUMBLE_ON.load(Ordering::Acquire),
+            RUMBLE_NAMES[RUMBLE_CHOICE.load(Ordering::Acquire)],
             HAPTICS_NAMES[DS_HAPTICS_CHOICE.load(Ordering::Acquire)],
         );
         tracing::info!("{summary}");
