@@ -186,7 +186,7 @@ enum OutfitChoice {
 
 static SCENE_ACTIVE: AtomicBool = AtomicBool::new(false);
 /// Post-press delay after tapping the End Scene combination before stopping the animation.
-const USER_EXIT_DELAY_MS: u64 = 1500;
+const USER_EXIT_DELAY_MS: u64 = 500;
 static PENDING_USER_EXIT_AT_MS: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -199,7 +199,7 @@ enum PendingExitStep {
 
 /// Advances the post-press delayed scene exit countdown:
 /// - When idle (`pending_exit_at_ms == 0`) and `exit_pressed` is true, arms a `USER_EXIT_DELAY_MS`
-///   countdown (`1500 ms`).
+///   countdown (`500 ms`).
 /// - While armed, ignores duplicate exit presses and returns `Fire` once `now_ms >= pending_exit_at_ms`.
 #[inline]
 fn step_pending_user_exit(now_ms: u64, pending_exit_at_ms: u64, exit_pressed: bool) -> PendingExitStep {
@@ -1764,7 +1764,7 @@ fn tick_frame() {
         }
         PendingExitStep::Armed { exit_at_ms } => {
             PENDING_USER_EXIT_AT_MS.store(exit_at_ms, Ordering::Release);
-            scene_toast("INTIMACY", "Ending scene...", 1.5);
+            scene_toast("INTIMACY", "Ending scene...", 0.6);
             tracing::info!(
                 "intimacy: user exit requested -> ending scene in {USER_EXIT_DELAY_MS}ms"
             );
@@ -3324,13 +3324,19 @@ mod tests {
         );
         let exit_at = 1000 + USER_EXIT_DELAY_MS;
         // Mid-countdown frames wait and ignore duplicate presses without extending the timer.
-        assert_eq!(step_pending_user_exit(1500, exit_at, false), PendingExitStep::Waiting);
-        assert_eq!(step_pending_user_exit(2000, exit_at, true), PendingExitStep::Waiting);
+        assert_eq!(
+            step_pending_user_exit(1000 + USER_EXIT_DELAY_MS / 3, exit_at, false),
+            PendingExitStep::Waiting
+        );
+        assert_eq!(
+            step_pending_user_exit(1000 + (USER_EXIT_DELAY_MS * 2) / 3, exit_at, true),
+            PendingExitStep::Waiting
+        );
         assert_eq!(
             step_pending_user_exit(exit_at - 1, exit_at, false),
             PendingExitStep::Waiting
         );
-        // Once the 1.5s delay elapses, exit fires cleanly.
+        // Once the delay elapses, exit fires cleanly.
         assert_eq!(step_pending_user_exit(exit_at, exit_at, false), PendingExitStep::Fire);
         assert_eq!(
             step_pending_user_exit(exit_at + 40, exit_at, false),
