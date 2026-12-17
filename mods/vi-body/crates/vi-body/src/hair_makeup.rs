@@ -840,7 +840,7 @@ fn find_tattoo_nodes(node_ptr: usize, depth: usize, out: &mut Vec<(u32, usize)>)
         return;
     }
     let Some(h) = (unsafe { rd::<u32>(node_ptr) }) else { return };
-    if (h & 0xFFFF_F000) == 0xBEBE_6000 || h == 0xBEBE_3000 {
+    if (h & 0xFFFF_F000) == 0xBEBE_9000 || h == 0xBEBE_3000 {
         return;
     }
     if TATTOO_NODES.contains(&h) {
@@ -1016,7 +1016,7 @@ fn find_grooming_nodes(node_ptr: usize, depth: usize, out: &mut Vec<(u32, usize)
         return;
     }
     let Some(h) = (unsafe { rd::<u32>(node_ptr) }) else { return };
-    if (h & 0xFFFF_F000) == 0xBEBE_6000 || h == 0xBEBE_3000 {
+    if (h & 0xFFFF_F000) == 0xBEBE_9000 || h == 0xBEBE_3000 {
         return;
     }
     if GROOMING_NODES.contains(&h) {
@@ -1039,7 +1039,7 @@ fn collect_refs(node_ptr: usize, depth: usize, sub_hash: u32, out: &mut Vec<(u32
         return;
     }
     if let Some(h) = unsafe { rd::<u32>(node_ptr) } {
-        if (h & 0xFFFF_F000) == 0xBEBE_6000 || h == 0xBEBE_3000 {
+        if (h & 0xFFFF_F000) == 0xBEBE_9000 || h == 0xBEBE_3000 {
             return;
         }
     }

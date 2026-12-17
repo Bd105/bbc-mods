@@ -293,6 +293,21 @@ pub const JASON_MODEL_KEY: u64 = 0xFBF1_DAE4_1545_B75D;
 pub const MANDY_TONE_MODEL_KEY: u64 = 0x60C2_ED33_168C_A0AB;
 /// Vicki-tone nude pack (`packs.rpf@42a1010`): defines Vicki's exact tanned `FEM_GENITALS` (`0x0d0f_4c0d`).
 pub const VICKI_GENITALS_MODEL_KEY: u64 = 0x701B_45EC_E9EE_F895;
+/// Universal 4-skin-tone `fr1` nude pack (`packs.rpf@123e010`): defines Light Cau (`0x1ee1_efb2`),
+/// Deep Brown (`0xcda1_a082`), Olive Latina (`0x2b55_a578`), and Fair Asian (`0xf4e0_c036`).
+pub const ALL_TONES_NUDE_MODEL_KEY: u64 = 0x0C33_6006_DF26_28F4;
+
+/// `REQ_APPLY(CPed*, u32 req_id, void* cb_ok, void* cb_fail) -> u8` (`0x1427782F0`, verified 1.0.2.1).
+pub const RVA_REQ_APPLY: usize = 0x0277_82F0;
+pub const ENTRY_REQ_APPLY: &[u8] = &[
+    0x41, 0x56, 0x56, 0x57, 0x55, 0x53, 0x48, 0x81, 0xEC, 0x80, 0x00, 0x00, 0x00,
+];
+/// `APPLY_OUTFIT(CPed*, const Look12*, u8 mode, ...) -> u8` (`0x142778520`, verified 1.0.2.1).
+pub const RVA_APPLY_OUTFIT: usize = 0x0277_8520;
+pub const ENTRY_APPLY_OUTFIT: &[u8] = &[
+    0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53, 0x48, 0x81, 0xEC, 0x08,
+    0x01, 0x00, 0x00,
+];
 /// Where a model record keeps the hash its outfits are filed under (`swap/wears.rs`).
 const RECORD_WARDROBE_OFF: usize = 0x21C;
 
@@ -932,6 +947,80 @@ pub fn preload_female_nude_packs(target_ped: usize, slot: CharacterSlot) {
             }
             CharacterSlot::Lucia | CharacterSlot::Jason => {}
         }
+    }
+}
+
+/// Streams Lucia's shared `fr1` genitals + Mandy-tone (`@3a60010`) + universal 4-skin-tone
+/// (`@123e010`) nude packs onto an ambient / stripper / Pester female ped's model number.
+/// Must ONLY be called on the main-thread streaming-safe window (`RVA_EVERY_FRAME_STREAM`).
+pub fn preload_ambient_female_nude_packs(target_ped: usize) {
+    let b = base();
+    if b == 0 {
+        return;
+    }
+    unsafe {
+        if std::slice::from_raw_parts((b + RVA_DEFAULT_LOOK) as *const u8, ENTRY_DEFAULT_LOOK.len())
+            != ENTRY_DEFAULT_LOOK
+            || std::slice::from_raw_parts((b + RVA_LOAD_LOOK) as *const u8, ENTRY_LOAD_LOOK.len())
+                != ENTRY_LOAD_LOOK
+        {
+            return;
+        }
+    }
+    let Some(target_num) = ped_model_number(target_ped) else {
+        return;
+    };
+    unsafe {
+        let default_look: extern "win64" fn(*mut u8, u32, u32) =
+            std::mem::transmute(b + RVA_DEFAULT_LOOK);
+        let load_look: extern "win64" fn(*mut u8, u32, *const u8, u8) =
+            std::mem::transmute(b + RVA_LOAD_LOOK);
+
+        let stream_pack = |label: &str, key: u64, max_looks: usize| {
+            let Some((pack_num, pack_rec)) = lookup_model(key) else { return };
+            let filed = rd::<u32>(pack_rec + RECORD_WARDROBE_OFF).unwrap_or(0);
+            let mut count = 0usize;
+            let mut first = 0u32;
+            while count < max_looks {
+                let mut l = [0u8; 16];
+                default_look(l.as_mut_ptr(), pack_num, count as u32);
+                let id = u32::from_le_bytes([l[0], l[1], l[2], l[3]]);
+                let under = u32::from_le_bytes([l[4], l[5], l[6], l[7]]);
+                if (filed != 0 && under != filed) || (count > 0 && id == first) {
+                    break;
+                }
+                if count == 0 {
+                    first = id;
+                }
+                let kept: &'static mut [u8; 16] = Box::leak(Box::new(l));
+                let out_t: &'static mut [u8; 0x40] = Box::leak(Box::new([0u8; 0x40]));
+                load_look(out_t.as_mut_ptr(), target_num, kept.as_ptr(), 1);
+                if pack_num != target_num {
+                    let out_p: &'static mut [u8; 0x40] = Box::leak(Box::new([0u8; 0x40]));
+                    load_look(out_p.as_mut_ptr(), pack_num, kept.as_ptr(), 1);
+                }
+                count += 1;
+            }
+            tracing::info!(
+                "vi_body [obody/naked]: requested {label} ({count} looks) stream onto pack={pack_num} & target={target_num}"
+            );
+        };
+
+        if let Some((lucia_num, _)) = lookup_model(LUCIA_MODEL_KEY) {
+            for idx in 0..4u32 {
+                let mut look = [0u8; 16];
+                default_look(look.as_mut_ptr(), lucia_num, idx);
+                let kept: &'static mut [u8; 16] = Box::leak(Box::new(look));
+                let out_l: &'static mut [u8; 0x40] = Box::leak(Box::new([0u8; 0x40]));
+                load_look(out_l.as_mut_ptr(), lucia_num, kept.as_ptr(), 1);
+                if target_num != lucia_num {
+                    let out_t: &'static mut [u8; 0x40] = Box::leak(Box::new([0u8; 0x40]));
+                    load_look(out_t.as_mut_ptr(), target_num, kept.as_ptr(), 1);
+                }
+            }
+        }
+        stream_pack("Mandy-tone nude pack (packs.rpf@3a60010)", MANDY_TONE_MODEL_KEY, 64);
+        stream_pack("all-tones fr1 (packs.rpf@123e010)", ALL_TONES_NUDE_MODEL_KEY, 16);
     }
 }
 

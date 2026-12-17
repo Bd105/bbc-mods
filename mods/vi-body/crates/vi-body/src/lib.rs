@@ -13,9 +13,11 @@ mod body_details;
 mod bones;
 mod detour;
 mod face_lips;
+mod female_skin_table;
 mod hair_makeup;
 mod mod_settings;
 mod morphs;
+mod obody_naked;
 mod obody_target;
 mod obody_ui;
 mod rva;
@@ -339,6 +341,7 @@ pub extern "C" fn bbc_mod_init(base: usize, tls_index: u32) {
         wardrobe_studio::install(base);
         wardrobe_naked::install_stream_hook(base);
         obody_target::install(base);
+        obody_naked::install(base);
         obody_ui::install(base);
         mod_settings::register_all();
 

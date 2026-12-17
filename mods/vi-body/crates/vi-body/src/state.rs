@@ -466,6 +466,94 @@ pub fn save_new_preset_and_assign(
     save_named_new_preset_and_assign(slot, "", preset)
 }
 
+/// Creates a brand-new named custom body preset from `preset`, writes it to
+/// `mods/body_studio/presets/<slug>.json`, adds it to the live preset list, and persists the
+/// assignment for either a story character (`assignments.json`) or an NPC model (`obody.json`).
+/// Never overwrites built-in starter presets or existing presets on slug collision (` 2`, ` 3`, ...).
+pub fn save_named_new_preset_for_target(
+    story_slot: Option<CharacterSlot>,
+    model_key: u64,
+    target_label: &str,
+    requested_name: &str,
+    preset: &BodyPreset,
+) -> Result<(String, String), String> {
+    let m = STATE.get().ok_or_else(|| "state not initialized".to_owned())?;
+    let mut st = m.lock().unwrap_or_else(|e| e.into_inner());
+
+    let clean = sanitize_preset_name(requested_name);
+    let base_name = if clean.is_empty() || body_core::slugify(&clean).is_empty() {
+        let raw_prefix = story_slot
+            .map(|s| s.display_name().to_owned())
+            .unwrap_or_else(|| target_label.replace(" (You)", ""));
+        let prefix_clean = sanitize_preset_name(&raw_prefix);
+        let prefix = if prefix_clean.is_empty() {
+            "OBody Preset".to_owned()
+        } else {
+            format!("{prefix_clean} Preset")
+        };
+        let mut fallback = format!("{prefix} 1");
+        for n in 1..=999u32 {
+            let cand = format!("{prefix} {n}");
+            let cand_slug = body_core::slugify(&cand);
+            if !st.presets.contains_key(&cand_slug) && !is_starter_slug(&cand_slug) {
+                fallback = cand;
+                break;
+            }
+        }
+        fallback
+    } else {
+        clean
+    };
+
+    let mut new_name = base_name.clone();
+    let mut slug = body_core::slugify(&new_name);
+    if is_starter_slug(&slug) || st.presets.contains_key(&slug) {
+        for n in 2..=999u32 {
+            let cand = format!("{base_name} {n}");
+            let cand_slug = body_core::slugify(&cand);
+            if !is_starter_slug(&cand_slug) && !st.presets.contains_key(&cand_slug) {
+                new_name = cand;
+                slug = cand_slug;
+                break;
+            }
+        }
+    }
+
+    let is_male = story_slot.is_some_and(|s| s.is_male());
+    let mut to_save = preset.clone();
+    to_save.name = new_name.clone();
+    to_save.author = "Custom (OBody)".to_owned();
+    to_save.gender = if is_male {
+        BodyGender::Male
+    } else {
+        BodyGender::Female
+    };
+    if to_save.description.trim().is_empty()
+        || to_save.description.starts_with("Neutral baseline")
+    {
+        to_save.description = format!("Custom body preset saved in-game via VI OBody for {target_label}.");
+    }
+
+    st.store.save_preset(&slug, &to_save)?;
+    st.presets.insert(slug.clone(), to_save);
+
+    if let Some(slot) = story_slot {
+        if st.ingame_draft.as_ref().is_some_and(|(s, _)| *s == slot) {
+            st.ingame_draft = None;
+        }
+        st.assignments.set_preset(slot, slug.clone());
+        st.store.save_assignments(&st.assignments)?;
+    } else if model_key != 0 {
+        st.obody_config.set_preset_for_model(model_key, Some(slug.clone()));
+        st.store.save_obody_config(&st.obody_config)?;
+    }
+
+    st.last_fingerprint = st.store.fingerprint();
+    drop(st);
+    bump_generation();
+    Ok((slug, new_name))
+}
+
 /// Renames a user-created custom preset on disk & in memory (never touches built-in starters),
 /// updating all character and OBody assignments cleanly. Returns `(new_slug, final_name)`.
 pub fn rename_custom_preset(
@@ -881,6 +969,7 @@ pub fn pick_auto_distribute_slug(
 }
 
 /// Sets or clears the live OBody preview while browsing the native preset list window.
+#[allow(dead_code)]
 pub fn set_obody_preview(key: (usize, u32), slug: Option<&str>) {
     if let Some(m) = STATE.get() {
         let mut st = m.lock().unwrap_or_else(|e| e.into_inner());
@@ -925,6 +1014,7 @@ pub fn set_npc_instance_override(key: (usize, u32), slug: Option<String>) {
     bump_generation();
 }
 
+#[allow(dead_code)]
 pub fn get_npc_instance_override(key: (usize, u32)) -> Option<NpcOverride> {
     STATE.get().and_then(|m| {
         let st = m.lock().unwrap_or_else(|e| e.into_inner());

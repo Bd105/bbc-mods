@@ -147,14 +147,16 @@ const HK_OPTION_RAW: u32 = joaat_raw(b"OptionButtonPressed");
 const HK_EXTRA_OPT_LO: u32 = joaat_lower(b"ExtraOptionButtonPressed");
 const HK_EXTRA_OPT_RAW: u32 = joaat_raw(b"ExtraOptionButtonPressed");
 
-// Disjoint custom label/node hash range inside `0xBEBE_6000..=0xBEBE_67FF`:
-// - `0xBEBE_6000`: Body Studio tab node; `0xBEBE_60A0..0xBEBE_60A1`: OUTFITS -> Naked
-// - `0xBEBE_6100..=0xBEBE_63FF`: VI OBody native `generic_dynamic_list` floating window
-// - `0xBEBE_6400..=0xBEBE_64FF`: Body Studio row ping-pong bank A (up to 256 rows)
-// - `0xBEBE_6500..=0xBEBE_65FF`: Body Studio row ping-pong bank B (up to 256 rows)
-const TXT_TAB_BODY: u32 = 0xBEBE_6000;
-const TXT_ROW_BASE_A: u32 = 0xBEBE_6400;
-const TXT_ROW_BASE_B: u32 = 0xBEBE_6500;
+// Disjoint custom label/node hash range inside `0xBEBE_9000..=0xBEBE_97FF`
+// (strictly disjoint from VISF Pester's `0xBEBE_6000..=0xBEBE_64FF`, custom-radio's `0xBEBE_7000..`,
+// and lucia_emotes' `0xBEBE_8000..`):
+// - `0xBEBE_9000`: Body Studio tab node; `0xBEBE_90A0..0xBEBE_90A1`: OUTFITS -> Naked
+// - `0xBEBE_9100..=0xBEBE_93FF`: VI OBody native `generic_dynamic_list` floating window
+// - `0xBEBE_9400..=0xBEBE_94FF`: Body Studio row ping-pong bank A (up to 256 rows)
+// - `0xBEBE_9500..=0xBEBE_95FF`: Body Studio row ping-pong bank B (up to 256 rows)
+const TXT_TAB_BODY: u32 = 0xBEBE_9000;
+const TXT_ROW_BASE_A: u32 = 0xBEBE_9400;
+const TXT_ROW_BASE_B: u32 = 0xBEBE_9500;
 
 #[repr(C)]
 struct CatalogNode {
@@ -527,7 +529,7 @@ const LABEL_TEXT_WORD_MASK: u64 = 1u64 << 10; // +0x28: Scaleform `shop_item.Lab
 const _: () = assert!(FEMALE_ROWS.len() <= MAX_ROWS);
 const _: () = assert!(MALE_ROWS.len() <= MAX_ROWS);
 const _: () = assert!(TXT_ROW_BASE_A + (MAX_ROWS as u32) <= TXT_ROW_BASE_B);
-const _: () = assert!(TXT_ROW_BASE_B + (MAX_ROWS as u32) <= 0xBEBE_67FF);
+const _: () = assert!(TXT_ROW_BASE_B + (MAX_ROWS as u32) <= 0xBEBE_97FF);
 
 static LAST_BODY_LIST_SEEN_MS: AtomicU64 = AtomicU64::new(0);
 static NAMING_ACTIVE: AtomicBool = AtomicBool::new(false);
@@ -568,11 +570,11 @@ struct LiveShopItem {
     list_index: u32,
 }
 
-// Dedicated 2048-slot local text buffer for `0xBEBE_6000..=0xBEBE_67FF` served directly via
+// Dedicated 2048-slot local text buffer for `0xBEBE_9000..=0xBEBE_97FF` served directly via
 // our own chained `RVA_TEXT_LOOKUP` (`0x0375_D280`) hook:
-// - `0xBEBE_6000..=0xBEBE_60FF`: Body Studio tab & Naked option
-// - `0xBEBE_6100..=0xBEBE_63FF`: VI OBody native `generic_dynamic_list` floating preset window
-// - `0xBEBE_6400..=0xBEBE_65FF`: Safehouse Wardrobe Body Studio rows (ping-pong banks A & B)
+// - `0xBEBE_9000..=0xBEBE_90FF`: Body Studio tab & Naked option
+// - `0xBEBE_9100..=0xBEBE_93FF`: VI OBody native `generic_dynamic_list` floating preset window
+// - `0xBEBE_9400..=0xBEBE_95FF`: Safehouse Wardrobe Body Studio rows (ping-pong banks A & B)
 // Completely avoids overflowing `bbc_mods.dll`'s 64-slot shared `DynRing`.
 const LOCAL_TEXT_SLOTS: usize = 2048;
 const LOCAL_TEXT_LEN: usize = 128;
@@ -4784,8 +4786,8 @@ fn collect_worn_and_fallback_refs(
         return;
     }
     let node_hash = unsafe { rd::<u32>(node_ptr) }.unwrap_or(0);
-    // Never recurse into our own synthetic nodes (`0xBEBE_60xx`) or Mandy & Vicki's (`0xBEBE_3000`).
-    if (node_hash & 0xFFFF_F000) == 0xBEBE_6000 || node_hash == 0xBEBE_3000 {
+    // Never recurse into our own synthetic nodes (`0xBEBE_90xx`) or Mandy & Vicki's (`0xBEBE_3000`).
+    if (node_hash & 0xFFFF_F000) == 0xBEBE_9000 || node_hash == 0xBEBE_3000 {
         return;
     }
     let items_ptr = unsafe { rd::<usize>(node_ptr + 0x28) }.unwrap_or(0);
