@@ -94,12 +94,14 @@ static AUTO_UNDRESS: AtomicBool = AtomicBool::new(true);
 static SCENE_TOASTS: AtomicBool = AtomicBool::new(true);
 const HAPTICS_NAMES: &[&str] = &["Off", "Subtle", "Medium", "Strong"];
 const HAPTICS_GAINS: &[f32] = &[0.0, 0.55, 0.90, 1.30];
+const RUMBLE_NAMES: &[&str] = &["Off", "Low", "Medium", "High"];
+const RUMBLE_SCALES: &[f32] = &[0.0, 0.32, 0.62, 1.00];
 static DS_HAPTICS_CHOICE: AtomicUsize = AtomicUsize::new(2);
 static PELVIS_IMPACT: Mutex<haptics::PelvisImpactTracker> =
     Mutex::new(haptics::PelvisImpactTracker::new());
 static LAST_THRUST_RUMBLE_MS: AtomicU64 = AtomicU64::new(0);
 static LOGGED_FIRST_THRUST_RUMBLE: AtomicBool = AtomicBool::new(false);
-static RUMBLE_ON: AtomicBool = AtomicBool::new(true);
+static RUMBLE_CHOICE: AtomicUsize = AtomicUsize::new(2); // 0=Off, 1=Low, 2=Medium (default), 3=High
 static DS_TRIGGERS_ON: AtomicBool = AtomicBool::new(true);
 
 fn apply_haptics_setting() {
@@ -110,28 +112,24 @@ fn apply_haptics_setting() {
 }
 
 /// Computes standard controller rumble intensity (`0..=255`) for all controllers (wired DualSense,
-/// Bluetooth DualSense, Xbox, DualShock 4) gated by `rumble_on` and scaled by `HAPTICS_GAINS`.
-/// Always fires when `rumble_on` is true — never suppressed by USB audio endpoint presence, since
-/// Vodka/SDL3 drives DualSense physical rumble via HID reports (`PAD::SET_CONTROL_SHAKE`).
+/// Bluetooth DualSense, Xbox, DualShock 4) scaled by `RUMBLE_SCALES` (`Off / Low / Medium / High`).
 #[inline]
-fn compute_rumble_intensity(rumble_on: bool, choice_idx: usize, base_intensity: f32) -> i32 {
-    if !rumble_on || !base_intensity.is_finite() {
+fn compute_rumble_intensity(rumble_choice: usize, base_intensity: f32) -> i32 {
+    if rumble_choice == 0 || !base_intensity.is_finite() {
         return 0;
     }
-    let gain = if choice_idx == 0 {
-        HAPTICS_GAINS[2] // Medium default when HD Haptics is Off but Controller Rumble is On
-    } else {
-        HAPTICS_GAINS[choice_idx.min(HAPTICS_GAINS.len() - 1)]
-    };
-    (base_intensity * gain).round().clamp(0.0, 255.0) as i32
+    let scale = RUMBLE_SCALES[rumble_choice.min(RUMBLE_SCALES.len() - 1)];
+    if scale <= 0.001 {
+        return 0;
+    }
+    (base_intensity * scale).round().clamp(0.0, 255.0) as i32
 }
 
 /// Fires native `PAD::SET_CONTROL_SHAKE` rumble on wired DualSense, Bluetooth DualSense, Xbox, and
-/// other controllers whenever `intimacy.rumble` is enabled.
+/// other controllers scaled by the `intimacy.rumble_level` (`Off / Low / Medium / High`) setting.
 pub(crate) fn trigger_pad_rumble_fallback(duration_ms: i32, base_intensity: f32) -> i32 {
     let intensity = compute_rumble_intensity(
-        RUMBLE_ON.load(Ordering::Acquire),
-        DS_HAPTICS_CHOICE.load(Ordering::Acquire),
+        RUMBLE_CHOICE.load(Ordering::Acquire),
         base_intensity,
     );
     if intensity > 0 {
@@ -2319,13 +2317,14 @@ fn register_switches() {
         get: || flirt::difficulty_idx(),
         set: |i| flirt::set_difficulty_idx(i),
     });
-    register(Switch {
+    register_choice(Choice {
         group: "Intimacy",
-        key: "intimacy.rumble",
+        key: "intimacy.rumble_level",
         label: "Controller Rumble",
-        help: "Triggers standard controller vibration on thrust impacts, scene start, stage switches, and Flirt accepts (for Xbox, Bluetooth, or when DualSense HD Haptics is Off).",
-        get: || RUMBLE_ON.load(Ordering::Acquire),
-        set: |on| RUMBLE_ON.store(on, Ordering::Release),
+        help: "Vibration strength (Off / Low / Medium / High) for thrust impacts, scene start, stage switches, and Flirt accepts across DualSense, Xbox, and Bluetooth controllers.",
+        values: || RUMBLE_NAMES.iter().map(|&s| s.to_owned()).collect(),
+        get: || RUMBLE_CHOICE.load(Ordering::Acquire),
+        set: |i| RUMBLE_CHOICE.store(i.min(RUMBLE_NAMES.len() - 1), Ordering::Release),
     });
     register_choice(Choice {
         group: "Intimacy",
@@ -3437,15 +3436,15 @@ mod tests {
     fn standard_rumble_scales_for_all_controllers_and_respects_toggle() {
         use super::compute_rumble_intensity;
 
-        // When Controller Rumble toggle is Off, rumble always stays silent.
-        assert_eq!(compute_rumble_intensity(false, 2, 200.0), 0);
-        assert_eq!(compute_rumble_intensity(false, 0, 200.0), 0);
-        // When Controller Rumble is On (even if HD Haptics choice is Off), standard rumble fires cleanly.
-        assert!(compute_rumble_intensity(true, 0, 180.0) > 0);
-        // Scales cleanly across Subtle / Medium / Strong and clamps at 255.
-        let low = compute_rumble_intensity(true, 1, 180.0);
-        let med = compute_rumble_intensity(true, 2, 180.0);
-        let high = compute_rumble_intensity(true, 3, 220.0);
-        assert!(low > 0 && med > low && high == 255, "got low={low} med={med} high={high}");
+        // Off (0) stays silent.
+        assert_eq!(compute_rumble_intensity(0, 240.0), 0);
+        // Low (1) < Medium (2) < High (3) with clear spacing and safe 0..=255 clamp.
+        let low = compute_rumble_intensity(1, 220.0);
+        let med = compute_rumble_intensity(2, 220.0);
+        let high = compute_rumble_intensity(3, 220.0);
+        assert!(low > 0 && low < 90, "expected gentle low rumble, got {low}");
+        assert!(med > low + 40 && med < 170, "expected balanced medium rumble, got {med}");
+        assert_eq!(high, 220);
+        assert_eq!(compute_rumble_intensity(3, 300.0), 255);
     }
 }
