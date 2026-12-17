@@ -211,9 +211,10 @@ unsafe fn write_cam_frame(frame: usize, pos: Vec3, target: Vec3, fov: f32, near:
 
 /// Detour of `camManager::PropagateFrame(camFrame*)`.
 pub extern "C" fn hook_propagate_frame(frame: usize) {
-    if ACTIVE.load(Ordering::Acquire) && is_valid_ptr(frame) {
+    if is_valid_ptr(frame) {
+        let active = ACTIVE.load(Ordering::Acquire);
         let m = mode();
-        if !ENABLED.load(Ordering::Relaxed) || m == CamMode::Game {
+        if !active || !ENABLED.load(Ordering::Relaxed) || m == CamMode::Game {
             if let Some(f) = unsafe { crate::rva::rd::<[f32; 3]>(frame + F_FORWARD) } {
                 record_cam_fwd(Vec3::new(f[0], f[1], f[2]));
             }

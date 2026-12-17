@@ -66,6 +66,7 @@ pub static ORIG_REQ_APPLY: AtomicUsize = AtomicUsize::new(0);
 pub static ORIG_APPLY_OUTFIT: AtomicUsize = AtomicUsize::new(0);
 static HAS_WORK: AtomicBool = AtomicBool::new(false);
 static PRELOAD_PED: AtomicUsize = AtomicUsize::new(0);
+static PRELOAD_STAGE_PACK: AtomicBool = AtomicBool::new(false);
 static PRELOAD_MALE_PED: AtomicUsize = AtomicUsize::new(0);
 /// Tracks the last `(model_number << 32) | genitals_item` signature whose nude packs were preloaded,
 /// so both `CPedPool` slot reuse across different escorts AND shared-model Pester dates with different
@@ -596,25 +597,6 @@ const TOP_SLOTS: &[u32] = &[
     0x284F_1925, // necklaces (prevents stretched necklace chain across neck/chest in kneeling/lying poses)
 ];
 
-/// Outerwear-only slots stripped for `StripLevel::StageLingerie` (shirts, jackets, dresses,
-/// pants, shorts, skirts, hats, scarves, gloves, shades) while keeping bras/pasties/lingerie,
-/// panties/undies, and shoes/heels intact for Lucia/Vicki's club stage look!
-const OUTERWEAR_SLOTS: &[u32] = &[
-    0xB717_4333, 0x3F50_F104, 0x1B3E_549C, 0x70D4_BE6A, 0xB82D_0DBA, 0xAC64_1C9A, 0x690F_FEE0, 0x96B7_9275,
-    0xE067_789F, 0xAC82_AD6B, 0xA292_6F9B, 0x8024_7D56, 0xA90A_E93C, 0xBCFE_AD6C, 0xF2A8_5059, 0xE06D_30CE,
-    0x485E_E834, 0x1F46_FAEE, 0x1B2A_E76C, // tops / shirts / jackets / dresses / jumpsuits / rompers / coats / vests / sweaters
-    0x1D4C_528A, 0x9173_11A8, 0xA0E3_AB7F, // pants / shorts / skirts
-    0xD49A_5421, 0xB8F8_D0AE, 0x9925_C067, 0x2A22_B906, 0xA6D1_34C6, 0xEABE_0032, // shades / bandanas / hats / scarves / belts / gloves
-];
-
-/// Innerwear bra/lingerie/swimsuit/pastie slots kept intact under `StripLevel::StageLingerie`.
-const BRA_LINGERIE_SLOTS: &[u32] = &[
-    0xA997_270C, 0x3459_6CE1, 0xB26E_035D, 0x1FA3_2872, 0xB448_9362,
-];
-
-/// Innerwear panties/basebottoms slots kept intact under `StripLevel::StageLingerie`.
-const UNDIES_SLOTS: &[u32] = &[0x768B_C00A, 0x4E34_7DC1];
-
 /// Pants/shorts/skirts + underwear only (used for keeping tops on while exposing lower anatomy).
 const BOTTOMS_ONLY_SLOTS: &[u32] = &[
     0x1D4C_528A, 0x9173_11A8, 0xA0E3_AB7F, // pants / shorts / skirts
@@ -705,12 +687,46 @@ fn is_non_protag_genitals_item(item: u32) -> bool {
     )
 }
 
-/// Mandy's exact bikini pieces (`wardrobe.rs` / `packs.rpf@387e010`, variant `BASE_VARIANT`):
-/// Bikini Top (`0x662d_9bf7`, `SLOT_BRAS`) + Bikini Bottom (`0x191c_995c`, `SLOT_UNDIES`).
+/// Verified cross-character stage lingerie pieces (`wardrobe.rs`, variant `BASE_VARIANT`):
+/// - **Mandy** (`packs.rpf@387e010`): Bikini Top (`0x662D_9BF7`), Bikini Bottom (`0x191C_995C`),
+///   Heels (`0x9690_A6D0`), Necklace (`0xBCB9_EEF9`).
+/// - **Lucia / Vicki** (`packs.rpf@3c74010`, Vicki's G-String Bikini + Thigh-High Stage Boots):
+///   Bikini Top (`0x4A3A_9B7B`), G-String (`0xD4EB_5470`), Stage Boots (`0xFB74_931B`),
+///   Necklace (`0x5981_B546`), Bracelet (`0x0358_22C8`).
 const SLOT_BRAS: u32 = 0xA997_270C;
 const SLOT_UNDIES: u32 = 0x768B_C00A;
+const SLOT_SHOES: u32 = 0xD7C6_BADD;
+const SLOT_BOOTS: u32 = 0x777E_C6EF;
+const SLOT_NECKLACES: u32 = 0x284F_1925;
+const SLOT_BRACELETS: u32 = 0xE42F_A6F7;
 const ITEM_MANDY_BIKINI_TOP: u32 = 0x662D_9BF7;
 const ITEM_MANDY_BIKINI_BOTTOM: u32 = 0x191C_995C;
+const ITEM_MANDY_HEELS: u32 = 0x9690_A6D0;
+const ITEM_MANDY_NECKLACE: u32 = 0xBCB9_EEF9;
+const ITEM_STAGE_BIKINI_TOP: u32 = 0x4A3A_9B7B;
+const ITEM_STAGE_GSTRING: u32 = 0xD4EB_5470;
+const ITEM_STAGE_BOOTS: u32 = 0xFB74_931B;
+const ITEM_STAGE_NECKLACE: u32 = 0x5981_B546;
+const ITEM_STAGE_BRACELET: u32 = 0x0358_22C8;
+
+#[inline]
+fn is_stage_lingerie_item(item: u32, is_mandy: bool) -> bool {
+    if is_mandy {
+        matches!(
+            item,
+            ITEM_MANDY_BIKINI_TOP | ITEM_MANDY_BIKINI_BOTTOM | ITEM_MANDY_HEELS | ITEM_MANDY_NECKLACE
+        )
+    } else {
+        matches!(
+            item,
+            ITEM_STAGE_BIKINI_TOP
+                | ITEM_STAGE_GSTRING
+                | ITEM_STAGE_BOOTS
+                | ITEM_STAGE_NECKLACE
+                | ITEM_STAGE_BRACELET
+        )
+    }
+}
 
 #[derive(Clone, Copy, Debug)]
 enum ModalCmd {
@@ -824,19 +840,14 @@ fn piece_should_strip_for(p: Piece, level: StripLevel, is_mandy: bool) -> bool {
     match level {
         StripLevel::None => false,
         StripLevel::StageLingerie => {
-            if is_mandy {
-                if p.item == ITEM_MANDY_BIKINI_TOP || p.item == ITEM_MANDY_BIKINI_BOTTOM {
-                    false
-                } else {
-                    // Strip Mandy's street clothes/outerwear + old bra/undies (replaced by her bikini),
-                    // keeping her heels/shoes intact for stage dancing.
-                    TOP_SLOTS.contains(&p.slot)
-                        || BOTTOMS_ONLY_SLOTS.contains(&p.slot)
-                        || OUTERWEAR_SLOTS.contains(&p.slot)
-                }
+            if is_stage_lingerie_item(p.item, is_mandy) {
+                false
             } else {
-                // Lucia / Vicki: strip street outerwear down to her native bra/pasties + panties + heels!
-                OUTERWEAR_SLOTS.contains(&p.slot)
+                // Strip all conflicting street clothes (tops, default bra, pants, shoes/sneakers,
+                // socks, watches, accessories) cleanly so the native Stage Lingerie outfit
+                // (Vicki's G-String Bikini + Thigh-High Boots for Lucia/Vicki, or Mandy's Bikini +
+                // Heels for Mandy) replaces default clothes cleanly without overlaps.
+                TOP_SLOTS.contains(&p.slot) || FULL_EXTRA_SLOTS.contains(&p.slot)
             }
         }
         StripLevel::BottomsOnly => BOTTOMS_ONLY_SLOTS.contains(&p.slot),
@@ -912,15 +923,17 @@ fn required_female_pieces(profile: FemaleNudeProfile, cur_worn: &[Piece], level:
             if profile.is_mandy {
                 need.push(Piece { item: ITEM_MANDY_BIKINI_TOP, variant: BASE_VARIANT, slot: SLOT_BRAS });
                 need.push(Piece { item: ITEM_MANDY_BIKINI_BOTTOM, variant: BASE_VARIANT, slot: SLOT_UNDIES });
+                need.push(Piece { item: ITEM_MANDY_HEELS, variant: BASE_VARIANT, slot: SLOT_SHOES });
+                need.push(Piece { item: ITEM_MANDY_NECKLACE, variant: BASE_VARIANT, slot: SLOT_NECKLACES });
             } else {
-                // If Lucia/Vicki was wearing a one-piece/dress with no bra or no panties underneath,
-                // ensure native chest/lower anatomy is present so no void mesh ever appears.
-                if !cur_worn.iter().any(|w| BRA_LINGERIE_SLOTS.contains(&w.slot)) {
-                    add_chest(&mut need);
-                }
-                if !cur_worn.iter().any(|w| UNDIES_SLOTS.contains(&w.slot)) {
-                    add_genitals(&mut need);
-                }
+                // Equip Vicki's verified `fr1` G-String Bikini + Thigh-High Stage Boots + Jewelry
+                // (`packs.rpf@3c74010`, proven in `wardrobe.rs:346-356`) so Lucia puts on real
+                // native stripper clothes even when clocking in from default street clothes!
+                need.push(Piece { item: ITEM_STAGE_BIKINI_TOP, variant: BASE_VARIANT, slot: SLOT_BRAS });
+                need.push(Piece { item: ITEM_STAGE_GSTRING, variant: BASE_VARIANT, slot: SLOT_UNDIES });
+                need.push(Piece { item: ITEM_STAGE_BOOTS, variant: BASE_VARIANT, slot: SLOT_BOOTS });
+                need.push(Piece { item: ITEM_STAGE_NECKLACE, variant: BASE_VARIANT, slot: SLOT_NECKLACES });
+                need.push(Piece { item: ITEM_STAGE_BRACELET, variant: BASE_VARIANT, slot: SLOT_BRACELETS });
             }
         }
         StripLevel::Bikini => {
@@ -967,7 +980,14 @@ pub fn request_strip(ped: usize, level: StripLevel, is_female: bool) {
     if level == StripLevel::None || !is_ped_live(ped) {
         return;
     }
-    add_outfit_locked_ped(ped);
+    let is_local_stage_shift =
+        level == StripLevel::StageLingerie && crate::rva::local_player_ped() == Some(ped);
+    if is_local_stage_shift {
+        // Never block the player's own Wardrobe or Undress Wheel `APPLY_OUTFIT` during a free-roam shift.
+        clear_outfit_locked_ped(ped);
+    } else {
+        add_outfit_locked_ped(ped);
+    }
     let profile = if is_female {
         resolve_female_profile(ped)
     } else {
@@ -978,9 +998,14 @@ pub fn request_strip(ped: usize, level: StripLevel, is_female: bool) {
     } else {
         MaleNudeProfile::jason_native()
     };
+    let want_stage_pack = is_female && level == StripLevel::StageLingerie;
+    if want_stage_pack {
+        PRELOAD_STAGE_PACK.store(true, Ordering::Release);
+    }
     if is_female {
         let cur_model = ped_model_number(ped).unwrap_or(u32::MAX);
-        let sig = ((cur_model as u64) << 32) | (profile.genitals as u64);
+        let stage_bit = if want_stage_pack { 1u64 << 63 } else { 0 };
+        let sig = stage_bit | (((cur_model as u64) & 0x7FFF_FFFF) << 32) | (profile.genitals as u64);
         if cur_model == u32::MAX || LAST_PRELOADED_FEMALE_SIG.load(Ordering::Relaxed) != sig {
             PRELOAD_PED.store(ped, Ordering::Release);
         }
@@ -994,17 +1019,30 @@ pub fn request_strip(ped: usize, level: StripLevel, is_female: bool) {
     }
 
     let pieces = worn_pieces(ped);
-    let to_remove: Vec<Piece> = pieces
+    let mut to_remove: Vec<Piece> = pieces
         .iter()
         .copied()
         .filter(|&p| piece_should_strip_for(p, level, is_female && profile.is_mandy))
         .collect();
 
     let mut to_add = Vec::new();
+    let mut waiting_stage_defs = false;
     if is_female {
-        for np in required_female_pieces(profile, &pieces, level) {
-            if !pieces.iter().any(|w| w.item == np.item) && item_def_exists(np.item) {
-                to_add.push(np);
+        let req = required_female_pieces(profile, &pieces, level);
+        if level == StripLevel::StageLingerie && !req.is_empty() {
+            let core_ready = req.iter().take(2).all(|np| item_def_exists(np.item));
+            if !core_ready {
+                // Wait for `packs.rpf@3c74010` / `@387e010` to finish streaming so we swap
+                // default street clothes -> stage lingerie atomically in ONE request (zero naked flicker).
+                waiting_stage_defs = true;
+                to_remove.clear();
+            }
+        }
+        if !waiting_stage_defs {
+            for np in req {
+                if !pieces.iter().any(|w| w.item == np.item) && item_def_exists(np.item) {
+                    to_add.push(np);
+                }
             }
         }
     } else {
@@ -1043,8 +1081,8 @@ pub fn request_strip(ped: usize, level: StripLevel, is_female: bool) {
             &mut st.saved.last_mut().unwrap().1
         };
         for p in to_remove {
-            // Never record mod-injected pieces (e.g. Mandy's Bikini when later cycling to Nude) into `saved`.
-            if !added_snapshot.contains(&p) && !entry.contains(&p) {
+            // Never record mod-injected pieces (e.g. Stage Lingerie when later cycling to Nude) into `saved`.
+            if !added_snapshot.iter().any(|a| a.item == p.item) && !entry.iter().any(|s| s.item == p.item) {
                 entry.push(p);
             }
             steps.push((p.item, p.variant, false));
@@ -1059,7 +1097,7 @@ pub fn request_strip(ped: usize, level: StripLevel, is_female: bool) {
             &mut st.added_nude.last_mut().unwrap().1
         };
         for p in to_add {
-            if !entry.contains(&p) {
+            if !entry.iter().any(|a| a.item == p.item) {
                 entry.push(p);
             }
             let var = if p.variant == 0 { BASE_VARIANT } else { p.variant };
@@ -1069,9 +1107,25 @@ pub fn request_strip(ped: usize, level: StripLevel, is_female: bool) {
 
     if !steps.is_empty() {
         st.atomic_batches.push_back(AtomicClothBatch { ped, steps, retries: 0, label: "strip" });
+    } else if waiting_stage_defs {
+        tracing::info!(
+            "intimacy: StageLingerie waiting for stripper pack stream (ped={ped:#x}, is_mandy={})",
+            profile.is_mandy
+        );
     }
 
     HAS_WORK.store(true, Ordering::Release);
+}
+
+/// Preloads the native stripper lingerie pack (`packs.rpf@3c74010` / `@387e010`) onto `ped` on the
+/// streaming-safe main-thread tick (`0x140C4CE10`) as soon as Lucia walks into a strip club, so
+/// clicking `Clock In (Stage Lingerie)` swaps default clothes -> stripper outfit on frame 0!
+pub fn request_preload_stage_lingerie(ped: usize) {
+    if ped == 0 || !is_ped_live(ped) {
+        return;
+    }
+    PRELOAD_STAGE_PACK.store(true, Ordering::Release);
+    PRELOAD_PED.store(ped, Ordering::Release);
 }
 
 /// Queues preloading a specific 12-byte look descriptor on the streaming-safe main-thread tick (`0x140C4CE10`).
@@ -1679,16 +1733,36 @@ fn enforce_keep_stripped(now_ms: u64) {
             continue;
         }
         let cur = worn_pieces(t.ped);
-        let re_strip: Vec<Piece> = cur
+        let mut re_strip: Vec<Piece> = cur
             .iter()
             .copied()
             .filter(|&p| piece_should_strip_for(p, t.level, t.is_female && t.profile.is_mandy))
             .collect();
         let mut re_add = Vec::new();
-        if t.is_female && t.nude_retries < 4 {
-            for np in required_female_pieces(t.profile, &cur, t.level) {
-                if !cur.iter().any(|w| w.item == np.item) && item_def_exists(np.item) {
-                    re_add.push(np);
+        let mut stage_complete = false;
+        let max_fem_retries = if t.level == StripLevel::StageLingerie { 8 } else { 4 };
+        if t.is_female && t.nude_retries < max_fem_retries {
+            let req = required_female_pieces(t.profile, &cur, t.level);
+            if t.level == StripLevel::StageLingerie && !req.is_empty() {
+                let core_ready = req.iter().take(2).all(|np| item_def_exists(np.item));
+                if !core_ready {
+                    // Still waiting for Vicki/Mandy pack stream to populate C++ item store.
+                    re_strip.clear();
+                } else {
+                    for np in &req {
+                        if !cur.iter().any(|w| w.item == np.item) && item_def_exists(np.item) {
+                            re_add.push(*np);
+                        }
+                    }
+                    if re_add.is_empty() && re_strip.is_empty() {
+                        stage_complete = true;
+                    }
+                }
+            } else {
+                for np in req {
+                    if !cur.iter().any(|w| w.item == np.item) && item_def_exists(np.item) {
+                        re_add.push(np);
+                    }
                 }
             }
         } else if !t.is_female && !t.male_profile.is_jason && t.nude_retries < 6 {
@@ -1698,12 +1772,40 @@ fn enforce_keep_stripped(now_ms: u64) {
                 }
             }
         }
+        if stage_complete {
+            // Once Stage Lingerie is confirmed worn, release active keep-stripped polling on the
+            // player so Wardrobe / Undress Wheel stays 100% usable while `saved` + `added_nude`
+            // remain intact for clean Clock-Out outfit restoration.
+            if let Ok(mut st) = STATE.lock() {
+                st.targets.retain(|x| !(x.ped == t.ped && x.level == StripLevel::StageLingerie));
+            }
+            continue;
+        }
         if !re_strip.is_empty() || !re_add.is_empty() {
             if let Ok(mut st) = STATE.lock() {
                 let st = &mut *st;
                 let mut steps: Vec<(u32, u32, bool)> = Vec::new();
-                for p in re_strip {
-                    steps.push((p.item, p.variant, false));
+                if !re_strip.is_empty() {
+                    let added_snapshot: Vec<Piece> = st
+                        .added_nude
+                        .iter()
+                        .find(|(p, _)| *p == t.ped)
+                        .map(|(_, l)| l.clone())
+                        .unwrap_or_default();
+                    let saved_entry = if let Some((_, list)) = st.saved.iter_mut().find(|(p, _)| *p == t.ped) {
+                        list
+                    } else {
+                        st.saved.push((t.ped, Vec::new()));
+                        &mut st.saved.last_mut().unwrap().1
+                    };
+                    for p in re_strip {
+                        if !added_snapshot.iter().any(|a| a.item == p.item)
+                            && !saved_entry.iter().any(|s| s.item == p.item)
+                        {
+                            saved_entry.push(p);
+                        }
+                        steps.push((p.item, p.variant, false));
+                    }
                 }
                 if !re_add.is_empty() {
                     if let Some(at) = st.targets.iter_mut().find(|x| x.ped == t.ped) {
@@ -1716,7 +1818,7 @@ fn enforce_keep_stripped(now_ms: u64) {
                         &mut st.added_nude.last_mut().unwrap().1
                     };
                     for p in re_add {
-                        if !added_entry.contains(&p) {
+                        if !added_entry.iter().any(|a| a.item == p.item) {
                             added_entry.push(p);
                         }
                         let var = if p.variant == 0 { BASE_VARIANT } else { p.variant };
@@ -2177,17 +2279,19 @@ pub extern "win64" fn hook_every_frame_stream() {
             }
             if preload_ped != 0 {
                 let ped = PRELOAD_PED.swap(0, Ordering::AcqRel);
+                let want_stage = PRELOAD_STAGE_PACK.swap(false, Ordering::AcqRel);
                 if ped != 0 && is_ped_live(ped) {
                     let prof = resolve_female_profile(ped);
                     let model_num = ped_model_number(ped).unwrap_or(u32::MAX);
-                    let sig = ((model_num as u64) << 32) | (prof.genitals as u64);
+                    let stage_bit = if want_stage { 1u64 << 63 } else { 0 };
+                    let sig = stage_bit | (((model_num as u64) & 0x7FFF_FFFF) << 32) | (prof.genitals as u64);
                     let prev_sig = if model_num != u32::MAX {
                         LAST_PRELOADED_FEMALE_SIG.swap(sig, Ordering::AcqRel)
                     } else {
                         u64::MAX
                     };
                     if model_num == u32::MAX || prev_sig != sig {
-                        preload_mandy_nude_files(ped, prof.is_mandy, prof.genitals);
+                        preload_mandy_nude_files(ped, prof.is_mandy, prof.genitals, want_stage);
                     }
                 }
             }
@@ -2641,5 +2745,48 @@ mod tests {
         });
         assert!(inner);
         assert!(!ALLOW_OUTFIT_APPLY.with(|c| c.get()));
+    }
+
+    #[test]
+    fn stage_lingerie_replaces_default_lucia_and_mandy_street_clothes_with_full_stripper_outfit() {
+        // Exact 5 pieces worn by default-spawned Lucia in live visf.log (jacket, pants, default bra, sneakers, socks)
+        let default_lucia = [
+            Piece { item: 0x7BFE_B245, variant: BASE_VARIANT, slot: 0xB82D_0DBA }, // jacket
+            Piece { item: 0xD88C_531C, variant: 0x0CA9_532A, slot: 0x1D4C_528A }, // pants
+            Piece { item: 0x28D0_0594, variant: BASE_VARIANT, slot: SLOT_BRAS },   // default bra
+            Piece { item: 0x3009_898D, variant: 0x1E2F_0834, slot: SLOT_SHOES },  // sneakers
+            Piece { item: 0x1251_0F45, variant: BASE_VARIANT, slot: 0x7B42_0F92 }, // socks
+        ];
+        // Every street piece (including default bra, sneakers, socks) is stripped cleanly for StageLingerie
+        for &p in &default_lucia {
+            assert!(
+                piece_should_strip_for(p, StripLevel::StageLingerie, false),
+                "default street piece {:#x} (slot {:#x}) must be stripped for StageLingerie",
+                p.item,
+                p.slot
+            );
+        }
+        // Lucia gets Vicki's full 5-piece G-String Bikini + Thigh-High Stage Boots + Jewelry
+        let req_lucia = required_female_pieces(FemaleNudeProfile::lucia_default(), &default_lucia, StripLevel::StageLingerie);
+        assert_eq!(req_lucia.len(), 5);
+        assert!(req_lucia.iter().any(|p| p.item == ITEM_STAGE_BIKINI_TOP && p.slot == SLOT_BRAS));
+        assert!(req_lucia.iter().any(|p| p.item == ITEM_STAGE_GSTRING && p.slot == SLOT_UNDIES));
+        assert!(req_lucia.iter().any(|p| p.item == ITEM_STAGE_BOOTS && p.slot == SLOT_BOOTS));
+        // Equipped StageLingerie pieces are NOT re-stripped by StageLingerie, and ARE stripped by Full (for VIP scenes)
+        for &p in &req_lucia {
+            assert!(!piece_should_strip_for(p, StripLevel::StageLingerie, false));
+            assert!(piece_should_strip_for(p, StripLevel::Full, false));
+        }
+
+        // Mandy gets Mandy's 4-piece Bikini + Heels + Necklace
+        let req_mandy = required_female_pieces(FemaleNudeProfile::mandy(), &default_lucia, StripLevel::StageLingerie);
+        assert_eq!(req_mandy.len(), 4);
+        assert!(req_mandy.iter().any(|p| p.item == ITEM_MANDY_BIKINI_TOP && p.slot == SLOT_BRAS));
+        assert!(req_mandy.iter().any(|p| p.item == ITEM_MANDY_BIKINI_BOTTOM && p.slot == SLOT_UNDIES));
+        assert!(req_mandy.iter().any(|p| p.item == ITEM_MANDY_HEELS && p.slot == SLOT_SHOES));
+        for &p in &req_mandy {
+            assert!(!piece_should_strip_for(p, StripLevel::StageLingerie, true));
+            assert!(piece_should_strip_for(p, StripLevel::Full, true));
+        }
     }
 }

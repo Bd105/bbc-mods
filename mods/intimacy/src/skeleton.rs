@@ -56,6 +56,16 @@ static ORAL_LOCK_LOG_BUDGET: AtomicU64 = AtomicU64::new(0);
 static ORAL_VAGINA_TARGET_W: [AtomicU32; 3] = [AtomicU32::new(0), AtomicU32::new(0), AtomicU32::new(0)];
 static ORAL_VAGINA_TARGET_VALID: AtomicBool = AtomicBool::new(false);
 static MALE_ORAL_TRACK_LOG_BUDGET: AtomicU64 = AtomicU64::new(0);
+static ACTOR_TORSO_A_W: [[AtomicU32; 3]; 2] = [
+    [AtomicU32::new(0), AtomicU32::new(0), AtomicU32::new(0)],
+    [AtomicU32::new(0), AtomicU32::new(0), AtomicU32::new(0)],
+];
+static ACTOR_TORSO_B_W: [[AtomicU32; 3]; 2] = [
+    [AtomicU32::new(0), AtomicU32::new(0), AtomicU32::new(0)],
+    [AtomicU32::new(0), AtomicU32::new(0), AtomicU32::new(0)],
+];
+static ACTOR_TORSO_VALID: [AtomicBool; 2] = [AtomicBool::new(false), AtomicBool::new(false)];
+static ARM_CLEARANCE_LOG_BUDGET: AtomicU64 = AtomicU64::new(0);
 static POSE_HITS: [AtomicU64; 2] = [AtomicU64::new(0), AtomicU64::new(0)];
 static UPDATE_HITS: [AtomicU64; 2] = [AtomicU64::new(0), AtomicU64::new(0)];
 static UNREMAPPED_PARENTS: [AtomicU64; 2] = [AtomicU64::new(0), AtomicU64::new(0)];
@@ -537,6 +547,16 @@ struct LimbHelperRig {
     reset_helpers: Vec<BreastBoneDef>,
 }
 
+/// Resolved `part0` torso capsule (`SKEL_Pelvis`, `SKEL_Spine3`) and L/R arm chains
+/// (`SKEL_{L,R}_UpperArm`, `SKEL_{L,R}_Forearm`, `SKEL_{L,R}_Hand`) used by the runtime
+/// arm-around-torso clearance solver so forearms never stab through the partner's ribcage/chest.
+#[derive(Clone, Copy)]
+struct ArmClearanceRig {
+    pelvis_idx: i32,
+    spine3_idx: i32,
+    arms: [[i32; 3]; 2], // [L, R] -> [UpperArm, Forearm, Hand]
+}
+
 struct ActorPoseSlot {
     ped: usize,
     skel: usize,
@@ -554,6 +574,7 @@ struct ActorPoseSlot {
     /// Resolved `part0` spine/neck chain (`SKEL_Spine0..3`, `SKEL_Neck0`) used for live per-car
     /// cabin headroom adaptation so heads never clip through low coupe/sedan roofs or windshields.
     spine_chain: [i32; 5],
+    arm_rig: ArmClearanceRig,
     nudge_xyz: Vec3,
     nudge_yaw: f32,
 }
@@ -1564,6 +1585,7 @@ pub fn set_stage(
         let limb_helpers = resolve_limb_helpers(skels[i]);
         let oral_rig = resolve_oral_mouth_rig(skels[i]);
         let spine_chain = resolve_spine_chain(skels[i]);
+        let arm_rig = resolve_arm_clearance_rig(skels[i]);
         st.actors[i] = Some(ActorPoseSlot {
             ped: peds[i],
             skel: skels[i],
@@ -1579,6 +1601,7 @@ pub fn set_stage(
             limb_helpers,
             oral_rig,
             spine_chain,
+            arm_rig,
             nudge_xyz,
             nudge_yaw,
         });
@@ -1595,10 +1618,13 @@ pub fn set_stage(
         0.35
     };
     BLEND_ACTIVE.store(crossfade, Ordering::Release);
+    ARM_CLEARANCE_LOG_BUDGET.store(4, Ordering::Relaxed);
     SMH_LOG_BUDGET[0].store(2, Ordering::Relaxed);
     SMH_LOG_BUDGET[1].store(2, Ordering::Relaxed);
 
     if !crossfade {
+        ACTOR_TORSO_VALID[0].store(false, Ordering::Release);
+        ACTOR_TORSO_VALID[1].store(false, Ordering::Release);
         clear_groom_tables();
         POSE_HITS[0].store(0, Ordering::Relaxed);
         POSE_HITS[1].store(0, Ordering::Relaxed);
@@ -1805,6 +1831,8 @@ pub fn clear() {
     ORAL_MOUTH_OPEN_BITS.store(0, Ordering::Release);
     ORAL_MOUTH_TARGET_VALID.store(false, Ordering::Release);
     ORAL_VAGINA_TARGET_VALID.store(false, Ordering::Release);
+    ACTOR_TORSO_VALID[0].store(false, Ordering::Release);
+    ACTOR_TORSO_VALID[1].store(false, Ordering::Release);
     if let Ok(mut st) = DRIVER.lock() {
         st.actors = [None, None];
         st.prev_stage_lift_z = 0.0;
@@ -2232,6 +2260,8 @@ unsafe fn rebuild_skeleton_with_physics(skel: usize, idx: usize) {
         if matches!(st.car_constraint, Some(CarSceneConstraint::Cabin(_))) {
             unsafe { apply_cabin_headroom_tuck(skel, idx, &mut st, split) };
         }
+        unsafe { publish_actor_torso_capsule(skel, idx, &st) };
+        unsafe { apply_arm_torso_clearance(skel, idx, &st, split) };
         if idx == 1 {
             if st.oral_role.female_gives_oral() {
                 unsafe { publish_oral_mouth_target(skel, &st) };
@@ -3474,6 +3504,343 @@ unsafe fn apply_male_oral_head_track(skel: usize, st: &DriverState, part0_split:
     }
 }
 
+/// Resolves `part0` torso endpoints (`SKEL_Pelvis`, `SKEL_Spine3`) and L/R arm chains
+/// (`SKEL_{L,R}_UpperArm`, `SKEL_{L,R}_Forearm`, `SKEL_{L,R}_Hand`) for runtime arm clearance.
+fn resolve_arm_clearance_rig(skel: usize) -> ArmClearanceRig {
+    let idx = |name: &str| bone_index_from_tag(skel, joaat32(name)).unwrap_or(-1);
+    ArmClearanceRig {
+        pelvis_idx: idx("SKEL_Pelvis"),
+        spine3_idx: idx("SKEL_Spine3"),
+        arms: [
+            [idx("SKEL_L_UpperArm"), idx("SKEL_L_Forearm"), idx("SKEL_L_Hand")],
+            [idx("SKEL_R_UpperArm"), idx("SKEL_R_Forearm"), idx("SKEL_R_Hand")],
+        ],
+    }
+}
+
+/// Partner torso cylinder radius (meters) around the `SKEL_Pelvis..SKEL_Spine3` axis used by the
+/// runtime arm-around-torso clearance solver (covers ribcage, bust, and clothing/dresses).
+const ARM_TORSO_CLEARANCE_RADIUS_M: f32 = 0.148;
+
+/// Computes the closest distance and contact points `(min_dist, p_seg, p_spine)` between an arm
+/// segment `(p0 -> p1)` and the partner's torso spine segment `(torso_a -> torso_b)`, restricted
+/// to `u in [0.15, 1.05]` along `torso_a -> torso_b` (waist through upper chest, preserving lower
+/// pelvic/hip/thigh contact).
+#[inline]
+fn closest_arm_to_torso_axis(p0: Vec3, p1: Vec3, torso_a: Vec3, torso_b: Vec3) -> (f32, Vec3, Vec3) {
+    let ab = torso_b.sub(torso_a);
+    let ab_len_sq = ab.len_sq().max(1e-6);
+    let mut best_d_sq = f32::MAX;
+    let mut best_arm = p0;
+    let mut best_spine = torso_a;
+    for step in 0..=8 {
+        let t = (step as f32) * 0.125;
+        let pa = p0.lerp(p1, t);
+        let u = (pa.sub(torso_a).dot(ab) / ab_len_sq).clamp(0.15, 1.05);
+        let ps = torso_a.add(ab.scale(u));
+        let d_sq = pa.sub(ps).len_sq();
+        if d_sq < best_d_sq {
+            best_d_sq = d_sq;
+            best_arm = pa;
+            best_spine = ps;
+        }
+    }
+    (best_d_sq.sqrt(), best_arm, best_spine)
+}
+
+/// Pure analytical arm-around-torso clearance solver in the acting ped's object space.
+/// Returns `Some((dq_upper_arm, dq_forearm))` ONLY when the forearm or lower upper-arm penetrates
+/// the partner's torso cylinder `(torso_a -> torso_b, radius = torso_radius)`. Smoothly abducts
+/// the elbow outward around the natural shoulder-side of the ribcage and optionally adjusts the
+/// forearm so arms/hands wrap around the outside of the body instead of stabbing through it.
+pub(crate) fn solve_arm_torso_clearance_obj(
+    ua: Vec3,
+    fa: Vec3,
+    hd: Vec3,
+    torso_a: Vec3,
+    torso_b: Vec3,
+    torso_radius: f32,
+) -> Option<(Quat, Quat)> {
+    let ab = torso_b.sub(torso_a);
+    let ua_vec = fa.sub(ua);
+    let fa_vec = hd.sub(fa);
+    if ab.len_sq() < 0.02 || ua_vec.len_sq() < 0.01 || fa_vec.len_sq() < 0.01 {
+        return None;
+    }
+
+    let (d_fa, p_arm, p_spine) = closest_arm_to_torso_axis(fa, hd, torso_a, torso_b);
+    let (d_ua, _, _) = closest_arm_to_torso_axis(ua.lerp(fa, 0.5), fa, torso_a, torso_b);
+    let d_min = d_fa.min(d_ua);
+    if d_min >= torso_radius {
+        return None;
+    }
+
+    let spine_axis = ab.normalize();
+    let proj_perp = |v: Vec3| -> Vec3 { v.sub(spine_axis.scale(v.dot(spine_axis))) };
+    let el_perp = proj_perp(fa.sub(p_spine));
+    let sh_perp = proj_perp(ua.sub(p_spine));
+    let arm_perp = proj_perp(p_arm.sub(p_spine));
+    let ua_dir = ua_vec.normalize();
+
+    // Compute a sideways ribcage-wrap tangent perpendicular to both `spine_axis` and the
+    // shoulder-to-spine vector so an arm aiming straight at the torso center sweeps cleanly
+    // around the side of the ribcage instead of trying to retract along its own bone length.
+    let mut out_dir = el_perp.add(sh_perp.scale(0.35));
+    if out_dir.len_sq() < 1e-4 {
+        out_dir = arm_perp;
+    }
+    if sh_perp.len_sq() > 1e-4 {
+        let mut tang = spine_axis.cross(sh_perp).normalize();
+        // Pick the side of the ribcage the elbow (or shoulder/hand) already favors.
+        let side_ref = el_perp.add(arm_perp.scale(0.5));
+        let side_dot = side_ref.dot(tang);
+        if side_dot < -1e-4 {
+            tang = tang.scale(-1.0);
+        }
+        // When `out_dir` is mostly parallel to `ua_dir` (head-on poke toward spine center),
+        // blend in the perpendicular ribcage tangent so rotation actually abducts the arm sideways.
+        let align = if out_dir.len_sq() > 1e-4 {
+            out_dir.normalize().dot(ua_dir).abs()
+        } else {
+            1.0
+        };
+        if align > 0.45 {
+            let w = ((align - 0.45) / 0.55).clamp(0.0, 1.0);
+            let base = if out_dir.len_sq() > 1e-4 { out_dir.normalize() } else { tang };
+            out_dir = base.scale(1.0 - w * 0.85).add(tang.scale(w * 0.85));
+        }
+    }
+    if out_dir.len_sq() < 1e-4 {
+        return None;
+    }
+    out_dir = out_dir.normalize();
+
+    let pen = torso_radius - d_min;
+    // Project push direction perpendicular to `ua_dir` so shoulder rotation achieves the full
+    // desired outward clearance without wasting magnitude along the bone axis.
+    let t_ua = out_dir.sub(ua_dir.scale(out_dir.dot(ua_dir)));
+    let t_ua_len = t_ua.len_sq().sqrt();
+    let dq_ua = if t_ua_len > 0.15 {
+        let push_dir = t_ua.scale(1.0 / t_ua_len);
+        let eff_push = (pen * 1.35) / t_ua_len.max(0.45);
+        let fa_target = fa.add(push_dir.scale(eff_push));
+        quat_from_to_clamped(ua_dir, fa_target.sub(ua).normalize(), 45.0f32.to_radians())
+    } else {
+        Quat::IDENTITY
+    };
+
+    let fa1 = ua.add(dq_ua.rotate_vec(ua_vec));
+    let hd1 = ua.add(dq_ua.rotate_vec(hd.sub(ua)));
+    let (d1, _, _) = closest_arm_to_torso_axis(fa1, hd1, torso_a, torso_b);
+    let dq_fa = if d1 < torso_radius {
+        let pen1 = torso_radius - d1;
+        let fa_dir1 = hd1.sub(fa1).normalize();
+        let t_fa = out_dir.sub(fa_dir1.scale(out_dir.dot(fa_dir1)));
+        let t_fa_len = t_fa.len_sq().sqrt();
+        if t_fa_len > 0.15 {
+            let push_dir = t_fa.scale(1.0 / t_fa_len);
+            let eff_push = (pen1 * 1.30) / t_fa_len.max(0.45);
+            let hd_target = hd1.add(push_dir.scale(eff_push));
+            quat_from_to_clamped(fa_dir1, hd_target.sub(fa1).normalize(), 36.0f32.to_radians())
+        } else {
+            Quat::IDENTITY
+        }
+    } else {
+        Quat::IDENTITY
+    };
+
+    Some((dq_ua, dq_fa))
+}
+
+/// Publishes actor `idx`'s live world-space torso spine endpoints (`SKEL_Pelvis`, `SKEL_Spine3`)
+/// for the partner's arm-around-torso clearance solver.
+unsafe fn publish_actor_torso_capsule(skel: usize, idx: usize, st: &DriverState) {
+    if idx >= 2 {
+        return;
+    }
+    let Some(actor) = st.actors[idx].as_ref() else { return };
+    if actor.skel != skel || actor.arm_rig.pelvis_idx < 0 || actor.arm_rig.spine3_idx < 0 {
+        return;
+    }
+    let (Some(pose_buf), Some(total_bones), Some(active_slots)) = (
+        unsafe { rd::<usize>(skel) },
+        unsafe { rd::<i32>(skel + 0x1D4) },
+        unsafe { rd::<i32>(skel + 0x1D8) },
+    ) else {
+        return;
+    };
+    if !is_valid_ptr(pose_buf) || total_bones <= 0 || active_slots <= 0 {
+        return;
+    }
+    let n = active_slots as usize;
+    let obj_base = pose_buf + n * 0x30 + 0x30;
+    let remap_base = pose_buf + n * 0x60 + 0x30;
+    let read_obj_pos = |bidx: i32| -> Option<Vec3> {
+        if bidx < 0 || bidx >= total_bones {
+            return None;
+        }
+        let s = unsafe { rd::<i16>(remap_base + (bidx as usize) * 2) }.unwrap_or(-1);
+        if s < 0 || (s as i32) >= active_slots {
+            return None;
+        }
+        let t = unsafe { rd::<[f32; 3]>(obj_base + (s as usize) * 0x30 + 0x10) }?;
+        let v = Vec3::new(t[0], t[1], t[2]);
+        (v.x.is_finite() && v.y.is_finite() && v.z.is_finite()).then_some(v)
+    };
+    let (Some(pel_o), Some(s3_o)) = (
+        read_obj_pos(actor.arm_rig.pelvis_idx),
+        read_obj_pos(actor.arm_rig.spine3_idx),
+    ) else {
+        return;
+    };
+    let sblend = smoothstep(st.blend);
+    let interp_off = actor.prev_root_offset.lerp(actor.clip.root_offset, sblend);
+    let interp_yaw = actor.prev_root_yaw + (actor.clip.root_yaw - actor.prev_root_yaw) * sblend;
+    let world_pos = st
+        .effective_anchor(sblend)
+        .add(interp_off.add(actor.nudge_xyz).rotate_z(st.anchor_yaw));
+    let world_yaw = st.anchor_yaw + interp_yaw + actor.nudge_yaw;
+
+    let a_w = world_pos.add(pel_o.rotate_z(world_yaw));
+    let b_w = world_pos.add(s3_o.rotate_z(world_yaw));
+    ACTOR_TORSO_A_W[idx][0].store(a_w.x.to_bits(), Ordering::Relaxed);
+    ACTOR_TORSO_A_W[idx][1].store(a_w.y.to_bits(), Ordering::Relaxed);
+    ACTOR_TORSO_A_W[idx][2].store(a_w.z.to_bits(), Ordering::Relaxed);
+    ACTOR_TORSO_B_W[idx][0].store(b_w.x.to_bits(), Ordering::Relaxed);
+    ACTOR_TORSO_B_W[idx][1].store(b_w.y.to_bits(), Ordering::Relaxed);
+    ACTOR_TORSO_B_W[idx][2].store(b_w.z.to_bits(), Ordering::Relaxed);
+    ACTOR_TORSO_VALID[idx].store(true, Ordering::Release);
+}
+
+/// Prevents either actor's arms/forearms from stabbing through the partner's ribcage/chest by
+/// smoothly abducting the shoulder & elbow around the outside of the partner's live torso capsule.
+unsafe fn apply_arm_torso_clearance(skel: usize, idx: usize, st: &DriverState, part0_split: i32) {
+    if idx >= 2 {
+        return;
+    }
+    let partner = 1 - idx;
+    if !ACTOR_TORSO_VALID[partner].load(Ordering::Acquire) {
+        return;
+    }
+    let Some(actor) = st.actors[idx].as_ref() else { return };
+    if actor.skel != skel {
+        return;
+    }
+    let (Some(pose_buf), Some(total_bones), Some(active_slots)) = (
+        unsafe { rd::<usize>(skel) },
+        unsafe { rd::<i32>(skel + 0x1D4) },
+        unsafe { rd::<i32>(skel + 0x1D8) },
+    ) else {
+        return;
+    };
+    if !is_valid_ptr(pose_buf) || total_bones <= 0 || active_slots <= 0 {
+        return;
+    }
+    let n = active_slots as usize;
+    let obj_base = pose_buf + n * 0x30 + 0x30;
+    let remap_base = pose_buf + n * 0x60 + 0x30;
+    let slot_of = |bidx: i32| -> Option<usize> {
+        if bidx < 0 || bidx >= total_bones {
+            return None;
+        }
+        let s = unsafe { rd::<i16>(remap_base + (bidx as usize) * 2) }.unwrap_or(-1);
+        if s >= 0 && (s as i32) < active_slots { Some(s as usize) } else { None }
+    };
+    let read_obj_pos = |slot: usize| -> Option<Vec3> {
+        let t = unsafe { rd::<[f32; 3]>(obj_base + slot * 0x30 + 0x10) }?;
+        Some(Vec3::new(t[0], t[1], t[2]))
+    };
+
+    let sblend = smoothstep(st.blend);
+    let interp_off = actor.prev_root_offset.lerp(actor.clip.root_offset, sblend);
+    let interp_yaw = actor.prev_root_yaw + (actor.clip.root_yaw - actor.prev_root_yaw) * sblend;
+    let world_pos = st
+        .effective_anchor(sblend)
+        .add(interp_off.add(actor.nudge_xyz).rotate_z(st.anchor_yaw));
+    let world_yaw = st.anchor_yaw + interp_yaw + actor.nudge_yaw;
+
+    let partner_a_w = Vec3::new(
+        f32::from_bits(ACTOR_TORSO_A_W[partner][0].load(Ordering::Relaxed)),
+        f32::from_bits(ACTOR_TORSO_A_W[partner][1].load(Ordering::Relaxed)),
+        f32::from_bits(ACTOR_TORSO_A_W[partner][2].load(Ordering::Relaxed)),
+    );
+    let partner_b_w = Vec3::new(
+        f32::from_bits(ACTOR_TORSO_B_W[partner][0].load(Ordering::Relaxed)),
+        f32::from_bits(ACTOR_TORSO_B_W[partner][1].load(Ordering::Relaxed)),
+        f32::from_bits(ACTOR_TORSO_B_W[partner][2].load(Ordering::Relaxed)),
+    );
+    let torso_a_obj = partner_a_w.sub(world_pos).rotate_z(-world_yaw);
+    let torso_b_obj = partner_b_w.sub(world_pos).rotate_z(-world_yaw);
+
+    let part0_count = unsafe { rd::<i32>(skel + 0x1D0) }.unwrap_or(0);
+    let sd0 = unsafe { rd::<usize>(skel + 0x18) }.unwrap_or(0);
+    let part0_parents = if is_valid_ptr(sd0) { unsafe { rd::<usize>(sd0 + 0x40) }.unwrap_or(0) } else { 0 };
+    let extra_parents = unsafe { rd::<usize>(skel + 0x198) }.unwrap_or(0);
+
+    let apply_bone_obj_delta = |bone_idx: i32, dq_obj: Quat| {
+        let Some(bslot) = slot_of(bone_idx) else { return };
+        let parent_idx = unsafe { get_bone_parent(bone_idx, part0_count, part0_parents, extra_parents) };
+        let Some(pslot) = slot_of(parent_idx) else { return };
+        let pp = obj_base + pslot * 0x30;
+        let pq_r = unsafe { rd::<[f32; 4]>(pp) }.unwrap_or([0.0, 0.0, 0.0, 1.0]);
+        let pq = Quat::new(pq_r[0], pq_r[1], pq_r[2], pq_r[3]).normalize();
+        let loc_ptr = pose_buf + bslot * 0x30;
+        let lq_r = unsafe { rd::<[f32; 4]>(loc_ptr) }.unwrap_or([0.0, 0.0, 0.0, 1.0]);
+        let lq_old = Quat::new(lq_r[0], lq_r[1], lq_r[2], lq_r[3]).normalize();
+        let dq_parent = pq.conj().mul(dq_obj).mul(pq).normalize();
+        let lq_new = dq_parent.mul(lq_old).normalize();
+        let oq_new = pq.mul(lq_new).normalize();
+        let bp = obj_base + bslot * 0x30;
+        unsafe {
+            std::ptr::write_unaligned(loc_ptr as *mut [f32; 4], [lq_new.x, lq_new.y, lq_new.z, lq_new.w]);
+            std::ptr::write_unaligned(bp as *mut [f32; 4], [oq_new.x, oq_new.y, oq_new.z, oq_new.w]);
+            if bone_idx + 1 < part0_split {
+                let _ = rebuild_object_matrices_range(skel, bone_idx + 1, part0_split);
+            }
+        }
+    };
+
+    for side in 0..2 {
+        let [ua_idx, fa_idx, hd_idx] = actor.arm_rig.arms[side];
+        let (Some(ua_s), Some(fa_s), Some(hd_s)) = (slot_of(ua_idx), slot_of(fa_idx), slot_of(hd_idx)) else {
+            continue;
+        };
+        let (Some(ua_p), Some(fa_p), Some(hd_p)) = (read_obj_pos(ua_s), read_obj_pos(fa_s), read_obj_pos(hd_s)) else {
+            continue;
+        };
+        let Some((dq_ua, dq_fa)) = solve_arm_torso_clearance_obj(
+            ua_p,
+            fa_p,
+            hd_p,
+            torso_a_obj,
+            torso_b_obj,
+            ARM_TORSO_CLEARANCE_RADIUS_M,
+        ) else {
+            continue;
+        };
+
+        let ua_deg = 2.0 * dq_ua.w.abs().min(1.0).acos().to_degrees();
+        let fa_deg = 2.0 * dq_fa.w.abs().min(1.0).acos().to_degrees();
+        if ua_deg > 0.25 {
+            apply_bone_obj_delta(ua_idx, dq_ua);
+        }
+        if fa_deg > 0.25 {
+            apply_bone_obj_delta(fa_idx, dq_fa);
+        }
+
+        if (ua_deg > 2.0 || fa_deg > 2.0)
+            && ARM_CLEARANCE_LOG_BUDGET
+                .try_update(Ordering::Relaxed, Ordering::Relaxed, |c| c.checked_sub(1))
+                .is_ok()
+        {
+            tracing::info!(
+                "intimacy[arm_clear] actor{idx} {} arm cleared partner torso (ua={ua_deg:.1}deg, fa={fa_deg:.1}deg)",
+                if side == 0 { "L" } else { "R" }
+            );
+        }
+    }
+}
+
 /// Detour of `crSkeleton::PoseAndUpdateFused(crSkeleton*, crFrameData*, u16*)` (`0x144DA5740`).
 /// This is the actual per-frame ped animation worker path (`0x142BB4390` & `0x1448AB3F0`).
 /// Lets RAGE populate all 560/596+ bones (preserving facial `FB_*`, hair, and `bodygenitalsgen_mr1`
@@ -4188,5 +4555,71 @@ mod tests {
         let t_low = compute_headroom_tuck_rad(0.20).to_degrees();
         assert!(t_med > 20.0 && t_med < 40.0, "t_med={t_med}");
         assert!(t_low > 45.0 && t_low <= 58.1, "t_low={t_low}");
+    }
+
+    #[test]
+    fn arm_torso_clearance_rotates_penetrating_arm_outside_partner_chest_without_moving_clean_poses() {
+        // Exact Issue #50 Screenshot 03 geometry: Jason's right forearm passes straight through partner's chest.
+        // Partner spine capsule along Z at (0.0, 0.36, 0.90..1.45), Jason's right shoulder at (0.19, 0.02, 1.38).
+        let cap_a = Vec3::new(0.0, 0.36, 0.90);
+        let cap_b = Vec3::new(0.0, 0.36, 1.45);
+        let shoulder = Vec3::new(0.19, 0.02, 1.38);
+        let elbow_pen = Vec3::new(0.10, 0.24, 1.18);
+        let hand_pen = Vec3::new(-0.02, 0.38, 1.24); // passes ~0.04m from partner spine centerline!
+
+        let (dq_ua, dq_fa) = solve_arm_torso_clearance_obj(
+            shoulder,
+            elbow_pen,
+            hand_pen,
+            cap_a,
+            cap_b,
+            ARM_TORSO_CLEARANCE_RADIUS_M,
+        )
+        .expect("penetrating forearm must produce a shoulder/forearm clearance rotation");
+        let new_elbow = shoulder.add(dq_ua.rotate_vec(elbow_pen.sub(shoulder)));
+        let hand_after_ua = shoulder.add(dq_ua.rotate_vec(hand_pen.sub(shoulder)));
+        let new_hand = new_elbow.add(dq_fa.rotate_vec(hand_after_ua.sub(new_elbow)));
+        // Verify segment lengths preserved (pure rotations around shoulder & elbow)
+        assert!((new_elbow.dist(shoulder) - elbow_pen.dist(shoulder)).abs() < 1e-4);
+        assert!((new_hand.dist(new_elbow) - hand_pen.dist(elbow_pen)).abs() < 1e-4);
+        // Verify cleared distance to partner torso capsule significantly improves & clears chest core
+        let (d_before, _, _) = closest_arm_to_torso_axis(elbow_pen, hand_pen, cap_a, cap_b);
+        let (d_after, _, _) = closest_arm_to_torso_axis(new_elbow, new_hand, cap_a, cap_b);
+        assert!(d_before < 0.09, "setup should penetrate, d_before={d_before:.4}m");
+        assert!(
+            d_after >= ARM_TORSO_CLEARANCE_RADIUS_M - 0.015,
+            "cleared forearm dist={d_after:.4}m (before={d_before:.4}m)"
+        );
+
+        // Severe core penetration (`crib_bed_extra/04_bed_cunnilingus` ~0.008m from spine)
+        let sh2 = Vec3::new(0.20, 0.0, 0.45);
+        let el2 = Vec3::new(0.05, 0.20, 0.40);
+        let ha2 = Vec3::new(-0.05, 0.40, 0.42);
+        let c2a = Vec3::new(0.0, 0.25, 0.10);
+        let c2b = Vec3::new(0.0, 0.25, 0.65);
+        let (dq_ua2, dq_fa2) = solve_arm_torso_clearance_obj(
+            sh2,
+            el2,
+            ha2,
+            c2a,
+            c2b,
+            ARM_TORSO_CLEARANCE_RADIUS_M,
+        )
+        .expect("deep penetration must resolve");
+        let ne2 = sh2.add(dq_ua2.rotate_vec(el2.sub(sh2)));
+        let ha2_1 = sh2.add(dq_ua2.rotate_vec(ha2.sub(sh2)));
+        let nh2 = ne2.add(dq_fa2.rotate_vec(ha2_1.sub(ne2)));
+        let (d2_before, _, _) = closest_arm_to_torso_axis(el2, ha2, c2a, c2b);
+        let (d2_after, _, _) = closest_arm_to_torso_axis(ne2, nh2, c2a, c2b);
+        assert!(d2_after > d2_before + 0.08, "deep cleared dist={d2_after:.4}m vs {d2_before:.4}m");
+
+        // Clean non-clipping arm hugging cleanly around outside (> 0.20m away) -> None (untouched!)
+        let elbow_ok = Vec3::new(0.26, 0.22, 1.22);
+        let hand_ok = Vec3::new(0.22, 0.44, 1.26);
+        assert!(
+            solve_arm_torso_clearance_obj(shoulder, elbow_ok, hand_ok, cap_a, cap_b, ARM_TORSO_CLEARANCE_RADIUS_M)
+                .is_none(),
+            "clean arm outside clearance radius must remain untouched"
+        );
     }
 }
