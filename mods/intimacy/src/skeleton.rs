@@ -648,6 +648,113 @@ static DRIVER: Mutex<DriverState> = Mutex::new(DriverState {
     actors: [None, None],
 });
 
+// --- Live body-shape base (preserves VICBBE / native `LOD0_Body_Shapes_Female` morphs) ---
+//
+// The native body-shape expressions (`gcbreasts`, chest/torso sliders...) are evaluated by
+// `crExpressions` into the ped's local pose. VISF used to overwrite the animated spine tracks and
+// the `SEC_*_Breast` jiggle bones with the skeleton's *bind* translation/scale every frame, which
+// wiped the user's preset on the torso during scenes. We now snapshot the live local translation
+// and scale right after RAGE poses actor 1 (`orig PoseAndUpdateFused`) and use it as the base.
+// If RAGE did not repopulate a bone this frame (live value == what VISF wrote last frame), the
+// previous base is kept, so jiggle offsets can never accumulate.
+
+/// Set to `false` to restore the old bind-pose behaviour.
+static PRESERVE_BODY_MORPHS: AtomicBool = AtomicBool::new(true);
+
+#[derive(Clone, Copy)]
+struct LiveBase {
+    t: Vec3,
+    s: Vec3,
+    written: Option<[u32; 6]>,
+}
+
+static LIVE_BASE: Mutex<Option<(usize, std::collections::HashMap<i32, LiveBase>)>> = Mutex::new(None);
+
+fn ts_bits(t: Vec3, s: Vec3) -> [u32; 6] {
+    [t.x.to_bits(), t.y.to_bits(), t.z.to_bits(), s.x.to_bits(), s.y.to_bits(), s.z.to_bits()]
+}
+
+fn sane_scale(s: Vec3) -> bool {
+    [s.x, s.y, s.z].iter().all(|v| v.is_finite() && *v > 0.2 && *v < 5.0)
+}
+
+unsafe fn read_live_local_ts(skel: usize, bone_idx: i32) -> Option<(Vec3, Vec3)> {
+    let pose_buf = unsafe { rd::<usize>(skel)? };
+    let total = unsafe { rd::<i32>(skel + 0x1D4)? };
+    let active = unsafe { rd::<i32>(skel + 0x1D8)? };
+    if !is_valid_ptr(pose_buf) || bone_idx < 0 || bone_idx >= total || active <= 0 {
+        return None;
+    }
+    let remap_base = pose_buf + (active as usize) * 0x60 + 0x30;
+    let slot = unsafe { rd::<i16>(remap_base + (bone_idx as usize) * 2)? };
+    if slot < 0 || (slot as i32) >= active {
+        return None;
+    }
+    let p = pose_buf + (slot as usize) * 0x30;
+    let t = unsafe { rd::<[f32; 3]>(p + 0x10)? };
+    let s = unsafe { rd::<[f32; 3]>(p + 0x20)? };
+    let t = Vec3::new(t[0], t[1], t[2]);
+    let s = Vec3::new(s[0], s[1], s[2]);
+    (t.x.is_finite() && t.y.is_finite() && t.z.is_finite() && sane_scale(s)).then_some((t, s))
+}
+
+/// Snapshots the freshly posed local translation/scale of `bones` on `skel` (call right after
+/// RAGE's `PoseAndUpdateFused`, before VISF writes anything).
+unsafe fn capture_live_base(skel: usize, bones: &[i32]) {
+    if !PRESERVE_BODY_MORPHS.load(Ordering::Relaxed) {
+        return;
+    }
+    let Ok(mut guard) = LIVE_BASE.lock() else { return };
+    if guard.as_ref().map(|(s, _)| *s) != Some(skel) {
+        *guard = Some((skel, std::collections::HashMap::new()));
+    }
+    let Some((_, map)) = guard.as_mut() else { return };
+    for &idx in bones {
+        let Some((t, s)) = (unsafe { read_live_local_ts(skel, idx) }) else { continue };
+        match map.get_mut(&idx) {
+            // RAGE left our own write in place: keep the previous base.
+            Some(e) if e.written == Some(ts_bits(t, s)) => {}
+            Some(e) => {
+                e.t = t;
+                e.s = s;
+                e.written = None;
+            }
+            None => {
+                map.insert(idx, LiveBase { t, s, written: None });
+            }
+        }
+    }
+}
+
+fn live_base(skel: usize, bone_idx: i32) -> Option<(Vec3, Vec3)> {
+    if !PRESERVE_BODY_MORPHS.load(Ordering::Relaxed) {
+        return None;
+    }
+    let guard = LIVE_BASE.lock().ok()?;
+    let (s, map) = guard.as_ref()?;
+    if *s != skel {
+        return None;
+    }
+    map.get(&bone_idx).map(|e| (e.t, e.s))
+}
+
+fn note_live_written(skel: usize, bone_idx: i32, t: Vec3, s: Vec3) {
+    let Ok(mut guard) = LIVE_BASE.lock() else { return };
+    if let Some((sk, map)) = guard.as_mut() {
+        if *sk == skel {
+            if let Some(e) = map.get_mut(&bone_idx) {
+                e.written = Some(ts_bits(t, s));
+            }
+        }
+    }
+}
+
+fn clear_live_base() {
+    if let Ok(mut guard) = LIVE_BASE.lock() {
+        *guard = None;
+    }
+}
+
 fn read_bone_default(skel: usize, bone_idx: i32) -> (Quat, Vec3, Vec3) {
     let part0_count = unsafe { rd::<i32>(skel + 0x1D0) }.unwrap_or(0);
     let sd0 = unsafe { rd::<usize>(skel + 0x18) }.unwrap_or(0);
@@ -1360,6 +1467,7 @@ pub fn set_stage(
     if !crossfade {
         st.breast_phys.reset();
         st.butt_phys.reset();
+        clear_live_base();
     }
 
     let h_root = joaat32("SKEL_ROOT");
@@ -1663,6 +1771,7 @@ pub fn clear() {
         st.oral_role = OralRole::None;
         st.breast_phys.reset();
         st.butt_phys.reset();
+        clear_live_base();
     }
 }
 
@@ -2212,7 +2321,16 @@ unsafe fn apply_pose_to_skeleton(skel: usize, st: &DriverState, actor_idx: usize
         } else {
             let (q_tgt, t_tgt) = sample_resolved_bone(actor, rb, f0, f1, alpha, blend, st.prev_time_secs, st.fps);
             let q_base = q_tgt.unwrap_or(rb.q_def).normalize();
-            let t_base = t_tgt.unwrap_or(rb.t_def);
+            // Untranslated tracks keep the live (morphed) translation instead of the bind pose,
+            // as long as it stays within 5 cm of bind (body-shape offsets are small).
+            let t_live = if actor_idx == 1 && rb.bone_hash != h_pelvis && rb.bone_hash != h_spine_root {
+                live_base(skel, rb.bone_idx)
+                    .map(|(t, _)| t)
+                    .filter(|t| t.sub(rb.t_def).len_sq() < 0.0025)
+            } else {
+                None
+            };
+            let t_base = t_tgt.or(t_live).unwrap_or(rb.t_def);
             if rb.bone_hash == h_pelvis || rb.bone_hash == h_spine_root {
                 (root_q_rel.mul(q_base).normalize(), root_t_rel.add(root_q_rel.rotate_vec(t_base)))
             } else {
@@ -2233,13 +2351,22 @@ unsafe fn apply_pose_to_skeleton(skel: usize, st: &DriverState, actor_idx: usize
             }
         }
 
+        // Keep the live (morphed) bone scale from the user's body preset on actor 1.
+        let s_out = if actor_idx == 1 {
+            live_base(skel, rb.bone_idx).map(|(_, s)| s).unwrap_or(rb.s_def)
+        } else {
+            rb.s_def
+        };
         let dst = pose_buf + (slot as usize) * 0x30;
         let t_w = unsafe { rd::<f32>(dst + 0x1C) }.unwrap_or(0.0);
         let s_w = unsafe { rd::<f32>(dst + 0x2C) }.unwrap_or(0.0);
         unsafe {
             std::ptr::write_unaligned(dst as *mut [f32; 4], [q_final.x, q_final.y, q_final.z, q_final.w]);
             std::ptr::write_unaligned((dst + 0x10) as *mut [f32; 4], [t_final.x, t_final.y, t_final.z, t_w]);
-            std::ptr::write_unaligned((dst + 0x20) as *mut [f32; 4], [rb.s_def.x, rb.s_def.y, rb.s_def.z, s_w]);
+            std::ptr::write_unaligned((dst + 0x20) as *mut [f32; 4], [s_out.x, s_out.y, s_out.z, s_w]);
+        }
+        if actor_idx == 1 {
+            note_live_written(skel, rb.bone_idx, t_final, s_out);
         }
     }
 
@@ -2641,8 +2768,11 @@ unsafe fn apply_breast_physics(skel: usize, st: &mut DriverState) {
                 .mul(Quat::from_axis_angle(axis_x, yaw_x))
                 .normalize();
             let lq = def.q_def.mul(q_delta).normalize();
-            let lt = def.t_def.add(Vec3::new(d.x * t_gain, d.y * t_gain, d.z * (t_gain * 0.85)));
-            let ls = def.s_def;
+            // Base = live morphed translation/scale (VICBBE breast shape), not the bind pose.
+            let (base_t, base_s) = live_base(skel, def.bone_idx).unwrap_or((def.t_def, def.s_def));
+            let lt = base_t.add(Vec3::new(d.x * t_gain, d.y * t_gain, d.z * (t_gain * 0.85)));
+            let ls = base_s;
+            note_live_written(skel, def.bone_idx, lt, ls);
 
             let local_ptr = pose_buf + slot * 0x30;
             let t_w = unsafe { rd::<f32>(local_ptr + 0x1C) }.unwrap_or(0.0);
@@ -3284,6 +3414,16 @@ pub extern "system" fn hook_pose_update(skel: usize, frame_data: usize, map: usi
             let idx = usize::from(skel == a1);
             POSE_HITS[idx].fetch_add(1, Ordering::Relaxed);
             if let Ok(st) = DRIVER.lock() {
+                if idx == 1 {
+                    if let Some(actor) = st.actors[1].as_ref().filter(|a| a.skel == skel) {
+                        let mut bones: Vec<i32> = actor.resolved.iter().map(|r| r.bone_idx).collect();
+                        for side in actor.breast_rig.iter().flatten() {
+                            bones.push(side.full.bone_idx);
+                            bones.push(side.mid.bone_idx);
+                        }
+                        unsafe { capture_live_base(skel, &bones) };
+                    }
+                }
                 unsafe { apply_pose_to_skeleton(skel, &st, idx, true) };
             }
             unsafe { rebuild_skeleton_with_physics(skel, idx) };
