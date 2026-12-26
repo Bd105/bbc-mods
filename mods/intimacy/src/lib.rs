@@ -1664,6 +1664,9 @@ fn tick_frame() {
     let prev = LAST_TICK_MS.swap(now, Ordering::Relaxed);
     let dt = if prev == 0 { 0.016 } else { ((now.saturating_sub(prev)) as f32 / 1000.0).clamp(0.001, 0.1) };
 
+    climax::tick_adrenaline_rush(now);
+    climax::step_standalone_adrenaline(local_player_ped(), now);
+
     if !ENABLED.load(Ordering::Relaxed) {
         focus::clear();
         phone::reset_siren();
@@ -2746,6 +2749,22 @@ fn register_switches() {
                 strip_club::request_abort("switch off");
             }
         },
+    });
+    register(Switch {
+        group: "Intimacy",
+        key: "intimacy.climax_adrenaline",
+        label: "Post-Climax Adrenaline Rush",
+        help: "After a climax event, fire the warm Adrenaline syringe screen tint at climax hit and apply the Overpowered boosts (health, stamina, and Focus fill and drain slower) on scene exit for about 30 seconds. Does not activate Focus slow-motion. Falls back to a full stamina restore if the syringe boost natives are unavailable. Off by default.",
+        get: climax::adrenaline_enabled,
+        set: climax::set_adrenaline_enabled,
+    });
+    register(Switch {
+        group: "Intimacy",
+        key: "intimacy.adrenaline_rush",
+        label: "Adrenaline Rush",
+        help: "Trigger a 30-second adrenaline syringe rush on demand (warm tint plus Overpowered health, stamina, and Focus boosts, or full stamina restore fallback). Automatically resets Off when it finishes or clears immediately when toggled Off. Off by default.",
+        get: climax::standalone_adrenaline_enabled,
+        set: climax::set_standalone_adrenaline_enabled,
     });
     register(Switch {
         group: "Intimacy",

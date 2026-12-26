@@ -3020,6 +3020,9 @@ fn pump_one_locked(now_ms: u64, allow_entity_cmds: bool) {
                         after.y,
                         after.z
                     );
+                    if crate::rva::local_player_ped() == Some(ped) {
+                        crate::climax::fire_pending_exit_adrenaline(ped, now_ms);
+                    }
                 }
                 finish_encore_dancer(ped);
             }

@@ -6279,6 +6279,296 @@ pub fn set_pad_shake(pad_idx: i32, duration_ms: i32, intensity: i32) {
     unsafe { f(pad_idx, duration_ms.clamp(10, 500), intensity.clamp(0, 255)) };
 }
 
+// =================================================================================================
+// Adrenaline syringe ("Overpowered") boost inners + Focus/stamina helpers (verified build 1.0.2.1)
+// =================================================================================================
+//
+// IMPORTANT: The RVAs published on gta6.gg are `scrNativeCallContext*` script native wrappers
+// that lock `RVA_NATIVES_LOCK` and dereference `[rcx]` as the script arg array — calling them
+// directly with an `EntityRef16` crashes. Call the direct inner C++ functions below with
+// `CPed*` directly (no `scrNativeCallContext`, no `RVA_NATIVES_LOCK` re-entry).
+//
+// The in-game Adrenaline syringe is item `0x11B52F05` (`consumable_pocket_bullshark_001`).
+// Using it does **not** activate Focus slow-motion. The consumable script turns on three
+// PLAYER boost natives (each called twice from one script — enable, then disable):
+//   `_SET_PLAYER_HEALTH_BOOST_ACTIVE`           hash `0xB47AFE1F79A7F3AB` wrapper `0x04507F50`
+//   `_SET_PLAYER_SPECIAL_ABILITY_BOOST_ACTIVE`  hash `0x21568C7116B0B85B` wrapper `0x045082A0`
+//   `_SET_PLAYER_STAMINA_BOOST_ACTIVE`          hash `0x5C7300FDB87C96D6` wrapper `0x04508430`
+// Those fill health/stamina/Focus, gold the bars, show Overpowered, and slow drain.
+
+/// Inner `PLAYER::_SET_PLAYER_HEALTH_BOOST_ACTIVE(ped: CPed*, active: bool, hud: bool)`
+/// (`0x0451_0A60`, wrapped by `0xB47AFE1F79A7F3AB` @ `0x0450_7F50`).
+/// Sets health attribute `0xA`, fills health to max when enabling, HUD meter `0`.
+const RVA_HEALTH_BOOST_ACTIVE: usize = 0x0451_0A60;
+const ENTRY_HEALTH_BOOST_ACTIVE: &[u8] =
+    &[0x41, 0x56, 0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x28, 0x48];
+static HEALTH_BOOST_VERIFIED: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+/// Inner `PLAYER::_SET_PLAYER_SPECIAL_ABILITY_BOOST_ACTIVE(ped: CPed*, active: bool, hud: bool)`
+/// (`0x0451_03C0`, wrapped by `0x21568C7116B0B85B` @ `0x0450_82A0`).
+/// Overpowers Focus (attribute `0xC`) and HUD meters `2`/`3` without activating Focus slow-mo.
+const RVA_SA_BOOST_ACTIVE: usize = 0x0451_03C0;
+const ENTRY_SA_BOOST_ACTIVE: &[u8] =
+    &[0x41, 0x57, 0x41, 0x56, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53];
+static SA_BOOST_VERIFIED: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+/// Inner `PLAYER::_SET_PLAYER_STAMINA_BOOST_ACTIVE(ped: CPed*, active: bool, hud: bool)`
+/// (`0x0451_0230`, wrapped by `0x5C7300FDB87C96D6` @ `0x0450_8430`).
+/// Overpowers stamina (attribute `0xB`) and HUD meter `1`.
+const RVA_STAMINA_BOOST_ACTIVE: usize = 0x0451_0230;
+const ENTRY_STAMINA_BOOST_ACTIVE: &[u8] =
+    &[0x41, 0x57, 0x41, 0x56, 0x56, 0x57, 0x53, 0x48, 0x83, 0xEC];
+static STAMINA_BOOST_VERIFIED: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+/// Inner `GRAPHICS::_PLAY_ANIMPOSTFX_STACKHASH(stackHash: u32)`
+/// (`0x05DA_ABF0`, wrapped by `0x4750A74C6472A2B3` @ `0x03C0_FC80`).
+/// Starts the named postfx stack on script layer `0x14` at strength `1.0`.
+const RVA_PLAY_ANIMPOSTFX_STACKHASH: usize = 0x05DA_ABF0;
+const ENTRY_PLAY_ANIMPOSTFX_STACKHASH: &[u8] =
+    &[0x48, 0x83, 0xEC, 0x28, 0xC5, 0xFA, 0x10, 0x1D, 0xDC, 0xC2];
+static PLAY_ANIMPOSTFX_VERIFIED: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+/// Inner `GRAPHICS::_STOP_ANIMPOSTFX_STACKHASH(stackHash: u32)`
+/// (`0x03C2_27E0`, wrapped by `0x0A91EC79125A3413` @ `0x03C1_7370`).
+/// Stops the named postfx stack on script layer `0x14`.
+const RVA_STOP_ANIMPOSTFX_STACKHASH: usize = 0x03C2_27E0;
+const ENTRY_STOP_ANIMPOSTFX_STACKHASH: &[u8] =
+    &[0xBA, 0x14, 0x00, 0x00, 0x00, 0xE9, 0x36, 0xA0, 0xF0, 0xFC];
+static STOP_ANIMPOSTFX_VERIFIED: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+/// `joaat32("Player_HealthAdrenalinShot")` — inject flash (`tc_mods_apfx.xml`).
+pub const HASH_PLAYER_HEALTH_ADRENALIN_SHOT: u32 = 0xFD83_8EA1;
+/// `joaat32("Player_Adrenaline")` — sustained warm syringe tint (`tc_mods_apfx.xml`).
+pub const HASH_PLAYER_ADRENALINE: u32 = 0x7D3D_97DA;
+
+/// Inner `VI_CHARGE_SPECIAL_ABILITY(ped: CPed*, slot: i32, amount: f32, p3: u8, p4: u8)`
+/// (`0x05AB_51B0`, wrapped by script native `0x8C63A2329E25363C` @ `0x044F_CBF0`).
+/// `amount` is normalized `0.0..=1.0` (verified clamp constant `0x145FC6ED8 = 1.0f`).
+const RVA_VI_CHARGE_SPECIAL_ABILITY: usize = 0x05AB_51B0;
+const ENTRY_VI_CHARGE_SPECIAL_ABILITY: &[u8] =
+    &[0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x30, 0xC5, 0xF8, 0x29];
+static CHARGE_ABILITY_VERIFIED: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+/// Inner `PLAYER::_SPECIAL_ABILITY_SET_ACTIVATE(ped: CPed*, slot: i32)`
+/// (`0x0450_F6E0`, wrapped by script native `0xD4EA5753445EBFF9` @ `0x0450_91D0`).
+/// Activates the special ability slot (`0` = Focus) until its meter drains at vanilla rate.
+const RVA_SPECIAL_ABILITY_ACTIVATE: usize = 0x0450_F6E0;
+const ENTRY_SPECIAL_ABILITY_ACTIVATE: &[u8] =
+    &[0x56, 0x48, 0x83, 0xEC, 0x20, 0x89, 0xD6, 0xE8, 0x84, 0x8C];
+static ABILITY_ACTIVATE_VERIFIED: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+/// Inner `PED::_RESTORE_PED_STAMINA(ped: CPed*, stamina: f32)`
+/// (`0x05B7_EF60`, wrapped by script native `0x76405DE098A97F2F` @ `0x04BD_54C0`).
+/// `stamina` is `0.0..=100.0` (verified clamp constant `0x146159C58 = 100.0f`).
+const RVA_RESTORE_PED_STAMINA: usize = 0x05B7_EF60;
+const ENTRY_RESTORE_PED_STAMINA: &[u8] =
+    &[0x48, 0x83, 0xEC, 0x38, 0xC5, 0xF8, 0x29, 0x74, 0x24, 0x20];
+static RESTORE_STAMINA_VERIFIED: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+/// Inner `PLAYER::_IS_SPECIAL_ABILITY_ACTIVE(ped: CPed*, slot: i32) -> bool`
+/// (`0x05E5_3D10`, wrapped by script native `0x82569A0F4E9DDC34` @ `0x0450_38E0`).
+const RVA_IS_SPECIAL_ABILITY_ACTIVE: usize = 0x05E5_3D10;
+const ENTRY_IS_SPECIAL_ABILITY_ACTIVE: &[u8] =
+    &[0x56, 0x48, 0x83, 0xEC, 0x20, 0x89, 0xD6, 0xE8, 0x24, 0xC0];
+static IS_ABILITY_ACTIVE_VERIFIED: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+/// Shared prologue-gated native call: verifies the 10-byte `ENTRY` at `rva` once, then calls
+/// it. Returns `false` when the running build does not match (never calls blind).
+fn call_verified_native(
+    rva: usize,
+    entry: &[u8],
+    verified: &std::sync::atomic::AtomicU8,
+    call: impl FnOnce(usize),
+) -> bool {
+    let b = base();
+    if b == 0 {
+        return false;
+    }
+    let state = verified.load(Ordering::Acquire);
+    let ok = if state != 0 {
+        state == 2
+    } else {
+        let matched = unsafe {
+            let ptr = (b + rva) as *const u8;
+            is_valid_ptr(ptr as usize) && std::slice::from_raw_parts(ptr, entry.len()) == entry
+        };
+        verified.store(if matched { 2 } else { 1 }, Ordering::Release);
+        matched
+    };
+    if !ok {
+        return false;
+    }
+    call(b + rva);
+    true
+}
+
+fn call_boost_inner(
+    rva: usize,
+    entry: &[u8],
+    verified: &std::sync::atomic::AtomicU8,
+    ped: usize,
+    active: bool,
+    hud: bool,
+) -> bool {
+    if !is_ped_live(ped) {
+        return false;
+    }
+    call_verified_native(rva, entry, verified, |addr| {
+        let f: unsafe extern "win64" fn(usize, u8, u8) = unsafe { std::mem::transmute(addr) };
+        unsafe { f(ped, u8::from(active), u8::from(hud)) };
+    })
+}
+
+/// Enables or disables the syringe health Overpowered boost on a live `CPed*`.
+pub fn set_player_health_boost_active(ped: usize, active: bool, hud: bool) -> bool {
+    call_boost_inner(
+        RVA_HEALTH_BOOST_ACTIVE,
+        ENTRY_HEALTH_BOOST_ACTIVE,
+        &HEALTH_BOOST_VERIFIED,
+        ped,
+        active,
+        hud,
+    )
+}
+
+/// Enables or disables the syringe Focus Overpowered boost (fills Focus, does not activate it).
+pub fn set_player_special_ability_boost_active(ped: usize, active: bool, hud: bool) -> bool {
+    call_boost_inner(
+        RVA_SA_BOOST_ACTIVE,
+        ENTRY_SA_BOOST_ACTIVE,
+        &SA_BOOST_VERIFIED,
+        ped,
+        active,
+        hud,
+    )
+}
+
+/// Enables or disables the syringe stamina Overpowered boost on a live `CPed*`.
+pub fn set_player_stamina_boost_active(ped: usize, active: bool, hud: bool) -> bool {
+    call_boost_inner(
+        RVA_STAMINA_BOOST_ACTIVE,
+        ENTRY_STAMINA_BOOST_ACTIVE,
+        &STAMINA_BOOST_VERIFIED,
+        ped,
+        active,
+        hud,
+    )
+}
+
+/// Plays a verified AnimPostFX stack by JOAAT32 hash. No `CPed*` required.
+pub fn play_animpostfx_stackhash(stack_hash: u32) -> bool {
+    if stack_hash == 0 || base() == 0 {
+        return false;
+    }
+    call_verified_native(
+        RVA_PLAY_ANIMPOSTFX_STACKHASH,
+        ENTRY_PLAY_ANIMPOSTFX_STACKHASH,
+        &PLAY_ANIMPOSTFX_VERIFIED,
+        |addr| {
+            let f: unsafe extern "win64" fn(u32) = unsafe { std::mem::transmute(addr) };
+            unsafe { f(stack_hash) };
+        },
+    )
+}
+
+/// Stops a verified AnimPostFX stack by JOAAT32 hash.
+pub fn stop_animpostfx_stackhash(stack_hash: u32) -> bool {
+    if stack_hash == 0 || base() == 0 {
+        return false;
+    }
+    call_verified_native(
+        RVA_STOP_ANIMPOSTFX_STACKHASH,
+        ENTRY_STOP_ANIMPOSTFX_STACKHASH,
+        &STOP_ANIMPOSTFX_VERIFIED,
+        |addr| {
+            let f: unsafe extern "win64" fn(u32) = unsafe { std::mem::transmute(addr) };
+            unsafe { f(stack_hash) };
+        },
+    )
+}
+
+/// Plays the syringe inject flash plus the sustained warm `Player_Adrenaline` tint.
+pub fn play_adrenaline_syringe_visuals() -> bool {
+    let shot = play_animpostfx_stackhash(HASH_PLAYER_HEALTH_ADRENALIN_SHOT);
+    let hold = play_animpostfx_stackhash(HASH_PLAYER_ADRENALINE);
+    shot || hold
+}
+
+/// Stops the syringe inject flash and warm tint.
+pub fn stop_adrenaline_syringe_visuals() -> bool {
+    let shot = stop_animpostfx_stackhash(HASH_PLAYER_HEALTH_ADRENALIN_SHOT);
+    let hold = stop_animpostfx_stackhash(HASH_PLAYER_ADRENALINE);
+    shot || hold
+}
+
+/// Applies or clears the three syringe Overpowered boosts together.
+/// Returns `true` only when all three inner functions pass prologue verification and run.
+pub fn set_adrenaline_syringe_boosts(ped: usize, active: bool) -> bool {
+    let health = set_player_health_boost_active(ped, active, true);
+    let stamina = set_player_stamina_boost_active(ped, active, true);
+    let focus = set_player_special_ability_boost_active(ped, active, true);
+    health && stamina && focus
+}
+
+/// Charges the player's special-ability meter (`slot 0` = Focus) by normalized `amount`
+/// (`0.0..=1.0`, e.g. `0.60` for 60%). Takes a live `CPed*` directly.
+pub fn charge_special_ability(ped: usize, slot: i32, amount: f32) -> bool {
+    if !is_ped_live(ped) || !(0..=1).contains(&slot) {
+        return false;
+    }
+    call_verified_native(RVA_VI_CHARGE_SPECIAL_ABILITY, ENTRY_VI_CHARGE_SPECIAL_ABILITY, &CHARGE_ABILITY_VERIFIED, |addr| {
+        let f: unsafe extern "win64" fn(usize, i32, f32, u8, u8) =
+            unsafe { std::mem::transmute(addr) };
+        unsafe { f(ped, slot, amount.clamp(0.0, 1.0), 1, 0) };
+    })
+}
+
+/// Activates the player's special ability (`slot 0` = Focus, native adrenaline rush).
+/// Takes a live `CPed*` directly.
+pub fn activate_special_ability(ped: usize, slot: i32) -> bool {
+    if !is_ped_live(ped) || !(0..=1).contains(&slot) {
+        return false;
+    }
+    call_verified_native(RVA_SPECIAL_ABILITY_ACTIVATE, ENTRY_SPECIAL_ABILITY_ACTIVATE, &ABILITY_ACTIVATE_VERIFIED, |addr| {
+        let f: unsafe extern "win64" fn(usize, i32) =
+            unsafe { std::mem::transmute(addr) };
+        unsafe { f(ped, slot) };
+    })
+}
+
+/// Restores the ped's stamina to `stamina` percent (`0.0..=100.0`, conservative adrenaline
+/// fallback). Takes a live `CPed*` directly.
+pub fn restore_ped_stamina(ped: usize, stamina: f32) -> bool {
+    if !is_ped_live(ped) {
+        return false;
+    }
+    call_verified_native(RVA_RESTORE_PED_STAMINA, ENTRY_RESTORE_PED_STAMINA, &RESTORE_STAMINA_VERIFIED, |addr| {
+        let f: unsafe extern "win64" fn(usize, f32) =
+            unsafe { std::mem::transmute(addr) };
+        unsafe { f(ped, stamina.clamp(0.0, 100.0)) };
+    })
+}
+
+/// Checks whether the player's special ability (`slot 0` = Focus) is currently active.
+/// Returns `None` if the prologue does not match or `ped` is not live.
+pub fn is_special_ability_active(ped: usize, slot: i32) -> Option<bool> {
+    if !is_ped_live(ped) || !(0..=1).contains(&slot) {
+        return None;
+    }
+    let mut active = false;
+    let ok = call_verified_native(
+        RVA_IS_SPECIAL_ABILITY_ACTIVE,
+        ENTRY_IS_SPECIAL_ABILITY_ACTIVE,
+        &IS_ABILITY_ACTIVE_VERIFIED,
+        |addr| {
+            let f: unsafe extern "win64" fn(usize, i32) -> u8 =
+                unsafe { std::mem::transmute(addr) };
+            active = unsafe { f(ped, slot) } != 0;
+        },
+    );
+    ok.then_some(active)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
