@@ -141,6 +141,45 @@ impl SliderEntry {
 
 static SLIDERS: Mutex<Vec<SliderEntry>> = Mutex::new(Vec::new());
 
+/// Keyboard-typed text row (used by the Essentials Money tab custom amount).
+#[derive(Clone, Copy)]
+pub enum TextKind {
+    C {
+        get: extern "C" fn(*mut u8, usize) -> usize,
+        set: extern "C" fn(*const u8, usize),
+    },
+}
+
+#[derive(Clone, Copy)]
+pub struct TextFieldEntry {
+    pub group: &'static str,
+    pub key: &'static str,
+    pub label: &'static str,
+    pub help: &'static str,
+    pub max_len: usize,
+    pub kind: TextKind,
+}
+
+impl TextFieldEntry {
+    pub fn get_string(self) -> String {
+        match self.kind {
+            TextKind::C { get, .. } => {
+                let mut buf = vec![0u8; self.max_len.max(1).min(64)];
+                let n = get(buf.as_mut_ptr(), buf.len()).min(buf.len());
+                String::from_utf8_lossy(&buf[..n]).into_owned()
+            }
+        }
+    }
+
+    pub fn set_string(self, value: &str) {
+        match self.kind {
+            TextKind::C { set, .. } => set(value.as_ptr(), value.len()),
+        }
+    }
+}
+
+static TEXTS: Mutex<Vec<TextFieldEntry>> = Mutex::new(Vec::new());
+
 /// One multi-value row of a mod (a selector: Left / Right step through `values`). The mod keeps its own value (it is
 /// not written to `mods.ini`); the screen reads `values` and `get` each time it is built, so the list may change.
 #[derive(Clone, Copy)]
@@ -227,12 +266,56 @@ impl ChoiceEntry {
 static CHOICES: Mutex<Vec<ChoiceEntry>> = Mutex::new(Vec::new());
 /// The groups (tabs) in the order their first switch or choice was registered.
 static ORDER: Mutex<Vec<&'static str>> = Mutex::new(Vec::new());
+/// Switch/choice/text keys in registration order, so a tab can mix kinds.
+static ROW_ORDER: Mutex<Vec<(&'static str, RowKind, &'static str)>> = Mutex::new(Vec::new());
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum RowKind {
+    Switch,
+    Choice,
+    Text,
+}
+
+/// One settings row, in the order it was registered.
+#[derive(Clone, Copy)]
+pub enum RowRef {
+    Switch(SwitchEntry),
+    Choice(ChoiceEntry),
+    Text(TextFieldEntry),
+}
 
 fn note_group(group: &'static str) {
     let mut order = ORDER.lock().unwrap_or_else(|e| e.into_inner());
     if !order.contains(&group) {
         order.push(group);
     }
+}
+
+fn note_row(group: &'static str, kind: RowKind, key: &'static str) {
+    if key.starts_with("essentials.") {
+        register_essential_group(group);
+    }
+    let mut rows = ROW_ORDER.lock().unwrap_or_else(|e| e.into_inner());
+    if !rows.iter().any(|(_, _, existing)| *existing == key) {
+        rows.push((group, kind, key));
+    }
+}
+
+/// Rows for one tab, switches, choices, and text fields mixed in registration order.
+pub fn group_rows(group: &str) -> Vec<RowRef> {
+    let order = ROW_ORDER.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    let switches = switches().clone();
+    let choices = CHOICES.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    let texts = TEXTS.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    order
+        .into_iter()
+        .filter(|(row_group, _, _)| *row_group == group)
+        .filter_map(|(_, kind, key)| match kind {
+            RowKind::Choice => choices.iter().find(|c| c.key == key).copied().map(RowRef::Choice),
+            RowKind::Switch => switches.iter().find(|s| s.key == key).copied().map(RowRef::Switch),
+            RowKind::Text => texts.iter().find(|t| t.key == key).copied().map(RowRef::Text),
+        })
+        .collect()
 }
 
 /// Registers a mod's multi-value row (call from the mod's install).
@@ -267,20 +350,50 @@ pub fn register_c_choice(
 
 fn register_choice_entry(entry: ChoiceEntry) {
     note_group(entry.group);
+    note_row(entry.group, RowKind::Choice, entry.key);
     let mut list = CHOICES.lock().unwrap_or_else(|e| e.into_inner());
     if !list.iter().any(|c| c.key == entry.key) {
         list.push(entry);
     }
 }
 
-/// Every tab: (group, its switches, its choices, its sliders), groups in registration order.
-pub fn tabs() -> Vec<(&'static str, Vec<SwitchEntry>, Vec<ChoiceEntry>, Vec<SliderEntry>)> {
+/// Groups dynamically routed to Pause Menu > Essential Settings instead of Mod Settings.
+/// Populated automatically whenever a row key starts with `essentials.` or a plugin calls
+/// `register_essential_group` / `bbc_sdk_register_essential_group`.
+static ESSENTIAL_GROUPS: Mutex<Vec<&'static str>> = Mutex::new(Vec::new());
+
+/// Marks a tab group as belonging on Pause Menu > Essential Settings.
+pub fn register_essential_group(group: &'static str) {
+    let mut list = ESSENTIAL_GROUPS.lock().unwrap_or_else(|e| e.into_inner());
+    if !list.contains(&group) {
+        list.push(group);
+    }
+}
+
+pub fn is_essential_group(group: &str) -> bool {
+    if group == "Essentials" {
+        return true;
+    }
+    if ESSENTIAL_GROUPS.lock().unwrap_or_else(|e| e.into_inner()).iter().any(|name| *name == group) {
+        return true;
+    }
+    ROW_ORDER
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .iter()
+        .any(|(row_group, _, key)| *row_group == group && key.starts_with("essentials."))
+}
+
+fn tabs_filtered(
+    keep_essential: bool,
+) -> Vec<(&'static str, Vec<SwitchEntry>, Vec<ChoiceEntry>, Vec<SliderEntry>)> {
     let order = ORDER.lock().unwrap_or_else(|e| e.into_inner()).clone();
     let switches = switches().clone();
     let choices = CHOICES.lock().unwrap_or_else(|e| e.into_inner()).clone();
     let sliders = SLIDERS.lock().unwrap_or_else(|e| e.into_inner()).clone();
     order
         .into_iter()
+        .filter(|g| is_essential_group(g) == keep_essential)
         .map(|g| {
             (
                 g,
@@ -290,6 +403,24 @@ pub fn tabs() -> Vec<(&'static str, Vec<SwitchEntry>, Vec<ChoiceEntry>, Vec<Slid
             )
         })
         .collect()
+}
+
+/// Every tab: (group, its switches, its choices, its sliders), groups in registration order.
+pub fn tabs() -> Vec<(&'static str, Vec<SwitchEntry>, Vec<ChoiceEntry>, Vec<SliderEntry>)> {
+    tabs_filtered(false)
+        .into_iter()
+        .chain(tabs_filtered(true))
+        .collect()
+}
+
+/// Mod Settings tabs, excluding Essential Settings groups.
+pub fn mod_tabs() -> Vec<(&'static str, Vec<SwitchEntry>, Vec<ChoiceEntry>, Vec<SliderEntry>)> {
+    tabs_filtered(false)
+}
+
+/// Essential Settings tabs: every group routed dynamically to Essential Settings.
+pub fn essential_tabs() -> Vec<(&'static str, Vec<SwitchEntry>, Vec<ChoiceEntry>, Vec<SliderEntry>)> {
+    tabs_filtered(true)
 }
 
 /// Sets a slider by its value index; false for an unknown key or index.
@@ -355,8 +486,95 @@ pub fn register_c_slider(
     });
 }
 
+/// Registers a C-ABI keyboard text field from an external plugin DLL.
+pub fn register_c_text(
+    group: &'static str,
+    key: &'static str,
+    label: &'static str,
+    help: &'static str,
+    max_len: usize,
+    get: extern "C" fn(*mut u8, usize) -> usize,
+    set: extern "C" fn(*const u8, usize),
+) {
+    let entry = TextFieldEntry {
+        group,
+        key,
+        label,
+        help,
+        max_len: max_len.max(1).min(64),
+        kind: TextKind::C { get, set },
+    };
+    note_group(entry.group);
+    note_row(entry.group, RowKind::Text, entry.key);
+    if let Some(raw) = saved_raw_value(entry.key) {
+        entry.set_string(&raw);
+    }
+    let mut list = TEXTS.lock().unwrap_or_else(|e| e.into_inner());
+    if !list.iter().any(|t| t.key == entry.key) {
+        list.push(entry);
+    }
+    drop(list);
+    start_saver();
+}
+
+pub fn text_fields() -> Vec<TextFieldEntry> {
+    TEXTS.lock().unwrap_or_else(|e| e.into_inner()).clone()
+}
+
+pub fn set_text_field(key: &str, value: &str) -> bool {
+    let found = TEXTS.lock().unwrap_or_else(|e| e.into_inner()).iter().find(|t| t.key == key).copied();
+    let Some(t) = found else {
+        return false;
+    };
+    let clipped: String = value.chars().take(t.max_len).collect();
+    if t.get_string() != clipped {
+        t.set_string(&clipped);
+        tracing::info!("mod settings: {key} typed");
+        wake_saver();
+    }
+    true
+}
+
+/// Applies one keyboard edit to a coordinate buffer. Returns true when the buffer changed.
+pub fn apply_coord_edit(buf: &mut String, ch: Option<char>, backspace: bool, clear: bool, max_len: usize) -> bool {
+    let before = buf.clone();
+    if clear {
+        buf.clear();
+    } else if backspace {
+        buf.pop();
+    } else if let Some(ch) = ch
+        && (ch.is_ascii_digit() || matches!(ch, '-' | '.' | ',' | ';' | ' '))
+        && buf.len() < max_len
+    {
+        buf.push(ch);
+    }
+    *buf != before
+}
+
+/// Applies one keyboard edit to a digit buffer. Returns true when the buffer changed.
+pub fn apply_digit_edit(buf: &mut String, digit: Option<char>, backspace: bool, clear: bool, max_len: usize) -> bool {
+    let before = buf.clone();
+    if clear {
+        buf.clear();
+    } else if backspace {
+        buf.pop();
+    } else if let Some(ch) = digit
+        && ch.is_ascii_digit()
+        && buf.len() < max_len
+    {
+        if buf == "0" {
+            buf.clear();
+        }
+        buf.push(ch);
+    }
+    *buf != before
+}
+
 fn register_slider_entry(entry: SliderEntry) {
     note_group(entry.group);
+    if entry.key.starts_with("essentials.") {
+        register_essential_group(entry.group);
+    }
     if let Some(raw) = saved_raw_value(entry.key) {
         entry.set(parse_slider_value(&raw, entry));
     }
@@ -419,6 +637,7 @@ pub fn register_c_switch(
 
 fn register_entry(entry: SwitchEntry) {
     note_group(entry.group);
+    note_row(entry.group, RowKind::Switch, entry.key);
     if let Some(on) = saved_value(entry.key) {
         entry.set(on);
     }
@@ -520,7 +739,8 @@ fn parse_slider_value(raw: &str, entry: SliderEntry) -> i32 {
 fn text() -> String {
     let mut out = String::from("; Mod Settings (pause menu > Mod Settings). Switches use 1 = on, 0 = off. Sliders store numbers. Written by the game.\n");
     for (group, list, _choices, sliders) in tabs() {
-        if list.is_empty() && sliders.is_empty() {
+        let texts = TEXTS.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        if list.is_empty() && sliders.is_empty() && !texts.iter().any(|t| t.group == group) {
             continue;
         }
         out.push_str(&format!("\n; {group}\n"));
@@ -529,6 +749,9 @@ fn text() -> String {
         }
         for s in sliders {
             out.push_str(&format!("{} = {}\n", s.key, s.get()));
+        }
+        for t in texts.iter().filter(|t| t.group == group) {
+            out.push_str(&format!("{} = {}\n", t.key, t.get_string()));
         }
     }
     out
@@ -639,5 +862,61 @@ mod tests {
             launcher_root_from_exe(larp_exe),
             Some(PathBuf::from(r"C:\Games\XboxTitle\test-builds\visf-fappages-test\Larp"))
         );
+    }
+
+    #[test]
+    fn dynamic_essential_groups_route_without_hardcoded_list() {
+        assert!(is_essential_group("Essentials"));
+        assert!(!is_essential_group("Mod Settings"));
+        assert!(!is_essential_group("FutureUnregisteredMod"));
+
+        // Any group containing an `essentials.*` row routes automatically.
+        note_row("FutureAutoTab", RowKind::Switch, "essentials.future_toggle");
+        assert!(is_essential_group("FutureAutoTab"));
+
+        // Any group explicitly registered via `register_essential_group` routes automatically
+        // even without the `essentials.` key prefix.
+        register_essential_group("FutureExplicitTab");
+        assert!(is_essential_group("FutureExplicitTab"));
+
+        // Non-essential plugin rows stay on Mod Settings.
+        note_row("ThirdPartyTab", RowKind::Switch, "thirdparty.toggle");
+        assert!(!is_essential_group("ThirdPartyTab"));
+    }
+
+    #[test]
+    fn typed_digit_edit_appends_backspaces_and_caps_length() {
+        let mut buf = String::new();
+        assert!(apply_digit_edit(&mut buf, Some('1'), false, false, 4));
+        assert!(apply_digit_edit(&mut buf, Some('2'), false, false, 4));
+        assert_eq!(buf, "12");
+        assert!(apply_digit_edit(&mut buf, None, true, false, 4));
+        assert_eq!(buf, "1");
+        assert!(apply_digit_edit(&mut buf, Some('0'), false, false, 4));
+        assert_eq!(buf, "10");
+        buf = "0".into();
+        assert!(apply_digit_edit(&mut buf, Some('7'), false, false, 4));
+        assert_eq!(buf, "7");
+        buf = "1234".into();
+        assert!(!apply_digit_edit(&mut buf, Some('5'), false, false, 4));
+        assert!(apply_digit_edit(&mut buf, None, false, true, 4));
+        assert!(buf.is_empty());
+        assert!(!apply_digit_edit(&mut buf, Some('a'), false, false, 4));
+    }
+
+    #[test]
+    fn typed_coord_edit_allows_minus_decimal_and_separators() {
+        let mut buf = String::new();
+        assert!(apply_coord_edit(&mut buf, Some('-'), false, false, 16));
+        assert!(apply_coord_edit(&mut buf, Some('1'), false, false, 16));
+        assert!(apply_coord_edit(&mut buf, Some('2'), false, false, 16));
+        assert!(apply_coord_edit(&mut buf, Some('.'), false, false, 16));
+        assert!(apply_coord_edit(&mut buf, Some('5'), false, false, 16));
+        assert!(apply_coord_edit(&mut buf, Some(' '), false, false, 16));
+        assert!(apply_coord_edit(&mut buf, Some('3'), false, false, 16));
+        assert_eq!(buf, "-12.5 3");
+        assert!(!apply_coord_edit(&mut buf, Some('a'), false, false, 16));
+        assert!(apply_coord_edit(&mut buf, None, true, false, 16));
+        assert_eq!(buf, "-12.5 ");
     }
 }
