@@ -23,17 +23,20 @@ use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use crate::math::{Vec3, unpack_world_pos};
 use crate::pack::StripLevel;
 use crate::rva::{
-    RVA_COMP_MUL, RVA_COMP_POOL, RVA_COMP_TABLE, RVA_LOCK, RVA_NATIVES_LOCK, RVA_PED_COMP_IS_REQ_MODE, RVA_PED_POOL,
-    RVA_UNLOCK, base, clear_ped_tasks_immediately_locked, dismiss_modal_dialog_locked, entity_world_pos,
-    for_each_live_object, freeze_entity_locked, freeze_vehicle_locked, is_jason_ped, is_lucia_ped, is_mandy_ped, is_object_live,
-    is_ped_live, is_valid_ptr, item_def_exists, ped_model_number, dismiss_feed_toast_locked, post_feed_toast_locked, post_modal_dialog_locked,
-    preload_male_nude_files, preload_mandy_nude_files, rd, set_entity_collision_locked, set_entity_coords_locked,
-    set_object_visible_locked,
+    RVA_COMP_MUL, RVA_COMP_POOL, RVA_COMP_TABLE, RVA_DEFAULT_LOOK, RVA_LOCK, RVA_NATIVES_LOCK,
+    RVA_PED_COMP_IS_REQ_MODE, RVA_PED_POOL, RVA_UNLOCK, base, clear_ped_tasks_immediately_locked,
+    dismiss_feed_toast_locked, dismiss_modal_dialog_locked, entity_world_pos, for_each_live_object,
+    freeze_entity_locked, freeze_vehicle_locked, is_jason_ped, is_lucia_ped, is_mandy_ped, is_object_live,
+    is_ped_live, is_valid_ptr, item_def_exists, ped_model_number, post_feed_toast_locked,
+    post_modal_dialog_locked, preload_male_nude_files, preload_mandy_nude_files, rd,
+    set_entity_collision_locked, set_entity_coords_locked, set_object_visible_locked,
 };
 
 // Verified atomic clothing-request RVAs (1.0.2.1, exact sequence of `0x143850c10`:
 // `req_alloc -> req_init -> req_attach -> req_remove* -> req_add* -> req_submit`).
 const RVA_GET_PED_COMP: usize = 0x00FE_83B0;
+const RVA_OUTFIT_RECORD_OF: usize = 0x0277_8940;
+const RVA_DRESS: usize = 0x019E_4E60;
 const RVA_GET_PED_FLAGS: usize = 0x04EF_6280;
 const RVA_GET_REQ_INFO: usize = 0x04E5_9150;
 const RVA_REQ_ALLOC: usize = 0x01AD_8D40;
@@ -884,6 +887,12 @@ fn resolve_male_profile(ped: usize) -> MaleNudeProfile {
 
 pub(crate) mod scene;
 
+fn has_registered_female_profile(ped: usize) -> bool {
+    PED_NUDE_PROFILES
+        .lock()
+        .is_ok_and(|list| list.iter().any(|g| g.ped == ped))
+}
+
 #[derive(Clone, Debug)]
 struct ActiveTarget {
     custom: Option<scene::Wardrobe>,
@@ -893,6 +902,10 @@ struct ActiveTarget {
     male_profile: MaleNudeProfile,
     level: StripLevel,
     nude_retries: u8,
+    model_num: u32,
+    baseline_non_cloth: usize,
+    head_eviction_healed: bool,
+    skip_nude_inject: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -901,6 +914,78 @@ struct AtomicClothBatch {
     steps: Vec<(u32, u32, bool)>,
     retries: u8,
     label: &'static str,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct SavedPresetLook {
+    ped: usize,
+    model_num: u32,
+    look12: [u8; 12],
+    token: u64,
+}
+
+#[derive(Clone, Debug)]
+struct PresetRestoreBatch {
+    ped: usize,
+    model_num: u32,
+    look12: [u8; 12],
+    token: u64,
+    preload_requested: bool,
+    retries: u8,
+    label: &'static str,
+}
+
+/// Session-wide cache of ped model numbers (e.g. non-`fr1` story NPCs like Shirley or incompatible
+/// street pedestrians) where cross-model `fr1` nude-piece injection evicted non-clothing head/body
+/// pieces. Once recorded, future scenes with that model strip clothes cleanly without injecting
+/// incompatible nude meshes.
+static NUDE_INJECT_UNSAFE_MODELS: Mutex<Vec<u32>> = Mutex::new(Vec::new());
+
+fn is_nude_inject_unsafe(model_num: u32) -> bool {
+    if model_num == u32::MAX {
+        return false;
+    }
+    NUDE_INJECT_UNSAFE_MODELS.lock().is_ok_and(|list| list.contains(&model_num))
+}
+
+fn mark_nude_inject_unsafe(model_num: u32) {
+    if model_num == u32::MAX {
+        return;
+    }
+    if let Ok(mut list) = NUDE_INJECT_UNSAFE_MODELS.lock() {
+        if !list.contains(&model_num) && list.len() < 128 {
+            list.push(model_num);
+        }
+    }
+}
+
+#[inline]
+fn head_eviction_detected(native_non_cloth_now: usize, baseline_non_cloth: usize) -> bool {
+    baseline_non_cloth >= 10 && native_non_cloth_now.saturating_add(1) < baseline_non_cloth
+}
+
+/// Recent non-composed (`kind != 3 && kind != 1`) `Look12` applications observed in `hook_apply_outfit`
+/// so `snapshot_preset_look` can also recover a ped's exact preset look even if `OutfitRecord` layout varies.
+static SEEN_PRESET_LOOKS: Mutex<Vec<(usize, [u8; 12])>> = Mutex::new(Vec::new());
+
+fn record_seen_preset_look(ped: usize, look12: [u8; 12]) {
+    if ped < 0x1_0000 {
+        return;
+    }
+    if let Ok(mut list) = SEEN_PRESET_LOOKS.lock() {
+        if let Some(entry) = list.iter_mut().find(|(p, _)| *p == ped) {
+            entry.1 = look12;
+        } else {
+            if list.len() >= 64 {
+                list.remove(0);
+            }
+            list.push((ped, look12));
+        }
+    }
+}
+
+fn find_seen_preset_look(ped: usize) -> Option<[u8; 12]> {
+    SEEN_PRESET_LOOKS.lock().ok()?.iter().find(|(p, _)| *p == ped).map(|&(_, l)| l)
 }
 
 /// Top-layer clothing slot hashes (complete 42-slot VICBBE `FULL_NAKED_STRIP` upper/fullbody coverage;
@@ -1094,6 +1179,8 @@ struct ToastMsg {
 struct DressState {
     menu: scene::Menu,
     atomic_batches: VecDeque<AtomicClothBatch>,
+    preset_restores: VecDeque<PresetRestoreBatch>,
+    saved_preset_looks: Vec<SavedPresetLook>,
     saved: Vec<(usize, Vec<Piece>)>,
     added_nude: Vec<(usize, Vec<Piece>)>,
     targets: Vec<ActiveTarget>,
@@ -1132,6 +1219,8 @@ impl DressState {
         Self {
             menu: scene::Menu::new(),
             atomic_batches: VecDeque::new(),
+            preset_restores: VecDeque::new(),
+            saved_preset_looks: Vec::new(),
             saved: Vec::new(),
             added_nude: Vec::new(),
             targets: Vec::new(),
@@ -1369,7 +1458,19 @@ fn prepare_target(ped: usize, level: StripLevel, is_female: bool) -> ActiveTarge
         }
     }
 
-    ActiveTarget { ped, level, is_female, profile, male_profile, nude_retries: 0, custom: None }
+    ActiveTarget {
+        ped,
+        level,
+        is_female,
+        profile,
+        male_profile,
+        nude_retries: 0,
+        custom: None,
+        model_num: ped_model_number(ped).unwrap_or(u32::MAX),
+        baseline_non_cloth: 0,
+        head_eviction_healed: false,
+        skip_nude_inject: false,
+    }
 }
 
 /// Queues stripping `ped` down to `level`, recording every removed piece for clean exit restoration,
@@ -1387,18 +1488,45 @@ pub fn request_strip(ped: usize, level: StripLevel, is_female: bool) {
     } else {
         add_outfit_locked_ped(ped);
     }
-    let target = prepare_target(ped, level, is_female);
+    let mut target = prepare_target(ped, level, is_female);
     let (profile, male_profile) = (target.profile, target.male_profile);
+    // Snapshot the ped's original `kind == 4` preset Look12 BEFORE our first `req_attach` converts
+    // her from `req_mode == 0` into a `kind == 3` composed outfit, so exit restoration can restore
+    // her 100% intact preset (clothes + head + hair) via `DRESS` (`0x1419E4E60`).
+    let preset_snapshot = if !is_lucia_ped(ped) && !is_jason_ped(ped) {
+        snapshot_preset_look(ped)
+    } else {
+        None
+    };
+    let already_has_preset = STATE
+        .lock()
+        .is_ok_and(|st| st.saved_preset_looks.iter().any(|s| s.ped == ped));
+    let is_unregistered_preset_female = is_female
+        && !is_lucia_ped(ped)
+        && !is_mandy_ped(ped)
+        && !has_registered_female_profile(ped)
+        && (preset_snapshot.is_some()
+            || already_has_preset
+            || ped_comp_diag(ped).is_some_and(|(_, rm)| rm == 0));
+    let cur_model = ped_model_number(ped).unwrap_or(u32::MAX);
+    let skip_nude_inject = is_female
+        && !is_lucia_ped(ped)
+        && !is_mandy_ped(ped)
+        && level != StripLevel::StageLingerie
+        && (is_unregistered_preset_female || is_nude_inject_unsafe(cur_model));
+    target.model_num = cur_model;
+    target.skip_nude_inject = skip_nude_inject;
     let pieces = worn_pieces(ped);
     let mut to_remove: Vec<Piece> = pieces
         .iter()
         .copied()
         .filter(|&p| piece_should_strip_for(p, level, is_female && profile.is_mandy))
         .collect();
+    let baseline_non_cloth = pieces.len().saturating_sub(to_remove.len());
 
     let mut to_add = Vec::new();
     let mut waiting_stage_defs = false;
-    if is_female {
+    if is_female && !skip_nude_inject {
         let req = required_female_pieces(profile, &pieces, level);
         if level == StripLevel::StageLingerie && !req.is_empty() {
             let core_ready = req.iter().take(2).all(|np| item_def_exists(np.item));
@@ -1416,7 +1544,7 @@ pub fn request_strip(ped: usize, level: StripLevel, is_female: bool) {
                 }
             }
         }
-    } else {
+    } else if !is_female {
         for np in required_male_pieces(male_profile, &pieces, level) {
             if !pieces.iter().any(|w| w.item == np.item) && item_def_exists(np.item) {
                 to_add.push(np);
@@ -1430,7 +1558,19 @@ pub fn request_strip(ped: usize, level: StripLevel, is_female: bool) {
     let Ok(mut st) = STATE.lock() else { return };
     let st = &mut *st;
     st.atomic_batches.retain(|b| b.ped != ped || b.label == "pov_restore_upper");
+    st.preset_restores.retain(|b| b.ped != ped);
+    if let Some((look12, token)) = preset_snapshot {
+        if !st.saved_preset_looks.iter().any(|s| s.ped == ped) {
+            st.saved_preset_looks.push(SavedPresetLook { ped, model_num: cur_model, look12, token });
+        }
+    }
+    target.baseline_non_cloth = baseline_non_cloth;
     if let Some(t) = st.targets.iter_mut().find(|t| t.ped == ped) {
+        target.custom = t.custom.clone();
+        target.skip_nude_inject |= t.skip_nude_inject;
+        if t.baseline_non_cloth != 0 {
+            target.baseline_non_cloth = t.baseline_non_cloth;
+        }
         *t = target;
     } else {
         st.targets.push(target);
@@ -1681,7 +1821,8 @@ pub fn request_unlock_all() {
         clear_all_locked_pos_peds();
         clear_all_protected_scene_peds();
     }
-    let restore_pending = st.atomic_batches.iter().any(|b| b.label == "restore");
+    let restore_pending =
+        st.atomic_batches.iter().any(|b| b.label == "restore") || !st.preset_restores.is_empty();
     let unlock_not_before = if restore_pending {
         crate::now_ms().saturating_add(220)
     } else {
@@ -1933,7 +2074,13 @@ pub fn request_restore_ped(ped: usize) {
     clear_outfit_locked_ped(ped);
     let Ok(mut st) = STATE.lock() else { return };
     st.atomic_batches.retain(|b| b.ped != ped || matches!(b.label, "restore" | "pov_restore_upper"));
+    st.preset_restores.retain(|b| b.ped != ped);
     st.targets.retain(|t| t.ped != ped);
+    let preset = st
+        .saved_preset_looks
+        .iter()
+        .position(|s| s.ped == ped)
+        .map(|pos| st.saved_preset_looks.remove(pos));
     let mut steps: Vec<(u32, u32, bool)> = Vec::new();
     if let Some((hp, pieces)) = st.pov_hidden_upper.take() {
         if hp == ped {
@@ -1958,7 +2105,24 @@ pub fn request_restore_ped(ped: usize) {
             steps.push((p.item, var, true));
         }
     }
-    if !steps.is_empty() {
+    if let Some(ps) = preset {
+        let preload_requested = if ps.model_num != u32::MAX {
+            request_preload_look(ps.model_num, ps.look12);
+            true
+        } else {
+            false
+        };
+        st.preset_restores.push_back(PresetRestoreBatch {
+            ped,
+            model_num: ps.model_num,
+            look12: ps.look12,
+            token: ps.token,
+            preload_requested,
+            retries: 0,
+            label: "preset_restore",
+        });
+        HAS_WORK.store(true, Ordering::Release);
+    } else if !steps.is_empty() {
         st.atomic_batches.push_back(AtomicClothBatch { ped, steps, retries: 0, label: "restore" });
         HAS_WORK.store(true, Ordering::Release);
     }
@@ -1968,10 +2132,12 @@ fn queue_restore_all(st: &mut DressState) {
     // A reset may still be waiting for a busy actor when the scene ends.
     // Once saved/added are drained, the pending batch is the only copy.
     st.atomic_batches.retain(|b| matches!(b.label, "restore" | "pov_restore_upper"));
+    st.preset_restores.clear();
     st.targets.clear();
     st.menu.reset();
     let added = std::mem::take(&mut st.added_nude);
     let mut saved = std::mem::take(&mut st.saved);
+    let preset_looks = std::mem::take(&mut st.saved_preset_looks);
     if let Some((hp, upper_pieces)) = st.pov_hidden_upper.take() {
         if let Some((_, list)) = saved.iter_mut().find(|(p, _)| *p == hp) {
             for up in upper_pieces {
@@ -1984,8 +2150,7 @@ fn queue_restore_all(st: &mut DressState) {
         }
     }
 
-    // Collect distinct peds in order (Jason + Mandy) and build one atomic batch per ped:
-    // all injected-nude removals first, then all saved original clothing additions.
+    // Collect distinct peds in order (Jason + partner) and build one restore job per ped.
     let mut peds: Vec<usize> = Vec::new();
     for (ped, _) in &saved {
         if !peds.contains(ped) {
@@ -1995,6 +2160,11 @@ fn queue_restore_all(st: &mut DressState) {
     for (ped, _) in &added {
         if !peds.contains(ped) {
             peds.push(*ped);
+        }
+    }
+    for ps in &preset_looks {
+        if !peds.contains(&ps.ped) {
+            peds.push(ps.ped);
         }
     }
     for ped in peds {
@@ -2019,7 +2189,29 @@ fn queue_restore_all(st: &mut DressState) {
                 steps.push((pc.item, var, true));
             }
         }
-        if !steps.is_empty() {
+        if let Some(ps) = preset_looks.iter().find(|s| s.ped == ped) {
+            let id = u32::from_le_bytes([ps.look12[0], ps.look12[1], ps.look12[2], ps.look12[3]]);
+            let filed = u32::from_le_bytes([ps.look12[4], ps.look12[5], ps.look12[6], ps.look12[7]]);
+            let preload_requested = if ps.model_num != u32::MAX {
+                request_preload_look(ps.model_num, ps.look12);
+                true
+            } else {
+                false
+            };
+            tracing::info!(
+                "intimacy: preset Look12 restore queued for ped={ped:#x} (model={} id={id:#010x} filed={filed:#010x}, preload={preload_requested})",
+                ps.model_num
+            );
+            st.preset_restores.push_back(PresetRestoreBatch {
+                ped,
+                model_num: ps.model_num,
+                look12: ps.look12,
+                token: ps.token,
+                preload_requested,
+                retries: 0,
+                label: "preset_restore",
+            });
+        } else if !steps.is_empty() {
             st.atomic_batches.push_back(AtomicClothBatch { ped, steps, retries: 0, label: "restore" });
         }
     }
@@ -2035,6 +2227,7 @@ pub fn request_restore_all() {
     queue_restore_all(&mut st);
     if !st.atomic_batches.is_empty()
         || st.menu.pending()
+        || !st.preset_restores.is_empty()
         || !st.entity_cmds.is_empty()
         || !st.prop_cmds.is_empty()
         || !st.hidden_objects.is_empty()
@@ -2045,6 +2238,143 @@ pub fn request_restore_all() {
         HAS_WORK.store(true, Ordering::Release);
     } else {
         HAS_WORK.store(false, Ordering::Release);
+    }
+}
+
+/// Snapshots a `req_mode == 0` (`kind == 4`) preset ped's original `Look12` and outfit token from
+/// `CPedComponent` (`[comp + 0x154]` layer count, `[comp + 0x158]` `OutfitRecord*` array, verified
+/// via `PedCompIsReqMode` `0x140ABF950`), cross-checked against `OUTFIT_RECORD_OF` (`0x142778940`).
+fn snapshot_preset_look(ped: usize) -> Option<([u8; 12], u64)> {
+    let b = base();
+    if b == 0 || !is_ped_live(ped) {
+        return None;
+    }
+    let ped_handle = unsafe { rd::<u32>(ped + 0x9C)? };
+    unsafe {
+        let get_comp: extern "win64" fn(u32) -> usize = std::mem::transmute(b + RVA_GET_PED_COMP);
+        let comp = get_comp(ped_handle);
+        if comp < 0x1_0000 {
+            return None;
+        }
+        let is_req_mode: extern "win64" fn(usize) -> u8 = std::mem::transmute(b + RVA_PED_COMP_IS_REQ_MODE);
+        if is_req_mode(comp) != 0 {
+            return None;
+        }
+        let layers = rd::<u32>(comp + 0x154).unwrap_or(0);
+        let layers_ptr = rd::<usize>(comp + 0x158).unwrap_or(0);
+        if layers == 0 || layers > 24 || layers_ptr < 0x1_0000 {
+            return None;
+        }
+        let record = rd::<usize>(layers_ptr).unwrap_or(0);
+        if record < 0x1_0000 {
+            return None;
+        }
+        let kind_byte = rd::<u8>(record + 0x3E8).unwrap_or(0);
+        let kind = kind_byte & 0x0F;
+        if kind == 3 || kind == 1 || kind > 4 {
+            tracing::info!(
+                "intimacy: preset Look12 skip for ped={ped:#x}: layers={layers} record={record:#x} kind_byte={kind_byte:#x}"
+            );
+            return None;
+        }
+        // Note: `kind == 4` preset records legitimately carry `token == 0` at `record + 0x3D8`
+        // (verified on Shirley `model=3957` and in `swap/wears.rs:449-455`); `APPLY_OUTFIT` only
+        // checks `[record + 0x3D8] == passed_token`.
+        let token = rd::<u64>(record + 0x3D8).unwrap_or(0);
+        let record_of: extern "win64" fn(*const u8) -> usize = std::mem::transmute(b + RVA_OUTFIT_RECORD_OF);
+        // 1) Fast path: read Look12 directly from `record + 0x3E0..0x3EC` and verify `record_of(&look12) == record`.
+        if let Some(direct) = rd::<[u8; 12]>(record + 0x3E0) {
+            if record_of(direct.as_ptr()) == record {
+                let id = u32::from_le_bytes([direct[0], direct[1], direct[2], direct[3]]);
+                let filed = u32::from_le_bytes([direct[4], direct[5], direct[6], direct[7]]);
+                tracing::info!(
+                    "intimacy: snapshotted preset Look12 for ped={ped:#x} (id={id:#010x} filed={filed:#010x} kind={kind_byte:#x}, source=record)"
+                );
+                return Some((direct, token));
+            }
+        }
+        // 2) Check preset looks observed in `hook_apply_outfit` for this exact ped.
+        if let Some(seen) = find_seen_preset_look(ped) {
+            if record_of(seen.as_ptr()) == record {
+                let id = u32::from_le_bytes([seen[0], seen[1], seen[2], seen[3]]);
+                let filed = u32::from_le_bytes([seen[4], seen[5], seen[6], seen[7]]);
+                tracing::info!(
+                    "intimacy: snapshotted preset Look12 for ped={ped:#x} (id={id:#010x} filed={filed:#010x}, source=hook_apply_outfit)"
+                );
+                return Some((seen, token));
+            }
+        }
+        // 3) Fallback: scan model's default looks via `RVA_DEFAULT_LOOK` (`0x145B56080`) for exact record match.
+        let model_num = ped_model_number(ped)?;
+        let default_look: extern "win64" fn(*mut u8, u32, u32) = std::mem::transmute(b + RVA_DEFAULT_LOOK);
+        let mut first_id = 0u32;
+        for idx in 0..64u32 {
+            let mut buf = [0u8; 16];
+            default_look(buf.as_mut_ptr(), model_num, idx);
+            let id = u32::from_le_bytes([buf[0], buf[1], buf[2], buf[3]]);
+            if id == 0 || (idx > 0 && id == first_id) {
+                break;
+            }
+            if idx == 0 {
+                first_id = id;
+            }
+            if record_of(buf.as_ptr()) == record {
+                let mut look12 = [0u8; 12];
+                look12.copy_from_slice(&buf[..12]);
+                let filed = u32::from_le_bytes([look12[4], look12[5], look12[6], look12[7]]);
+                tracing::info!(
+                    "intimacy: snapshotted preset Look12 for ped={ped:#x} (model={model_num} idx={idx} id={id:#010x} filed={filed:#010x}, source=default_look)"
+                );
+                return Some((look12, token));
+            }
+        }
+        let d0 = rd::<u32>(record + 0x3E0).unwrap_or(0);
+        let d1 = rd::<u32>(record + 0x3E4).unwrap_or(0);
+        let d2 = rd::<u32>(record + 0x3E8).unwrap_or(0);
+        tracing::info!(
+            "intimacy: preset Look12 miss for ped={ped:#x} (model={model_num} layers={layers} record={record:#x} +3e0=[{d0:#010x},{d1:#010x},{d2:#010x}] token={token:#x})"
+        );
+        None
+    }
+}
+
+/// Restores a ped's exact `kind == 4` preset `Look12` via `DRESS` (`0x1419E4E60`, `mode = 2` replace
+/// all layers — exact verified sequence of `swap/wears.rs:446-456`).
+unsafe fn apply_preset_look_locked(ped: usize, look12: &[u8; 12], saved_token: u64) -> Result<(), u8> {
+    let b = base();
+    if b == 0 || !is_ped_live(ped) {
+        return Err(1);
+    }
+    let Some(ped_handle) = (unsafe { rd::<u32>(ped + 0x9C) }) else { return Err(1) };
+    unsafe {
+        let get_flags: extern "win64" fn(u32) -> usize = std::mem::transmute(b + RVA_GET_PED_FLAGS);
+        let fl = get_flags(ped_handle);
+        if fl >= 0x1_0000 {
+            let b94 = rd::<u8>(fl + 0x94).unwrap_or(0);
+            let b120 = rd::<u8>(fl + 0x120).unwrap_or(0);
+            if (b94 & 0x80) != 0 || (b120 & 0x80) != 0 {
+                return Err(3);
+            }
+        }
+        let record_of: extern "win64" fn(*const u8) -> usize = std::mem::transmute(b + RVA_OUTFIT_RECORD_OF);
+        let dress: extern "win64" fn(usize, *const u8, u8, u64, *const u8, *const u8) -> u8 =
+            std::mem::transmute(b + RVA_DRESS);
+        let record = record_of(look12.as_ptr());
+        if record < 0x1_0000 {
+            // Preset OutfitRecord was evicted while the ped wore a temporary composed outfit;
+            // caller reloads it via `request_preload_look` (`RVA_LOAD_LOOK`) and retries.
+            return Err(2);
+        }
+        let token = rd::<u64>(record + 0x3D8).unwrap_or(saved_token);
+        let blocks = [[0u8; 32]; 2];
+        let done = with_allowed_outfit_apply(|| {
+            dress(ped, look12.as_ptr(), 2, token, blocks[0].as_ptr(), blocks[1].as_ptr())
+        });
+        if done != 0 {
+            Ok(())
+        } else {
+            Err(3)
+        }
     }
 }
 
@@ -2273,7 +2603,7 @@ fn enforce_keep_stripped(now_ms: u64) {
     LAST_KEEP_MS.store(now_ms, Ordering::Relaxed);
     let targets: Vec<ActiveTarget> = {
         let Ok(st) = STATE.lock() else { return };
-        if st.targets.is_empty() || !st.atomic_batches.is_empty() {
+        if st.targets.is_empty() || !st.atomic_batches.is_empty() || !st.preset_restores.is_empty() {
             return;
         }
         st.targets.clone()
@@ -2290,6 +2620,68 @@ fn enforce_keep_stripped(now_ms: u64) {
             continue;
         }
         let cur = worn_pieces(t.ped);
+        // Self-healing head-eviction guard: exclude our own injected nude pieces and any remaining
+        // clothing when comparing against `baseline_non_cloth`. If cross-model `fr1` nude injection
+        // evicted >=2 native non-clothing pieces (head/hair/face on Shirley or ambient peds),
+        // blacklist nude injection for her model, restore her snapshotted preset Look12 so her head
+        // immediately returns, and let the next tick strip clothes ONLY without nude injection.
+        let injected_worn = STATE
+            .lock()
+            .ok()
+            .and_then(|st| {
+                st.added_nude.iter().find(|(p, _)| *p == t.ped).map(|(_, list)| {
+                    list.iter().filter(|a| cur.iter().any(|c| c.item == a.item)).count()
+                })
+            })
+            .unwrap_or(0);
+        let cloth_worn = cur
+            .iter()
+            .filter(|&&p| piece_should_strip_for(p, t.level, t.is_female && t.profile.is_mandy))
+            .count();
+        let native_non_cloth_now = cur.len().saturating_sub(injected_worn).saturating_sub(cloth_worn);
+        if t.is_female
+            && !is_lucia_ped(t.ped)
+            && !is_mandy_ped(t.ped)
+            && t.level != StripLevel::StageLingerie
+            && !t.head_eviction_healed
+            && head_eviction_detected(native_non_cloth_now, t.baseline_non_cloth)
+        {
+            tracing::warn!(
+                "intimacy: detected head/body piece eviction on ped={:#x} (model={}, native_non_cloth={} < baseline={}, worn={}, injected={}) -> disabling nude injection & restoring preset look",
+                t.ped,
+                t.model_num,
+                native_non_cloth_now,
+                t.baseline_non_cloth,
+                cur.len(),
+                injected_worn
+            );
+            mark_nude_inject_unsafe(t.model_num);
+            if let Ok(mut st) = STATE.lock() {
+                if let Some(at) = st.targets.iter_mut().find(|x| x.ped == t.ped) {
+                    at.head_eviction_healed = true;
+                    at.nude_retries = u8::MAX;
+                }
+                if let Some(ps) = st.saved_preset_looks.iter().find(|s| s.ped == t.ped).copied() {
+                    let preload_requested = if ps.model_num != u32::MAX {
+                        request_preload_look(ps.model_num, ps.look12);
+                        true
+                    } else {
+                        false
+                    };
+                    st.preset_restores.push_back(PresetRestoreBatch {
+                        ped: t.ped,
+                        model_num: ps.model_num,
+                        look12: ps.look12,
+                        token: ps.token,
+                        preload_requested,
+                        retries: 0,
+                        label: "heal_head_eviction",
+                    });
+                    HAS_WORK.store(true, Ordering::Release);
+                }
+            }
+            continue;
+        }
         let mut re_strip: Vec<Piece> = cur
             .iter()
             .copied()
@@ -2298,7 +2690,12 @@ fn enforce_keep_stripped(now_ms: u64) {
         let mut re_add = Vec::new();
         let mut stage_complete = false;
         let max_fem_retries = if t.level == StripLevel::StageLingerie { 8 } else { 4 };
-        if t.is_female && t.nude_retries < max_fem_retries {
+        let skip_nude = t.is_female
+            && !is_lucia_ped(t.ped)
+            && !is_mandy_ped(t.ped)
+            && t.level != StripLevel::StageLingerie
+            && (t.skip_nude_inject || t.head_eviction_healed || is_nude_inject_unsafe(t.model_num));
+        if t.is_female && !skip_nude && t.nude_retries < max_fem_retries {
             let req = required_female_pieces(t.profile, &cur, t.level);
             if t.level == StripLevel::StageLingerie && !req.is_empty() {
                 let core_ready = req.iter().take(2).all(|np| item_def_exists(np.item));
@@ -2441,7 +2838,8 @@ fn pump_one_locked(now_ms: u64, allow_entity_cmds: bool) {
                     EntityCmd::Unlock { ped, not_before_ms, .. }
                         if not_before_ms > 0
                             && (now_ms < not_before_ms
-                                || st.atomic_batches.iter().any(|b| b.ped == ped && b.label == "restore")) =>
+                                || st.atomic_batches.iter().any(|b| b.ped == ped && b.label == "restore")
+                                || st.preset_restores.iter().any(|b| b.ped == ped)) =>
                     {
                         deferred.push_back(cmd);
                     }
@@ -2662,6 +3060,71 @@ fn pump_one_locked(now_ms: u64, allow_entity_cmds: bool) {
     }
     enforce_keep_stripped(now_ms);
 
+    // 3.5) Drain preset `Look12` restores (`DRESS`, `0x1419E4E60`) for `req_mode == 0` story NPCs
+    //      and street pedestrians before atomic composed batches.
+    if now_ms.saturating_sub(LAST_STEP_MS.load(Ordering::Relaxed)) >= 40 {
+        let preset_opt = STATE.lock().ok().and_then(|mut st| st.preset_restores.pop_front());
+        if let Some(mut batch) = preset_opt {
+            LAST_STEP_MS.store(now_ms, Ordering::Relaxed);
+            if is_ped_live(batch.ped) {
+                if batch.model_num != u32::MAX {
+                    if let Some((resolved, _)) = take_preloaded_look(batch.model_num) {
+                        batch.look12 = resolved;
+                    }
+                }
+                let res = unsafe { apply_preset_look_locked(batch.ped, &batch.look12, batch.token) };
+                match res {
+                    Ok(()) => {
+                        let id = u32::from_le_bytes([
+                            batch.look12[0],
+                            batch.look12[1],
+                            batch.look12[2],
+                            batch.look12[3],
+                        ]);
+                        tracing::info!(
+                            "intimacy: preset Look12 '{}' applied for ped={:#x} (model={} id={id:#010x}, retries={})",
+                            batch.label,
+                            batch.ped,
+                            batch.model_num,
+                            batch.retries
+                        );
+                    }
+                    Err(2) if batch.retries < 60 => {
+                        if !batch.preload_requested && batch.model_num != u32::MAX {
+                            request_preload_look(batch.model_num, batch.look12);
+                            batch.preload_requested = true;
+                        }
+                        batch.retries = batch.retries.saturating_add(1);
+                        if let Ok(mut st) = STATE.lock() {
+                            st.preset_restores.push_back(batch);
+                        }
+                    }
+                    Err(3) if batch.retries < 60 => {
+                        batch.retries = batch.retries.saturating_add(1);
+                        if let Ok(mut st) = STATE.lock() {
+                            st.preset_restores.push_back(batch);
+                        }
+                    }
+                    Err(code) => {
+                        let id = u32::from_le_bytes([
+                            batch.look12[0],
+                            batch.look12[1],
+                            batch.look12[2],
+                            batch.look12[3],
+                        ]);
+                        tracing::warn!(
+                            "intimacy: preset Look12 '{}' FAILED for ped={:#x} (model={} id={id:#010x}) with Err({code}) after {} retries (skipping destructive req_add fallback)",
+                            batch.label,
+                            batch.ped,
+                            batch.model_num,
+                            batch.retries
+                        );
+                    }
+                }
+            }
+        }
+    }
+
     // 4) Drain atomic clothing batches (strip, keep_stripped, and post-exit restore — 1 atomic
     //    `req_alloc -> req_submit` per ped, retrying cleanly on `Err(3)` flags_busy; ZERO raw `PutPiece`
     //    fallback so `APPLY_OUTFIT`'s 24-layer limit `[comp + 0x154] <= 23` is never overflowed).
@@ -2718,6 +3181,7 @@ fn pump_one_locked(now_ms: u64, allow_entity_cmds: bool) {
         let Ok(st) = STATE.lock() else { return };
         !st.atomic_batches.is_empty()
             || st.menu.pending()
+            || !st.preset_restores.is_empty()
             || !st.targets.is_empty()
             || !st.locked.is_empty()
             || !st.entity_cmds.is_empty()
@@ -3059,6 +3523,14 @@ pub extern "win64" fn hook_apply_outfit(
     a7: usize,
     a8: usize,
 ) -> u8 {
+    if !is_outfit_locked_ped(ped) && is_valid_ptr(appearance) {
+        if let Some(look12) = unsafe { rd::<[u8; 12]>(appearance) } {
+            let kind = look12[8] & 0x0F;
+            if kind != 3 && kind != 1 && kind <= 4 {
+                record_seen_preset_look(ped, look12);
+            }
+        }
+    }
     if is_outfit_locked_ped(ped) && !ALLOW_OUTFIT_APPLY.with(|c| c.get()) {
         let n = BLOCKED_OUTFIT_APPLIES.fetch_add(1, Ordering::Relaxed);
         if n < 8 {
@@ -3425,6 +3897,25 @@ mod tests {
         assert!(!POV_UPPER_HIDE_SLOTS.contains(&joaat32("bodylowers")));
         assert!(!POV_UPPER_HIDE_SLOTS.contains(&joaat32("male_genitals")));
         assert!(!POV_UPPER_HIDE_SLOTS.contains(&joaat32("genitalhair")));
+    }
+
+    #[test]
+    fn head_eviction_guard_catches_shirley_piece_drop_and_caches_unsafe_model() {
+        // Shirley: 28 baseline -> 21 native non-cloth after fr1 nude injection (-7 pieces).
+        assert!(head_eviction_detected(21, 28));
+        // Ambient ped 0x276094ec0: 23 baseline -> 21 native non-cloth (-2 pieces, lost 215 facial bones).
+        assert!(head_eviction_detected(21, 23));
+        // Normal intact ped (0 or 1 piece delta) must NOT false-trigger.
+        assert!(!head_eviction_detected(28, 28));
+        assert!(!head_eviction_detected(27, 28));
+        // Low baseline (< 10) never false-triggers.
+        assert!(!head_eviction_detected(5, 8));
+
+        let test_model = 0x7FFF_3957u32;
+        assert!(!is_nude_inject_unsafe(test_model));
+        mark_nude_inject_unsafe(test_model);
+        assert!(is_nude_inject_unsafe(test_model));
+        assert!(!is_nude_inject_unsafe(u32::MAX));
     }
 }
 

@@ -443,6 +443,10 @@ mod tests {
             male_profile: MaleNudeProfile::jason_native(),
             level: StripLevel::None,
             nude_retries: 0,
+            model_num: u32::MAX,
+            baseline_non_cloth: 0,
+            head_eviction_healed: false,
+            skip_nude_inject: false,
         };
         let other = Piece { variant: BASE_VARIANT, ..EARRINGS };
         reconcile(&mut st, &target, &[other], vec![]);
