@@ -28,7 +28,7 @@ pub fn set_call_site(call_site: CallSiteFn) {
     let _ = CALL_SITE.set(call_site);
 }
 
-/// Stores the mapped title's TLS slot index (provided by `xinput1_4.dll` or `larp-loader`).
+/// Stores the mapped title's TLS slot index (provided by `xinput1_4.dll` or lrp-loader).
 pub fn set_title_tls_index(index: u32) {
     TITLE_TLS_INDEX.store(index, Ordering::Release);
 }

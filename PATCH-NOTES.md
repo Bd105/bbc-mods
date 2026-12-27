@@ -145,7 +145,7 @@ Close the game and update the mod pack to **v0.7.78**. If you used the #114 test
 
 ### Find your BBCVIHook mod folders
 
-Open **Mods → BBCVIHook** in the manager to see where Luau scripts, ViceHook scripts, VISE-style plugins and BBCVIHook SDK plugins go. **Open launcher folder** takes you to the folder containing `mods.ini` for VODKA or LARP. The [folder guide](https://github.com/fxceless/BBCVIHook#where-to-put-your-mods) is available in English and Simplified Chinese in the manager.
+Open **Mods → BBCVIHook** in the manager to see where Luau scripts, ViceHook scripts, VISE-style plugins and BBCVIHook SDK plugins go. **Open launcher folder** takes you to the folder containing `mods.ini` for VODKA or LARP. The [folder guide](https://github.com/Bd105/BBCVIHook#where-to-put-your-mods) is available in English and Simplified Chinese in the manager.
 
 ### Body Studio v1.5.4
 
@@ -163,7 +163,7 @@ Fixed a timeout that could leave VI Emotes 1.0.23 stuck on Office Chariot. The w
 
 Close the game and choose **Update Mods** in BBC Mod Manager. Your BBCVIHook setting and installed scripts stay in place. VI Emotes is a separate download and needs no changes.
 
-[BBCVIHook release and SDK](https://github.com/fxceless/BBCVIHook/releases/tag/v0.5.9.4)
+[BBCVIHook release and SDK](https://github.com/Bd105/BBCVIHook/releases/tag/v0.5.9.4)
 
 ---
 
@@ -175,7 +175,7 @@ Script-based mods work. Animation-based mods can fail because of conflicts.
 
 Use **Update Mods** in BBC Mod Manager. Open **Mods → BBCVIHook** to change the startup switch. The hook defaults to on and respects your saved setting. Restart the game after changing it. Install trusted scripts separately.
 
-[Setup and SDK](https://github.com/fxceless/BBCVIHook)
+[Setup and SDK](https://github.com/Bd105/BBCVIHook)
 
 ---
 
