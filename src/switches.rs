@@ -266,6 +266,12 @@ impl ChoiceEntry {
 static CHOICES: Mutex<Vec<ChoiceEntry>> = Mutex::new(Vec::new());
 /// The groups (tabs) in the order their first switch or choice was registered.
 static ORDER: Mutex<Vec<&'static str>> = Mutex::new(Vec::new());
+/// Optional tab sort priority per group (lower values appear earlier; default `0`).
+static GROUP_PRIORITY: Mutex<Vec<(&'static str, i32)>> = Mutex::new(Vec::new());
+/// Optional relative placement rules: `(group, anchor, after)`.
+static GROUP_ANCHORS: Mutex<Vec<(&'static str, &'static str, bool)>> = Mutex::new(Vec::new());
+/// Optional sub-section heading per row key, allowing plugins to group rows inside any tab.
+static ROW_SECTIONS: Mutex<Vec<(&'static str, &'static str)>> = Mutex::new(Vec::new());
 /// Switch/choice/text keys in registration order, so a tab can mix kinds.
 static ROW_ORDER: Mutex<Vec<(&'static str, RowKind, &'static str)>> = Mutex::new(Vec::new());
 
@@ -384,10 +390,100 @@ pub fn is_essential_group(group: &str) -> bool {
         .any(|(row_group, _, key)| *row_group == group && key.starts_with("essentials."))
 }
 
+/// Sets a tab group's sort priority (lower numbers appear first; default `0`).
+pub fn set_group_order(group: &'static str, priority: i32) {
+    let mut list = GROUP_PRIORITY.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((_, existing)) = list.iter_mut().find(|(g, _)| *g == group) {
+        *existing = priority;
+    } else {
+        list.push((group, priority));
+    }
+}
+
+/// Places `group` directly after `anchor` (works even if `anchor` registers later).
+pub fn place_group_after(group: &'static str, anchor: &'static str) {
+    place_group_relative(group, anchor, true);
+}
+
+/// Places `group` directly before `anchor` (works even if `anchor` registers later).
+pub fn place_group_before(group: &'static str, anchor: &'static str) {
+    place_group_relative(group, anchor, false);
+}
+
+fn place_group_relative(group: &'static str, anchor: &'static str, after: bool) {
+    if group == anchor {
+        return;
+    }
+    let mut list = GROUP_ANCHORS.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((_, existing_anchor, existing_after)) = list.iter_mut().find(|(g, _, _)| *g == group) {
+        *existing_anchor = anchor;
+        *existing_after = after;
+    } else {
+        list.push((group, anchor, after));
+    }
+}
+
+/// Assigns a row (switch, choice, slider, or text field) to a named sub-section inside its tab.
+pub fn set_row_section(key: &'static str, section: &'static str) {
+    let mut list = ROW_SECTIONS.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((_, existing)) = list.iter_mut().find(|(k, _)| *k == key) {
+        *existing = section;
+    } else {
+        list.push((key, section));
+    }
+}
+
+/// Returns the registered sub-section heading for `key`, if any.
+pub fn row_section(key: &str) -> Option<&'static str> {
+    ROW_SECTIONS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .iter()
+        .find(|(k, _)| *k == key)
+        .map(|(_, s)| *s)
+}
+
+fn resolve_group_order(
+    order: &[&'static str],
+    priorities: &[(&'static str, i32)],
+    anchors: &[(&'static str, &'static str, bool)],
+) -> Vec<&'static str> {
+    let mut sorted: Vec<&'static str> = order.to_vec();
+    sorted.sort_by_key(|g| {
+        priorities
+            .iter()
+            .find(|(pg, _)| *pg == *g)
+            .map(|(_, p)| *p)
+            .unwrap_or(0)
+    });
+    for &(group, anchor, after) in anchors {
+        if group == anchor {
+            continue;
+        }
+        let Some(src) = sorted.iter().position(|g| *g == group) else {
+            continue;
+        };
+        if !sorted.iter().any(|g| *g == anchor) {
+            continue;
+        }
+        let item = sorted.remove(src);
+        let Some(target) = sorted.iter().position(|g| *g == anchor) else {
+            sorted.push(item);
+            continue;
+        };
+        let insert_at = if after { target + 1 } else { target };
+        sorted.insert(insert_at, item);
+    }
+    sorted
+}
+
 fn tabs_filtered(
     keep_essential: bool,
 ) -> Vec<(&'static str, Vec<SwitchEntry>, Vec<ChoiceEntry>, Vec<SliderEntry>)> {
-    let order = ORDER.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    let raw_order = ORDER.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    let priorities = GROUP_PRIORITY.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    let anchors = GROUP_ANCHORS.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    let order = resolve_group_order(&raw_order, &priorities, &anchors);
     let switches = switches().clone();
     let choices = CHOICES.lock().unwrap_or_else(|e| e.into_inner()).clone();
     let sliders = SLIDERS.lock().unwrap_or_else(|e| e.into_inner()).clone();
@@ -918,5 +1014,23 @@ mod tests {
         assert!(!apply_coord_edit(&mut buf, Some('a'), false, false, 16));
         assert!(apply_coord_edit(&mut buf, None, true, false, 16));
         assert_eq!(buf, "-12.5 ");
+    }
+
+    #[test]
+    fn resolve_group_order_applies_priority_and_anchors() {
+        let base = ["Alpha", "BBC VI", "Beta", "Plugins"];
+        let priorities = [("Beta", -10), ("Alpha", 5)];
+        let anchors = [("Plugins", "BBC VI", true), ("Alpha", "BBC VI", false)];
+        let ordered = resolve_group_order(&base, &priorities, &anchors);
+        assert_eq!(ordered, vec!["Beta", "Alpha", "BBC VI", "Plugins"]);
+    }
+
+    #[test]
+    fn row_section_registers_and_updates() {
+        set_row_section("test.section.item", "General");
+        assert_eq!(row_section("test.section.item"), Some("General"));
+        set_row_section("test.section.item", "Plugins");
+        assert_eq!(row_section("test.section.item"), Some("Plugins"));
+        assert_eq!(row_section("test.section.missing"), None);
     }
 }

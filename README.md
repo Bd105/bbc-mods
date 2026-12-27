@@ -1,19 +1,19 @@
-# bbc-mods
+﻿# bbc-mods
 
-In-game pause-menu **Mod Settings**, gameplay mods, a universal DLL mod loader, and **BBC Mod Manager** for **[LarpCity (LARP)](https://github.com/larpcity/larp/releases)** and **[VODKA](https://github.com/skuza-oss/vodka/releases)**.
+In-game pause-menu **Mod Settings**, gameplay mods, a universal DLL mod loader, and **BBC Mod Manager** for **LRP** and **VDA**.
 
 # Attach your log files when reporting a bug
 
 **Vague bug reports without logs will be closed and locked automatically.** If that happens, open a new issue with your logs, launcher name and version, BBC Mods version, and the exact steps that caused the problem.
 
 1. **Save your logs before restarting.** Reproduce the problem, close the game, and copy the files before launching again. BBC Mods overwrites `bbc-mods.log` on startup.
-2. **Find the `logs` folder.** On **VODKA**, it’s next to `vodka.exe`. On **LARP**, it’s next to the `bin` folder.
+2. **Find the `logs` folder.** On **VDA**, it’s next to `vda.exe`. On **LRP**, it’s next to the `bin` folder.
 3. **Include `bbc-mods.log`** and the affected mod’s log, such as `vi-body.log` or `salon-plus.log`. If `bbc-mods.log` is missing, use `bbc-loader.log` or a launcher crash log. For crashes, also include `data\7952987A\crashes.log` if available.
 4. **Attach the files to the issue description.** Remove private information first. Drag in the `.log` or `.txt` files, or a `.zip` containing them. Wait for GitHub’s upload link to appear before submitting.
 
 # BBCVIHook replaces VISE and ViceHook
 
-BBC Mods includes [BBCVIHook](https://github.com/fxceless/BBCVIHook), which loads compatible VISE plugins and ViceHook scripts. [Install these mods directly in the BBCVIHook folders](#where-to-put-bbcvihook-mods). You don’t need to install either loader separately.
+BBC Mods includes [BBCVIHook](https://github.com/Bd105/BBCVIHook), which loads compatible VISE plugins and ViceHook scripts. [Install these mods directly in the BBCVIHook folders](#where-to-put-bbcvihook-mods). You don’t need to install either loader separately.
 
 Because BBCVIHook handles script loading, we support it directly and don’t provide support for standalone installations of VISE or ViceHook.
 
@@ -23,17 +23,17 @@ I’ve experienced harassment and racist abuse from some members of the modding 
 
 **Updating BBC Mods**
 
-Close the game and open BBC Mod Manager with your existing VODKA or LARP folder selected. Under **Settings → Updates**, choose **Check for updates**. Choose **Update Manager** for v0.3.87 and **Update Mods** if the mod pack hasn’t updated automatically. Check that mod support shows **v0.7.87**.
+Close the game and open BBC Mod Manager with your existing VDA or LRP folder selected. Under **Settings → Updates**, choose **Check for updates**. Choose **Update Manager** for v0.3.87 and **Update Mods** if the mod pack hasn’t updated automatically. Check that mod support shows **v0.7.87**.
 
 ## What's new in v0.7.87
 
 ### Proton and Wine compatibility
 
-BBC Mods can now load on setups that lack the D3D11 function used for Strangers portraits. Bundled VISF v0.1.42 checks for that function when taking a photo. If it’s missing, the contact stays in your phone without a new portrait. Thanks to [nullexxx](https://github.com/fxceless/bbc-mods/pull/161) for the fix and for testing on GE-Proton 11-19 with LarpCity 1.4 RC4.
+BBC Mods can now load on setups that lack the D3D11 function used for Strangers portraits. Bundled VISF v0.1.42 checks for that function when taking a photo. If it’s missing, the contact stays in your phone without a new portrait. Thanks to [nullexxx](https://github.com/fxceless/bbc-mods/pull/161) for the fix and for testing on GE-Proton 11-19 with LRP 1.4 RC4.
 
 ### Chinese translations
 
-Chinese now covers more in-game menus, Siren messages, Body Studio options and launcher errors. The manager also clarifies which VODKA keyboard preset works without a numpad. Thanks to [BulkCooper](https://github.com/fxceless/bbc-mods/pull/157) for the translations.
+Chinese now covers more in-game menus, Siren messages, Body Studio options and launcher errors. The manager also clarifies which VDA keyboard preset works without a numpad. Thanks to [BulkCooper](https://github.com/fxceless/bbc-mods/pull/157) for the translations.
 
 ## What's new in v0.7.86
 
@@ -98,7 +98,7 @@ Thanks to [mxft](https://github.com/mxft) for [#124](https://github.com/fxceless
 
 ### VISF v0.1.35
 
-- **Strangers** can now find the phone archive from the launch command, `LARP_GAME_DIR`, or the launcher's `game-dir.txt` and `launcher-config.json`. This fixes the case where the switch turned itself off because VISF couldn't find the game folder.
+- **Strangers** can now find the phone archive from the launch command, `LRP_GAME_DIR`, or the launcher's `game-dir.txt` and `launcher-config.json`. This fixes the case where the switch turned itself off because VISF couldn't find the game folder.
 - **Physics strength** now has two sliders under **Pause → Mod Settings → Intimacy**. Adjust breast and butt movement independently from 0% to 200% in 5% steps. Your existing on and off settings carry over as 100% and 0%.
 - **Wall positions** now use automatic alignment for Wall Seduction. Wall Pinned & Lifted and Wall Pressed From Behind limit added movement to 45% and respect lower settings.
 - **Roadside clients** take a little longer to notice Lucia. You can keep her fully clothed. Changing outfits affects the wait and the odds without restarting the timer.
@@ -124,20 +124,20 @@ Custom solo `.panim` poses have a separate strength slider under **Pause → Mod
 
 ## What's new in v0.7.77
 
-- **BBC Mod Manager v0.3.77** shows [where to put BBCVIHook mods](#where-to-put-bbcvihook-mods) under **Mods → BBCVIHook**. Select **Open launcher folder** to start in the right place for VODKA or LARP.
+- **BBC Mod Manager v0.3.77** shows [where to put BBCVIHook mods](#where-to-put-bbcvihook-mods) under **Mods → BBCVIHook**. Select **Open launcher folder** to start in the right place for VDA or LRP.
 - **Body Studio v1.5.4** keeps Lucia’s earrings off after you remove them through **Accessories** in the safehouse or car wardrobe. Browsing other pairs leaves your selection alone. [#109](https://github.com/fxceless/bbc-mods/issues/109)
 
 ## What's new in v0.7.76
 
-**[BBCVIHook 0.5.9.4](https://github.com/fxceless/BBCVIHook/releases/tag/v0.5.9.4)** fixes a VI Emotes 1.0.23 timeout after selecting Office Chariot. You can switch dances, walk to cancel, and start another dance. The original mod files work as installed.
+**[BBCVIHook 0.5.9.4](https://github.com/Bd105/BBCVIHook/releases/tag/v0.5.9.4)** fixes a VI Emotes 1.0.23 timeout after selecting Office Chariot. You can switch dances, walk to cancel, and start another dance. The original mod files work as installed.
 
 BBC Mod Manager 0.3.76 keeps your existing BBCVIHook setting under **Mods → BBCVIHook**.
 
 ## What's new in v0.7.75
 
-**[BBCVIHook 0.5.9.3](https://github.com/fxceless/BBCVIHook)** is included in BBC Mod Manager 0.3.75. Script-based mods work. Animation-based mods can fail because of conflicts.
+**[BBCVIHook 0.5.9.3](https://github.com/Bd105/BBCVIHook)** is included in BBC Mod Manager 0.3.75. Script-based mods work. Animation-based mods can fail because of conflicts.
 
-Open **Mods → BBCVIHook** to control script loading on the next launch. The switch defaults to on. Install trusted scripts separately. For hook issues, use the [BBCVIHook issue tracker](https://github.com/fxceless/BBCVIHook/issues).
+Open **Mods → BBCVIHook** to control script loading on the next launch. The switch defaults to on. Install trusted scripts separately. For hook issues, use the [BBCVIHook issue tracker](https://github.com/Bd105/BBCVIHook/issues).
 
 ## What's new in v0.7.74
 
@@ -231,18 +231,18 @@ Automatic offers are off by default. Enable **Pause Menu → Mod Settings → In
 
 ## Strangers on Jason’s phone
 
-Strangers is included in the normal mod DLL for stock VODKA and LARP. It needs no separate setup or texture patch. In **Mod Settings → Intimacy**, turn on **Intimacy Framework** and **Strangers (Jason's Phone)**. Strangers is off by default. Leave **Club & Street Flirting (Jason & Lucia)** on to meet new contacts (Strangers only saves Jason's flirts for now).
+Strangers is included in the normal mod DLL for stock VDA and LRP. It needs no separate setup or texture patch. In **Mod Settings → Intimacy**, turn on **Intimacy Framework** and **Strangers (Jason's Phone)**. Strangers is off by default. Leave **Club & Street Flirting (Jason & Lucia)** on to meet new contacts (Strangers only saves Jason's flirts for now).
 
 After a successful flirt, open Strangers on Jason's phone. Like a card to message the contact through WhatUp! and invite her back in her saved outfit. Press **Y** or **Delete** twice on a card to remove it. Restart to reuse a deleted slot.
 
 Up to 31 contacts and their portraits stay in the local `strangers` folder beside the runner. A portrait uses one frame from the focused game window only. If Windows blocks capture or the game loses focus, the contact stays saved without a new photo.
 
-## Launcher Support: LarpCity (LARP) & VODKA
+## Launcher Support: LRP & VDA
 
 All BBC Mods and VISF are loaded via a **universal, version-independent DLL loader** (`xinput1_4.dll` + `bbc_mods.dll`):
 
-- **LarpCity (LARP)** (`v1.2.2+` through `v1.4+`, both **NVIDIA** and **AMD** builds): Installs into `bin\xinput1_4.dll`, `bin\bbc_mods.dll`, `bin\mods\custom_radio.dll`, `bin\mods\chainsaw.dll`, `bin\mods\vi_body.dll`, `bin\mods\car_wardrobe.dll`, `bin\mods\lucia_emotes.dll`, `mods\lucia_emotes\poses\*`, and `mods\intimacy\packs\*` without ever replacing `bin\larp.exe` — stays intact across upstream **[larpcity/larp](https://github.com/larpcity/larp/releases)** updates.
-- **VODKA** (`v0.6.3–v0.7.0+` flat layout): Installs `xinput1_4.dll` and `bbc_mods.dll` beside `vodka.exe` (with `mods\custom_radio.dll`, `mods\chainsaw.dll`, `mods\vi_body.dll`, `mods\car_wardrobe.dll`, `mods\lucia_emotes.dll`, `mods\lucia_emotes\poses\*`, and `mods\intimacy\packs\*` in the VODKA root) without touching `vodka.exe` or `vodka-launcher.exe`. Works seamlessly with **VODKA Launcher**, preserves all mods across VODKA's built-in updater, and shares raw mouse input non-invasively with VODKA's aiming thread.
+- **LRP** (`v1.2.2+` through `v1.4+`, both **NVIDIA** and **AMD** builds): Installs into `bin\xinput1_4.dll`, `bin\bbc_mods.dll`, `bin\mods\custom_radio.dll`, `bin\mods\chainsaw.dll`, `bin\mods\vi_body.dll`, `bin\mods\car_wardrobe.dll`, `bin\mods\lucia_emotes.dll`, `mods\lucia_emotes\poses\*`, and `mods\intimacy\packs\*` without ever replacing `bin\lrp.exe` — stays intact across upstream **LRP** updates.
+- **VDA** (`v0.6.3–v0.7.0+` flat layout): Installs `xinput1_4.dll` and `bbc_mods.dll` beside `vda.exe` (with `mods\custom_radio.dll`, `mods\chainsaw.dll`, `mods\vi_body.dll`, `mods\car_wardrobe.dll`, `mods\lucia_emotes.dll`, `mods\lucia_emotes\poses\*`, and `mods\intimacy\packs\*` in the VDA root) without touching `vda.exe` or `vda-launcher.exe`. Works seamlessly with **VDA Launcher**, preserves all mods across VDA's built-in updater, and shares raw mouse input non-invasively with VDA's aiming thread.
 - **Supports extra drop-in DLL plugins** in `mods\*.dll` exporting `extern "C" fn bbc_mod_init(base: usize, tls_index: u32)`.
 
 ---
@@ -251,13 +251,13 @@ All BBC Mods and VISF are loaded via a **universal, version-independent DLL load
 
 1. Open **[Releases](../../releases)** and download **`BBC-Mod-Manager.exe`** from the latest release.
 2. Run it. *(If Windows SmartScreen warns because the exe is unsigned, click **More info → Run anyway**.)*
-3. **Install** tab, Step 1: Choose **LARP** or **VODKA** — BBC Mod Manager auto-detects nearby **LARP** (`bin\larp.exe`) and **VODKA** (`vodka.exe`) folders, remembers both separately, and lets you switch between them in 1 click (or click **Browse** to pick any folder). No launcher yet? Click **Get LARP** or **Get VODKA**.
-   - On **LARP**, when a newer upstream release is out on **[larpcity/larp](https://github.com/larpcity/larp/releases)**, Step 1 shows an **Update to vX.Y.Z** button that updates LARP in place while keeping your mods, `mods.ini`, `options.ini`, `launch.ps1`, saves (`data\`), and shader cache (`cache\`) intact.
-   - On **VODKA**, BBC Mod Manager auto-selects `vodka-launcher.exe` (changing the Play button to **Open VODKA**), auto-detects your the Xbox title `gameDir` from `launcher-config.json` for both the 1-click **Pester & Fappages UI Art Patcher** and **Mandy Areola Patcher**, and lets VODKA Launcher's own updater handle VODKA updates while keeping all BBC mods intact.
-4. Step 2: Click **Install**. The manager downloads the universal mod package (`bbc-mods-universal-*.zip`), verifies its SHA-256 checksum, and installs `xinput1_4.dll`, `bbc_mods.dll`, `custom_radio.dll`, `chainsaw.dll`, `vi_body.dll`, `car_wardrobe.dll`, `lucia_emotes.dll` (+ starter solo `.panim` poses), and VISF `.panim` animation packs into the right layout for LARP or VODKA automatically.
-5. **Mods** tab: Toggle the mods you want and click **Play** (or **Open VODKA**). You can also toggle them live in-game under **Pause Menu → Mod Settings**.
+3. **Install** tab, Step 1: Choose **LRP** or **VDA** — BBC Mod Manager auto-detects nearby **LRP** (`bin\lrp.exe`) and **VDA** (`vda.exe`) folders, remembers both separately, and lets you switch between them in 1 click (or click **Browse** to pick any folder). No launcher yet? Click **Get LRP** or **Get VDA**.
+   - On **LRP**, when a newer upstream release is out on **LRP**, Step 1 shows an **Update to vX.Y.Z** button that updates LRP in place while keeping your mods, `mods.ini`, `options.ini`, `launch.ps1`, saves (`data\`), and shader cache (`cache\`) intact.
+   - On **VDA**, BBC Mod Manager auto-selects `vda-launcher.exe` (changing the Play button to **Open VDA**), auto-detects your the Xbox title `gameDir` from `launcher-config.json` for both the 1-click **Pester & Fappages UI Art Patcher** and **Mandy Areola Patcher**, and lets VDA Launcher's own updater handle VDA updates while keeping all BBC mods intact.
+4. Step 2: Click **Install**. The manager downloads the universal mod package (`bbc-mods-universal-*.zip`), verifies its SHA-256 checksum, and installs `xinput1_4.dll`, `bbc_mods.dll`, `custom_radio.dll`, `chainsaw.dll`, `vi_body.dll`, `car_wardrobe.dll`, `lucia_emotes.dll` (+ starter solo `.panim` poses), and VISF `.panim` animation packs into the right layout for LRP or VDA automatically.
+5. **Mods** tab: Toggle the mods you want and click **Play** (or **Open VDA**). You can also toggle them live in-game under **Pause Menu → Mod Settings**.
 
-- **Automatic updates**: On launch, BBC Mod Manager checks `fxceless/bbc-mods` for newer mod packs (toggleable under **Settings → Updates → Auto-update mods**) and notifies you if a newer `BBC-Mod-Manager.exe` is out (1-click self-update).
+- **Automatic updates**: On launch, BBC Mod Manager checks `Bd105/bbc-mods` for newer mod packs (toggleable under **Settings → Updates → Auto-update mods**) and notifies you if a newer `BBC-Mod-Manager.exe` is out (1-click self-update).
 - **Undo anytime**: Click **Restore** on Step 4 to cleanly remove installed mod DLLs (`xinput1_4.dll`, `bbc_mods.dll`, `mods\custom_radio.dll`, `mods\chainsaw.dll`, `mods\vi_body.dll`, `mods\car_wardrobe.dll`, `mods\lucia_emotes.dll`). Your `mods.ini`, `custom-radios\`, `mods\lucia_emotes\poses\`, and launcher exe stay untouched.
 - **Controls**: Mouse, keyboard (`↑`/`↓`/`←`/`→`, `Enter`, `Esc`, `Q`/`E` for tabs, `P` to play), or controller (D-pad / stick, `A`/`B`, `LB`/`RB`, `Start`).
 - **Requirements**: Windows 10 or 11 (WebView2 runtime, pre-installed on Windows 11). Needs no administrator rights and modifies nothing outside your launcher folder.
@@ -268,7 +268,7 @@ All BBC Mods and VISF are loaded via a **universal, version-independent DLL load
 
 Close the game. In **BBC Mod Manager → Mods → BBCVIHook**, check **Enable BBCVIHook on launch**. Only install mods you trust.
 
-Start in the launcher folder that contains `mods.ini`. On **VODKA**, this is the folder with `vodka.exe`. On **LARP**, it’s the folder containing `bin`. Keep BBCVIHook mods outside `bin`.
+Start in the launcher folder that contains `mods.ini`. On **VDA**, this is the folder with `vda.exe`. On **LRP**, it’s the folder containing `bin`. Keep BBCVIHook mods outside `bin`.
 
 Extract the mod and copy its files to the matching folder. Create any missing folders.
 
@@ -281,7 +281,7 @@ Extract the mod and copy its files to the matching folder. Create any missing fo
 
 For example, place `MyMod.luau` directly at `mods\BBCVIHook\scripts\MyMod.luau`. Keep the mod’s libraries and media in their original subfolders. Leave the bundled `compat` and `lib` folders intact.
 
-Launch the game after copying the files. For ZIP inspection and troubleshooting, see the [BBCVIHook setup guide](https://github.com/fxceless/BBCVIHook/blob/main/COMPATIBILITY.md).
+Launch the game after copying the files. For ZIP inspection and troubleshooting, see the [BBCVIHook setup guide](https://github.com/Bd105/BBCVIHook/blob/main/COMPATIBILITY.md).
 
 ### Install Kerosene with BBCVIHook
 
@@ -289,7 +289,7 @@ Launch the game after copying the files. For ZIP inspection and troubleshooting,
 2. Extract the Kerosene ZIP to a temporary folder. Skip its installer. Leave the ZIP’s `xinput1_4.dll` and `ViceHook.dll` in the temporary folder so you keep the BBC Mods loader and BBCVIHook’s compatibility files.
 3. From the ZIP’s `mods` folder, copy **only `Kerosene.asi` and the entire `Kerosene` folder** into `mods\BBCVIHook\vice\`. Keep them side by side and preserve all subfolders.
 
-Your launcher folder should look like this on both VODKA and LARP. On LARP, `mods` goes beside `bin`.
+Your launcher folder should look like this on both VDA and LRP. On LRP, `mods` goes beside `bin`.
 
 ```text
 Launcher folder/
@@ -315,13 +315,13 @@ The radio wheel expands when you have more than 30 stations in total. Use **LT /
 
 If you installed the [original wheel patch](https://github.com/fxceless/bbc-mods/issues/55) and New Game stops at `0x03BDDB83`, check `logs\custom-radio.log` for `custom icons via RequestTiledTex`. That patch can keep icon requests alive when the game unloads the store ([#85](https://github.com/fxceless/bbc-mods/issues/85)). The corrected build logs `streaming=on-demand` when it registers the icon store.
 
-Close the game and restore the bundled `custom_radio.dll` from your BBC Mods release to `mods\` on VODKA or `bin\mods\` on LARP. On LARP, move any override at `mods\custom_radio.dll` outside the plugin folders first. Keep your `custom-radios\` folder and `mods.ini`.
+Close the game and restore the bundled `custom_radio.dll` from your BBC Mods release to `mods\` on VDA or `bin\mods\` on LRP. On LRP, move any override at `mods\custom_radio.dll` outside the plugin folders first. Keep your `custom-radios\` folder and `mods.ini`.
 
 ### Easiest Way: Use the GUI Station Editor (`Edit-Radio-Stations.cmd`)
 
 You do **not** need to edit any text files to create stations or change radio options:
 
-1. In **BBC Mod Manager → Mods → Custom Radio & Free Spotify**, click **Edit Radio Stations** — **or** open your LARP / VODKA folder and double-click **`custom-radios\Edit-Radio-Stations.cmd`**.
+1. In **BBC Mod Manager → Mods → Custom Radio & Free Spotify**, click **Edit Radio Stations** — **or** open your LRP / VDA folder and double-click **`custom-radios\Edit-Radio-Stations.cmd`**.
 2. Use the buttons in the window to manage your stations:
    - **+ Add YouTube Playlist**: Paste any YouTube playlist or video link (the station name auto-fills from YouTube). If `yt-dlp` / `ffmpeg` aren't installed yet, click **Install YouTube Tools** at the bottom once.
    - **+ Add Local Music Folder**: Pick any existing folder of `MP3 / WAV / FLAC / M4A / AAC / OGG / WMA` songs on your PC, or create a new folder inside `custom-radios\`.
@@ -492,7 +492,7 @@ cargo build --release --manifest-path manager/Cargo.toml
 To package a release zip and update `manager/catalog.json`:
 
 ```powershell
-gh release download v0.5.9.4 --repo fxceless/BBCVIHook -p BBCVIHook-0.5.9.4-win64.zip -O bbcvi-hook.zip
+gh release download v0.5.9.4 --repo Bd105/BBCVIHook -p BBCVIHook-0.5.9.4-win64.zip -O bbcvi-hook.zip
 python tools/make-release.py `
   --universal `
   --hook-kit bbcvi-hook.zip `
@@ -519,7 +519,7 @@ Automated builds and GitHub Releases are configured in [`.github/workflows/relea
 
 ## The Settings File (`mods.ini`)
 
-Mod Settings saves its choices to `mods.ini` in your launcher root folder (the folder above `bin\larp.exe` on LARP, or directly beside `vodka.exe` on VODKA; override with `BBC_MODS_INI`). You can edit it while the game is closed:
+Mod Settings saves its choices to `mods.ini` in your launcher root folder (the folder above `bin\lrp.exe` on LRP, or directly beside `vda.exe` on VDA; override with `BBC_MODS_INI`). You can edit it while the game is closed:
 
 ```ini
 ; Mod Settings (pause menu > Mod Settings). 1 = on, 0 = off. Written by the game.
@@ -592,13 +592,13 @@ pub extern "C" fn bbc_mod_init(base: usize, tls_index: u32) {
 }
 ```
 
-and drop the `.dll` into `<launcher folder>\bin\mods\` (LARP) or `<launcher folder>\mods\` (VODKA).
+and drop the `.dll` into `<launcher folder>\bin\mods\` (LRP) or `<launcher folder>\mods\` (VDA).
 
 ---
 
 ## How It Works (Short Version)
 
-- **`loader/` (`xinput1_4.dll`)**: Forwards all XInput calls to `<System32>\xinput1_4.dll` and swaps only the host runner's (`larp.exe` or `vodka.exe`, skipping GUI wrappers like `vodka-launcher.exe`) IAT slot for `LoadLibraryExW` to detect the mapped title image, capture its static TLS index before redirection, and arm a one-shot entry trampoline that loads `bbc_mods.dll` (and `mods\*.dll`) right before the title executes its first instruction.
+- **`loader/` (`xinput1_4.dll`)**: Forwards all XInput calls to `<System32>\xinput1_4.dll` and swaps only the host runner's (`lrp.exe` or `vda.exe`, skipping GUI wrappers like `vda-launcher.exe`) IAT slot for `LoadLibraryExW` to detect the mapped title image, capture its static TLS index before redirection, and arm a one-shot entry trampoline that loads `bbc_mods.dll` (and `mods\*.dll`) right before the title executes its first instruction.
 - **`src/pause_entries.rs` & `src/native_screen.rs`**: Clones the stock Settings pause entry with the title's own widget clone routine (safely clearing shared lists to prevent double-frees), detects focus when launched, and populates native tabs, toggles, and choice sliders directly from registered mods.
 
 ## License

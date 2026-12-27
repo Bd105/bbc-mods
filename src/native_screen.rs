@@ -795,33 +795,99 @@ fn build(kind: u32) -> Screen {
                 } else if group_key == "Essentials" {
                     essentials_sections(&mut next, &mut screen, title_slot, &ordered, &choices, &list)
                 } else {
-                    let mut rows = Vec::new();
-                    if ordered.is_empty() {
-                        for c in choices {
-                            push_choice_row(&mut next, c, &mut rows, &mut screen);
-                        }
-                        for t in list {
-                            push_switch_row(&mut next, t, &mut rows, &mut screen);
-                        }
-                    } else {
+                    let has_dynamic_sections = ordered.iter().any(|row| {
+                        let key = match row {
+                            crate::switches::RowRef::Choice(c) => c.key,
+                            crate::switches::RowRef::Switch(t) => t.key,
+                            crate::switches::RowRef::Text(t) => t.key,
+                        };
+                        crate::switches::row_section(key).is_some()
+                    }) || sliders.iter().any(|s| crate::switches::row_section(s.key).is_some());
+
+                    if has_dynamic_sections {
+                        let mut buckets: Vec<(Option<&'static str>, Vec<usize>)> = Vec::new();
+                        let push_to_bucket = |buckets: &mut Vec<(Option<&'static str>, Vec<usize>)>,
+                                              section: Option<&'static str>,
+                                              row_ix: usize| {
+                            if let Some((_, rows)) = buckets.iter_mut().find(|(s, _)| *s == section) {
+                                rows.push(row_ix);
+                            } else {
+                                buckets.push((section, vec![row_ix]));
+                            }
+                        };
                         for row in ordered {
-                            match row {
+                            let (key, mut temp) = match row {
                                 crate::switches::RowRef::Choice(c) => {
-                                    push_choice_row(&mut next, c, &mut rows, &mut screen);
+                                    let mut r = Vec::new();
+                                    push_choice_row(&mut next, c, &mut r, &mut screen);
+                                    (c.key, r)
                                 }
                                 crate::switches::RowRef::Switch(t) => {
-                                    push_switch_row(&mut next, t, &mut rows, &mut screen);
+                                    let mut r = Vec::new();
+                                    push_switch_row(&mut next, t, &mut r, &mut screen);
+                                    (t.key, r)
                                 }
                                 crate::switches::RowRef::Text(t) => {
-                                    push_text_row(&mut next, t, &mut rows, &mut screen);
+                                    let mut r = Vec::new();
+                                    push_text_row(&mut next, t, &mut r, &mut screen);
+                                    (t.key, r)
+                                }
+                            };
+                            let section = crate::switches::row_section(key);
+                            for row_ix in temp.drain(..) {
+                                push_to_bucket(&mut buckets, section, row_ix);
+                            }
+                        }
+                        for s in sliders {
+                            let mut r = Vec::new();
+                            push_slider_row(&mut next, s, &mut r, &mut screen);
+                            let section = crate::switches::row_section(s.key);
+                            for row_ix in r {
+                                push_to_bucket(&mut buckets, section, row_ix);
+                            }
+                        }
+                        buckets
+                            .into_iter()
+                            .map(|(sec, rows)| {
+                                let slot = match sec {
+                                    Some(name) => {
+                                        let tr = crate::lang::tr(name);
+                                        alloc_slot(&mut next, &tr.to_uppercase())
+                                    }
+                                    None => title_slot,
+                                };
+                                ScreenSection { title_slot: slot, rows }
+                            })
+                            .collect()
+                    } else {
+                        let mut rows = Vec::new();
+                        if ordered.is_empty() {
+                            for c in choices {
+                                push_choice_row(&mut next, c, &mut rows, &mut screen);
+                            }
+                            for t in list {
+                                push_switch_row(&mut next, t, &mut rows, &mut screen);
+                            }
+                        } else {
+                            for row in ordered {
+                                match row {
+                                    crate::switches::RowRef::Choice(c) => {
+                                        push_choice_row(&mut next, c, &mut rows, &mut screen);
+                                    }
+                                    crate::switches::RowRef::Switch(t) => {
+                                        push_switch_row(&mut next, t, &mut rows, &mut screen);
+                                    }
+                                    crate::switches::RowRef::Text(t) => {
+                                        push_text_row(&mut next, t, &mut rows, &mut screen);
+                                    }
                                 }
                             }
                         }
+                        for s in sliders {
+                            push_slider_row(&mut next, s, &mut rows, &mut screen);
+                        }
+                        vec![ScreenSection { title_slot, rows }]
                     }
-                    for s in sliders {
-                        push_slider_row(&mut next, s, &mut rows, &mut screen);
-                    }
-                    vec![ScreenSection { title_slot, rows }]
                 };
                 screen.tabs.push(ScreenTab { cat_id: HASH_PREFIX | title, group: group_key, sections });
             }

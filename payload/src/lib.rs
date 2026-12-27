@@ -302,6 +302,42 @@ pub unsafe extern "C" fn bbc_sdk_register_essential_group(group: *const c_char) 
     bbc_mods::switches::register_essential_group(group);
 }
 
+/// Sets a tab group's sort priority (lower numbers appear earlier; default `0`).
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn bbc_sdk_set_group_order(group: *const c_char, priority: i32) {
+    let Some(group) = leak_cstr(group) else {
+        return;
+    };
+    bbc_mods::switches::set_group_order(group, priority);
+}
+
+/// Places `group` directly after `anchor` in its screen's tab bar (works even if `anchor` registers later).
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn bbc_sdk_place_group_after(group: *const c_char, anchor: *const c_char) {
+    let (Some(group), Some(anchor)) = (leak_cstr(group), leak_cstr(anchor)) else {
+        return;
+    };
+    bbc_mods::switches::place_group_after(group, anchor);
+}
+
+/// Places `group` directly before `anchor` in its screen's tab bar (works even if `anchor` registers later).
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn bbc_sdk_place_group_before(group: *const c_char, anchor: *const c_char) {
+    let (Some(group), Some(anchor)) = (leak_cstr(group), leak_cstr(anchor)) else {
+        return;
+    };
+    bbc_mods::switches::place_group_before(group, anchor);
+}
+
+/// Assigns a settings row (switch, choice, slider, or text field) to a named sub-section inside its tab.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn bbc_sdk_set_row_section(key: *const c_char, section: *const c_char) {
+    let (Some(key), Some(section)) = (leak_cstr(key), leak_cstr(section)) else {
+        return;
+    };
+    bbc_mods::switches::set_row_section(key, section);
+}
+
 /// Logs an info line from a plugin DLL into `logs/bbc-mods.log`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn bbc_sdk_log(utf8_ptr: *const u8, utf8_len: usize) {
