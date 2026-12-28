@@ -1,4 +1,8 @@
-﻿# bbc-mods
+﻿<p align="center">
+  <img src="assets/bbc-mods-logo-gold-transparent.png" alt="BBC Mods logo" width="200">
+</p>
+
+# bbc-mods
 
 In-game pause-menu **Mod Settings**, gameplay mods, a universal DLL mod loader, and **BBC Mod Manager** for **LRP** and **VDA**.
 
