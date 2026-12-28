@@ -622,6 +622,22 @@ and drop the `.dll` into `<launcher folder>\bin\mods\` (LRP) or `<launcher folde
 
 - **`loader/` (`xinput1_4.dll`)**: Forwards all XInput calls to `<System32>\xinput1_4.dll` and swaps only the host runner's (`lrp.exe` or `vda.exe`, skipping GUI wrappers like `vda-launcher.exe`) IAT slot for `LoadLibraryExW` to detect the mapped title image, capture its static TLS index before redirection, and arm a one-shot entry trampoline that loads `bbc_mods.dll` (and `mods\*.dll`) right before the title executes its first instruction.
 - **`src/pause_entries.rs` & `src/native_screen.rs`**: Clones the stock Settings pause entry with the title's own widget clone routine (safely clearing shared lists to prevent double-frees), detects focus when launched, and populates native tabs, toggles, and choice sliders directly from registered mods.
+## Credits
+
+### Original mod
+
+BBC Mods was originally created by [Hyphen/ELEVEN](https://github.com/fxceless) (`fxceless`). This project is a fork of the original [bbc-mods](https://github.com/fxceless/bbc-mods) repository.
+
+If you would like to support the original author, donations are optional:
+
+- PayPal: [paypal.me/mdemps97](https://paypal.me/mdemps97)
+- Solana: `CxTwYSmhWvukdpx4X1ngaEDWbMqghGHCtB8XfsSkQQpU`
+
+### This fork
+
+This fork is maintained separately by [Bd](https://github.com/Bd105) (`Bd105`). Any donations are appreciated.
+
+- Ko-fi: [ko-fi.com/bd105](https://ko-fi.com/bd105)
 
 ## License
 
