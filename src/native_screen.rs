@@ -846,6 +846,9 @@ fn build(kind: u32) -> Screen {
                                 push_to_bucket(&mut buckets, section, row_ix);
                             }
                         }
+                        // Native section list orders highest sort_order first, so place default (None)
+                        // last in `buckets` so it gets the highest sort_order and renders at the top.
+                        buckets.sort_by_key(|(sec, _)| sec.is_none());
                         buckets
                             .into_iter()
                             .map(|(sec, rows)| {

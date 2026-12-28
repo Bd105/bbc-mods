@@ -88,6 +88,72 @@ const ENTRY_IS_ANY_CONVERSATION_PLAYING: &[u8] = &[
 const RVA_UI_FRONTEND_ACTIVE: usize = 0x0984_8C01;
 const RVA_USER_PAUSE: usize = 0x0ABB_E2E0;
 const RVA_MENU_PAUSE: usize = 0x0ABB_E2E1;
+
+// Verified 1.0.2.1 `ioPad` array for DualSense / PlayStation HID input (matches intimacy & essentials).
+const RVA_IOPAD0: usize = 0x09AB_1CE0;
+const IOPAD_STRIDE: usize = 0x4B0;
+const PAD_CONNECTED_OFF: usize = 0x045C;
+const PAD_CUR_BUTTONS_OFF: usize = 0x30;
+const PAD_LEFT_TRIGGER_OFF: usize = 0x48;
+const PAD_RIGHT_TRIGGER_OFF: usize = 0x4C;
+const PAD_BUTTONS_OFF: usize = 0x4A8;
+
+/// Translates the title's `ioPad` button bitmask (`[pad + 0x4A8] | [pad + 0x30]`) into XInput `wButtons`.
+#[inline]
+pub fn translate_iopad_buttons(bits: u32) -> u16 {
+    let mut out = 0u16;
+    if bits & (1 << 2) != 0 { out |= 0x0100; } // LB / L1
+    if bits & (1 << 3) != 0 { out |= 0x0200; } // RB / R1
+    if bits & (1 << 4) != 0 { out |= 0x8000; } // Y / Triangle
+    if bits & (1 << 5) != 0 { out |= 0x2000; } // B / Circle
+    if bits & (1 << 6) != 0 { out |= 0x1000; } // A / Cross
+    if bits & (1 << 7) != 0 { out |= 0x4000; } // X / Square
+    if bits & (1 << 8) != 0 { out |= 0x0020; } // Back
+    if bits & (1 << 9) != 0 { out |= 0x0040; } // L3
+    if bits & (1 << 10) != 0 { out |= 0x0080; } // R3
+    if bits & (1 << 11) != 0 { out |= 0x0010; } // Start
+    if bits & (1 << 12) != 0 { out |= 0x0001; } // D-Pad Up
+    if bits & (1 << 13) != 0 { out |= 0x0008; } // D-Pad Right
+    if bits & (1 << 14) != 0 { out |= 0x0002; } // D-Pad Down
+    if bits & (1 << 15) != 0 { out |= 0x0004; } // D-Pad Left
+    out
+}
+
+/// Reads live DualSense / PlayStation `ioPad[0..4]` buttons + L2/R2 triggers via RPM-safe reads.
+/// Returns `Some((xinput_buttons, lt_u8, rt_u8))` when at least one `ioPad` reports connected.
+pub fn read_iopad_buttons_and_triggers() -> Option<(u16, u8, u8)> {
+    let base = BASE.load(Ordering::Acquire);
+    if base == 0 {
+        return None;
+    }
+    let mut any_connected = false;
+    let mut btns = 0u16;
+    let mut lt_max = 0u8;
+    let mut rt_max = 0u8;
+    for idx in 0..4usize {
+        let pad = base + RVA_IOPAD0 + idx * IOPAD_STRIDE;
+        if read::<u8>(pad + PAD_CONNECTED_OFF).unwrap_or(0) == 0 {
+            continue;
+        }
+        any_connected = true;
+        let raw_4a8 = read::<u32>(pad + PAD_BUTTONS_OFF).unwrap_or(0);
+        let raw_30 = read::<u32>(pad + PAD_CUR_BUTTONS_OFF).unwrap_or(0);
+        btns |= translate_iopad_buttons(raw_4a8 | raw_30);
+        let lt_f = read::<f32>(pad + PAD_LEFT_TRIGGER_OFF).unwrap_or(0.0);
+        let rt_f = read::<f32>(pad + PAD_RIGHT_TRIGGER_OFF).unwrap_or(0.0);
+        if lt_f.is_finite() {
+            let c = lt_f.clamp(0.0, 1.0);
+            let v = if c < 0.02 { 0 } else { (c * 255.0).round() as u8 };
+            lt_max = lt_max.max(v);
+        }
+        if rt_f.is_finite() {
+            let c = rt_f.clamp(0.0, 1.0);
+            let v = if c < 0.02 { 0 } else { (c * 255.0).round() as u8 };
+            rt_max = rt_max.max(v);
+        }
+    }
+    any_connected.then_some((btns, lt_max, rt_max))
+}
 const RVA_SYS_PAUSE: usize = 0x0744_6278;
 const RVA_CAM_GAMEPLAY_DIRECTOR: usize = 0x099F_ECE8;
 const RVA_CAM_DOMINANT_DIRECTOR: usize = 0x098C_14E8;
@@ -102,6 +168,9 @@ static LAST_LOGGED_CONVERSATION: AtomicBool = AtomicBool::new(false);
 static MUTE_GAME_RADIO: AtomicBool = AtomicBool::new(false);
 
 static GAME_STATE_BITS: AtomicU8 = AtomicU8::new(0);
+static LIVE_PAUSED: AtomicBool = AtomicBool::new(false);
+static LIVE_PAUSED_READY: AtomicBool = AtomicBool::new(false);
+static LAST_LOGGED_PAUSED: AtomicBool = AtomicBool::new(false);
 static LAST_GAME_STATION_PTR: AtomicUsize = AtomicUsize::new(0);
 static GAME_RADIO_SLIDER_BITS: AtomicU32 = AtomicU32::new(1.0_f32.to_bits());
 static GAME_DYNAMIC_DUCK_BITS: AtomicU32 = AtomicU32::new(1.0_f32.to_bits());
@@ -139,12 +208,54 @@ pub fn set_mute_game_radio(mute: bool) {
     MUTE_GAME_RADIO.store(mute, Ordering::Release);
 }
 
+#[inline]
+fn resolve_paused(state_bits: u8, live_ready: bool, live_paused: bool) -> bool {
+    if live_ready {
+        live_paused
+    } else {
+        (state_bits & BIT_PAUSED) != 0
+    }
+}
+
+/// Reads the title's live pause/frontend flags via `ReadProcessMemory`.
+/// Safe from background threads so pause detection keeps working even while
+/// `bbc_sdk_script_frame_v1` stops dispatching during the Pause Menu
+/// (`RVA_GAME_CLOCK_MAIN + 4` freezes when paused).
+fn read_live_paused(base: usize) -> bool {
+    if base == 0 {
+        return false;
+    }
+    read::<u8>(base + RVA_UI_FRONTEND_ACTIVE).unwrap_or(0) != 0
+        || read::<u8>(base + RVA_USER_PAUSE).unwrap_or(0) != 0
+        || read::<u8>(base + RVA_MENU_PAUSE).unwrap_or(0) != 0
+        || read::<u8>(base + RVA_SYS_PAUSE).unwrap_or(0) != 0
+}
+
+/// Polls pause/frontend flags directly from the coordinator thread (~25 Hz, safe via RPM)
+/// so Pause Menu entry/exit is observed immediately even when script frames stop advancing.
+pub fn poll_pause_state() {
+    let base = BASE.load(Ordering::Relaxed);
+    if base == 0 {
+        return;
+    }
+    let paused = read_live_paused(base);
+    LIVE_PAUSED.store(paused, Ordering::Release);
+    LIVE_PAUSED_READY.store(true, Ordering::Release);
+    if LAST_LOGGED_PAUSED.swap(paused, Ordering::Relaxed) != paused {
+        tracing::info!("custom-radio: menu/game pause -> {paused}");
+    }
+}
+
 pub fn snapshot() -> GameSnapshot {
     let b = GAME_STATE_BITS.load(Ordering::Acquire);
     GameSnapshot {
         player_ready: (b & BIT_PLAYER_READY) != 0,
         in_vehicle: (b & BIT_IN_VEHICLE) != 0,
-        paused: (b & BIT_PAUSED) != 0,
+        paused: resolve_paused(
+            b,
+            LIVE_PAUSED_READY.load(Ordering::Acquire),
+            LIVE_PAUSED.load(Ordering::Acquire),
+        ),
         in_cutscene: (b & BIT_CUTSCENE) != 0,
         in_conversation: (b & BIT_CONVERSATION) != 0,
         game_station_ptr: LAST_GAME_STATION_PTR.load(Ordering::Acquire),
@@ -498,10 +609,9 @@ pub fn poll_from_script_tick() {
     }
     let mut bits: u8 = 0;
 
-    let paused = read::<u8>(base + RVA_UI_FRONTEND_ACTIVE).unwrap_or(0) != 0
-        || read::<u8>(base + RVA_USER_PAUSE).unwrap_or(0) != 0
-        || read::<u8>(base + RVA_MENU_PAUSE).unwrap_or(0) != 0
-        || read::<u8>(base + RVA_SYS_PAUSE).unwrap_or(0) != 0;
+    let paused = read_live_paused(base);
+    LIVE_PAUSED.store(paused, Ordering::Release);
+    LIVE_PAUSED_READY.store(true, Ordering::Release);
     if paused {
         bits |= BIT_PAUSED;
     }
@@ -550,4 +660,36 @@ pub fn poll_from_script_tick() {
     }
 
     GAME_STATE_BITS.store(bits, Ordering::Release);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn resolve_paused_falls_back_to_script_bit_before_live_poll() {
+        assert!(!resolve_paused(0, false, false));
+        assert!(resolve_paused(BIT_PAUSED, false, false));
+        assert!(!resolve_paused(0, false, true));
+    }
+
+    #[test]
+    fn resolve_paused_prefers_live_poll_when_script_frames_freeze() {
+        assert!(resolve_paused(0, true, true));
+        assert!(!resolve_paused(BIT_PAUSED, true, false));
+    }
+
+    #[test]
+    fn read_live_paused_returns_false_for_null_base() {
+        assert!(!read_live_paused(0));
+    }
+
+    #[test]
+    fn translate_iopad_buttons_maps_dualsense_controls_to_xinput() {
+        assert_eq!(translate_iopad_buttons(1 << 3), 0x0200); // R1 -> RB
+        assert_eq!(translate_iopad_buttons(1 << 6), 0x1000); // Cross -> A
+        assert_eq!(translate_iopad_buttons(1 << 7), 0x4000); // Square -> X
+        assert_eq!(translate_iopad_buttons(1 << 10), 0x0080); // R3 -> R3
+        assert_eq!(translate_iopad_buttons((1 << 12) | (1 << 13) | (1 << 14) | (1 << 15)), 0x000F); // D-Pad
+    }
 }

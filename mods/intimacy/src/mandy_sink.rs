@@ -811,13 +811,21 @@ pub static ORIG_CONTROL_UPDATE: AtomicUsize = AtomicUsize::new(0);
 pub extern "win64" fn hook_control_update() {
     if crate::is_scene_active() {
         unsafe { crate::rva::lock_gameplay_controls_for_frame(crate::rva::ControlLockMode::FullScene) };
-    } else if crate::bootycall::crib_prompts_visible() {
-        let kb = crate::keybinds::current();
-        let (pad_mask, kb_mods) = if crate::is_kbm_input_active() {
-            (0, kb.crib_used_kb_modifiers())
+    } else {
+        let mut pad_mask = if crate::is_post_exit_weapon_guard_active() {
+            crate::gamepad::BTN_LB | crate::gamepad::BTN_RB
         } else {
-            (kb.crib_used_pad_modifiers(), crate::keybinds::KbModSet::EMPTY)
+            0
         };
+        let mut kb_mods = crate::keybinds::KbModSet::EMPTY;
+        if crate::bootycall::crib_prompts_visible() {
+            let kb = crate::keybinds::current();
+            if crate::is_kbm_input_active() {
+                kb_mods = kb.crib_used_kb_modifiers();
+            } else {
+                pad_mask |= kb.crib_used_pad_modifiers();
+            }
+        }
         if pad_mask != 0 || !kb_mods.is_empty() {
             unsafe {
                 crate::rva::lock_gameplay_controls_for_frame(

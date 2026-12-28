@@ -244,6 +244,7 @@ impl FurnitureState {
 static STATE: Mutex<FurnitureState> = Mutex::new(FurnitureState::new());
 static LAST_SCAN_MS: AtomicU64 = AtomicU64::new(0);
 static HAS_ACTIVE_TARGET: AtomicBool = AtomicBool::new(false);
+static ACTIVE_TARGET_IS_CAR: AtomicBool = AtomicBool::new(false);
 
 /// Yaw (radians) placing an actor's **local `-Y`** along world direction `dir` (XY plane).
 /// Verified against `skeleton.rs::anchor_ped_matrix` (`fwd = (-sin(yaw), cos(yaw))` -> `-fwd = (sin(yaw), -cos(yaw))`)
@@ -1993,6 +1994,7 @@ pub fn scan_context_targets(
     };
 
     HAS_ACTIVE_TARGET.store(result.is_some(), Ordering::Release);
+    ACTIVE_TARGET_IS_CAR.store(result.is_some_and(|(p, _)| p.kind.is_car()), Ordering::Release);
     if let Ok(mut st) = STATE.lock() {
         st.veh_tracker = tracker;
         let new_sig = match result {
@@ -2048,6 +2050,13 @@ pub fn scan_context_targets(
 #[inline]
 pub fn has_active_target() -> bool {
     HAS_ACTIVE_TARGET.load(Ordering::Acquire)
+}
+
+/// Fast lock-free check returning `true` when the active context target is vehicle-based (`[X/B]`),
+/// so the hardcoded on-foot `Hold L2 + Triangle` (`LT + Y`) gate never triggers inside/beside cars.
+#[inline]
+pub fn active_target_is_car() -> bool {
+    ACTIVE_TARGET_IS_CAR.load(Ordering::Acquire)
 }
 
 /// Verified Jack of Hearts (`NM19_CLB_1_BESPOKE`) plush VIP booth chair archetype keys.
@@ -2276,6 +2285,7 @@ pub fn active_targets() -> Option<(FurnitureTarget, Option<FurnitureTarget>)> {
 /// Clears active nearby targets (e.g. when companion is dismissed or scene starts).
 pub fn clear_active_target() {
     HAS_ACTIVE_TARGET.store(false, Ordering::Release);
+    ACTIVE_TARGET_IS_CAR.store(false, Ordering::Release);
     LAST_SCAN_MS.store(0, Ordering::Relaxed);
     if let Ok(mut st) = STATE.lock() {
         st.active_primary = None;

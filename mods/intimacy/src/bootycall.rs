@@ -2790,6 +2790,7 @@ unsafe fn pump_guest_locked(
                             || (pveh.is_none() && mveh.is_none() && dist <= LIVE_PARTNER_PROMPT_DIST_M));
                     if can_interact {
                         keep_work = true;
+                        let show_onfoot = crate::is_kbm_input_active() || crate::lt_interact_held();
                         let player_yaw = crate::rva::entity_yaw(player);
                         if let Some((prim, sec)) = crate::furniture::scan_context_targets(
                             player,
@@ -2802,18 +2803,27 @@ unsafe fn pump_guest_locked(
                             mveh,
                             now_ms,
                         ) {
-                            CRIB_PROMPTS_VISIBLE.store(false, Ordering::Release);
-                            DISMISS_PROMPT_VISIBLE.store(false, Ordering::Release);
-                            FURNITURE_PROMPT_VISIBLE.store(true, Ordering::Release);
-                            let p_lbl = format!("Use {} with {partner_name}", prim.kind.prompt_noun());
-                            let s_lbl = sec.map(|t| format!("Use {} with {partner_name}", t.kind.prompt_noun()));
-                            crate::prompt::set_furniture_prompts(
-                                Some(&p_lbl),
-                                s_lbl.as_deref(),
-                                prim.kind.is_car(),
-                                None,
-                            );
-                        } else if pveh.is_none() && mveh.is_none() {
+                            if prim.kind.is_car() || show_onfoot {
+                                CRIB_PROMPTS_VISIBLE.store(false, Ordering::Release);
+                                DISMISS_PROMPT_VISIBLE.store(false, Ordering::Release);
+                                FURNITURE_PROMPT_VISIBLE.store(true, Ordering::Release);
+                                let p_lbl = format!("Use {} with {partner_name}", prim.kind.prompt_noun());
+                                let s_lbl = sec.map(|t| format!("Use {} with {partner_name}", t.kind.prompt_noun()));
+                                crate::prompt::set_furniture_prompts(
+                                    Some(&p_lbl),
+                                    s_lbl.as_deref(),
+                                    prim.kind.is_car(),
+                                    None,
+                                );
+                            } else {
+                                CRIB_PROMPTS_VISIBLE.store(false, Ordering::Release);
+                                DISMISS_PROMPT_VISIBLE.store(false, Ordering::Release);
+                                FURNITURE_PROMPT_VISIBLE.store(false, Ordering::Release);
+                                if !crate::fappages::wants_book_prompt() {
+                                    crate::prompt::hide_all();
+                                }
+                            }
+                        } else if pveh.is_none() && mveh.is_none() && show_onfoot {
                             FURNITURE_PROMPT_VISIBLE.store(false, Ordering::Release);
                             CRIB_PROMPTS_VISIBLE.store(true, Ordering::Release);
                             DISMISS_PROMPT_VISIBLE.store(false, Ordering::Release);
@@ -2822,7 +2832,7 @@ unsafe fn pump_guest_locked(
                                 crate::keybinds::crib_kb_to_icon_pad(kb.get(crate::keybinds::Action::SpendTime))
                                     .unwrap_or(crate::keybinds::PadBind::NONE)
                             } else {
-                                kb.get_pad(crate::keybinds::PadAction::SpendTime)
+                                crate::keybinds::PadBind::NONE
                             };
                             let p_lbl = format!("Spend Time With {partner_name}");
                             crate::prompt::set_prompts_with_binds(
@@ -3689,21 +3699,31 @@ unsafe fn pump_guest_locked(
                 };
                 let pair_ff = st.owner_protagonist == ActiveProtagonist::Lucia && !spec.is_male();
                 let target = target.filter(|(prim, _)| !pair_ff || prim.kind == crate::furniture_catalog::FurnitureKind::Bed);
+                let show_onfoot = crate::is_kbm_input_active() || crate::lt_interact_held();
                 if let Some((prim, sec)) = target {
-                    let show_dismiss = on_foot_near && !prim.kind.is_car();
-                    CRIB_PROMPTS_VISIBLE.store(false, Ordering::Release);
-                    DISMISS_PROMPT_VISIBLE.store(show_dismiss, Ordering::Release);
-                    FURNITURE_PROMPT_VISIBLE.store(true, Ordering::Release);
-                    let p_lbl = format!("Use {} with {}", prim.kind.prompt_noun(), spec.display_name);
-                    let s_lbl = sec.map(|t| format!("Use {} with {}", t.kind.prompt_noun(), spec.display_name));
-                    let dismiss_arg = show_dismiss.then_some((s_dismiss_lbl.as_str(), secondary_bind));
-                    crate::prompt::set_furniture_prompts(Some(&p_lbl), s_lbl.as_deref(), prim.kind.is_car(), dismiss_arg);
-                } else if show_base_crib_prompts {
+                    if prim.kind.is_car() || show_onfoot {
+                        let show_dismiss = on_foot_near && !prim.kind.is_car();
+                        CRIB_PROMPTS_VISIBLE.store(false, Ordering::Release);
+                        DISMISS_PROMPT_VISIBLE.store(show_dismiss, Ordering::Release);
+                        FURNITURE_PROMPT_VISIBLE.store(true, Ordering::Release);
+                        let p_lbl = format!("Use {} with {}", prim.kind.prompt_noun(), spec.display_name);
+                        let s_lbl = sec.map(|t| format!("Use {} with {}", t.kind.prompt_noun(), spec.display_name));
+                        let dismiss_arg = show_dismiss.then_some((s_dismiss_lbl.as_str(), secondary_bind));
+                        crate::prompt::set_furniture_prompts(Some(&p_lbl), s_lbl.as_deref(), prim.kind.is_car(), dismiss_arg);
+                    } else {
+                        CRIB_PROMPTS_VISIBLE.store(false, Ordering::Release);
+                        DISMISS_PROMPT_VISIBLE.store(false, Ordering::Release);
+                        FURNITURE_PROMPT_VISIBLE.store(false, Ordering::Release);
+                        if !crate::fappages::wants_book_prompt() {
+                            crate::prompt::hide_all();
+                        }
+                    }
+                } else if show_base_crib_prompts && show_onfoot {
                     FURNITURE_PROMPT_VISIBLE.store(false, Ordering::Release);
                     CRIB_PROMPTS_VISIBLE.store(true, Ordering::Release);
                     DISMISS_PROMPT_VISIBLE.store(true, Ordering::Release);
                     let p_lbl = if group_nearby {
-                        "Spend Time (Pair / Trio)".to_owned()
+                        "Spend Time (Pair / Trio)".to_string()
                     } else if spec.is_paying_client {
                         format!("Entertain {} (Dance / VIP)", spec.display_name)
                     } else {
@@ -3715,7 +3735,7 @@ unsafe fn pump_guest_locked(
                         Some(&s_dismiss_lbl),
                         secondary_bind,
                     );
-                } else if on_foot_near {
+                } else if on_foot_near && show_onfoot {
                     // Outdoors (or after finishing a truck-bed / car / wall scene) — always keep
                     // native "Send <Name> Home" available so the player can dismiss their date anywhere!
                     FURNITURE_PROMPT_VISIBLE.store(false, Ordering::Release);

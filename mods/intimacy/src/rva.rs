@@ -4826,6 +4826,21 @@ pub unsafe fn remove_player_cash_locked(amount_usd: u32) -> Option<CashDeductRes
 /// `CControlMgr::UpdateIdleCheck()` (`0x14085EA30`, called at `0x14085E819` right after
 /// `CControl::Update()` `0x142232FF0` and VODKA/LARP's `native_actions` hook finish — BEFORE
 /// Weapon Wheel, Cellphone, HUD, Camera, Movement, or `scrThread` read any input!).
+pub const RVA_SET_CURRENT_PED_WEAPON: usize = 0x04AA_2E50;
+pub const UNARMED_SPEC_HASH: u32 = 0x5595_784F;
+
+/// Switches `ped` to unarmed (`UNARMED_SPEC_HASH`), holstering any equipped weapon
+/// back into inventory/pocket without removing it.
+pub fn holster_ped_weapon(ped: usize) {
+    let b = base();
+    if b == 0 || !is_valid_ptr(ped) {
+        return;
+    }
+    let f: unsafe extern "win64" fn(usize, u32, u8, u32, u8, u8, u32) =
+        unsafe { std::mem::transmute(b + RVA_SET_CURRENT_PED_WEAPON) };
+    unsafe { f(ped, UNARMED_SPEC_HASH, 1, 0, 0, 0, 0) };
+}
+
 pub const RVA_CONTROL_UPDATE: usize = 0x0085_EA30;
 pub const ENTRY_CONTROL_UPDATE: &[u8] = &[0x41, 0x56, 0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x38];
 
@@ -4937,6 +4952,7 @@ pub unsafe fn lock_gameplay_controls_for_frame(mode: ControlLockMode) {
     // Resolve all target inputs BEFORE locking `map + 0x08` (`hash_to_input` takes the mutex internally!).
     const PAD_MOD_SUPPRESSIONS: &[(u32, &str)] = &[
         (crate::gamepad::BTN_LB, "INPUT_OPEN_WHEEL_MENU"),
+        (crate::gamepad::BTN_LB, "INPUT_SELECT_WEAPON"),
         (crate::gamepad::BTN_RB, "INPUT_COVER"),
         (crate::gamepad::BTN_LT, "INPUT_AIM"),
         (crate::gamepad::BTN_RT, "INPUT_ATTACK"),

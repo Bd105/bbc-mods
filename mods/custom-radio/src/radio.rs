@@ -545,6 +545,10 @@ fn coordinator_thread(rt: Arc<Runtime>, mut volume: volume::VolumeMemory) {
     loop {
         std::thread::sleep(Duration::from_millis(40));
 
+        // Poll live pause/frontend flags (~25 Hz via RPM) BEFORE ducking/snapshot so Pause Menu
+        // pauses music even when `bbc_sdk_script_frame_v1` freezes with the game clock.
+        game_bridge::poll_pause_state();
+
         // Poll the game's live Audio Settings slider & Dynamic Mixer ducking (~25 Hz, fast & safe via RPM).
         game_bridge::poll_audio_ducking();
 
@@ -555,20 +559,28 @@ fn coordinator_thread(rt: Arc<Runtime>, mut volume: volume::VolumeMemory) {
         };
 
         let mut switch_to: Option<usize> = None;
+        let mut user_selected_stock = false;
         let mut track_delta: i32 = 0;
 
         for cmd in pending {
             match cmd {
-                Cmd::SelectStation(idx) => switch_to = Some(idx),
+                Cmd::SelectStation(idx) => {
+                    switch_to = Some(idx);
+                    user_selected_stock = idx == 0;
+                }
                 Cmd::NextStation => {
                     let count = rt.cfg.lock().unwrap_or_else(|e| e.into_inner()).stations.len();
                     let cur = SELECTED_STATION.load(Ordering::Acquire);
-                    switch_to = Some((cur + 1) % (count + 1));
+                    let next = (cur + 1) % (count + 1);
+                    switch_to = Some(next);
+                    user_selected_stock = next == 0;
                 }
                 Cmd::PrevStation => {
                     let count = rt.cfg.lock().unwrap_or_else(|e| e.into_inner()).stations.len();
                     let cur = SELECTED_STATION.load(Ordering::Acquire);
-                    switch_to = Some(if cur == 0 { count } else { cur - 1 });
+                    let next = if cur == 0 { count } else { cur - 1 };
+                    switch_to = Some(next);
+                    user_selected_stock = next == 0;
                 }
                 Cmd::NextTrack => track_delta += 1,
                 Cmd::PrevTrack => track_delta -= 1,
@@ -661,6 +673,12 @@ fn coordinator_thread(rt: Arc<Runtime>, mut volume: volume::VolumeMemory) {
                     tracing::info!("custom-radio: reloaded config ({n} custom/Spotify stations)");
                 }
             }
+        }
+
+        if user_selected_stock && switch_to == Some(0) {
+            keep_custom_override = false;
+            let root_dir = rt.cfg.lock().unwrap_or_else(|e| e.into_inner()).root_dir.clone();
+            save_last_station_id(&root_dir, "");
         }
 
         // Menu, keyboard, phone and controller all update this percentage. Keep disk I/O off the UI thread.
@@ -1627,6 +1645,7 @@ fn input_thread() {
     // Phone player (`phone_app.rs`): A, D-Pad, R3.
     let mut prev_p = [false; 6];
     let mut logged_xinput_slot: Option<u32> = None;
+    let mut logged_dualsense = false;
 
     loop {
         std::thread::sleep(Duration::from_millis(25));
@@ -1686,26 +1705,40 @@ fn input_thread() {
         //   RB + D-Pad Right -> Next Track      RB + D-Pad Left -> Previous Track
         //   RB + D-Pad Down  -> Play / Pause    RB + R3         -> Cycle Volume
         // (D-Pad Up / Down also still work if tapped while wheel stays open.)
+        let mut connected = false;
+        let mut btns = 0u16;
+        let mut lt_val = 0u8;
+        let mut rt_val = 0u8;
         if let Some(get) = xinput {
-            let mut connected = false;
             let mut connected_slot = 0u32;
             let mut s = [0u8; 16];
             for slot in 0..4u32 {
                 if unsafe { get(slot, &mut s) } == 0 {
                     connected = true;
                     connected_slot = slot;
+                    btns |= u16::from_le_bytes([s[4], s[5]]);
+                    lt_val = lt_val.max(s[6]);
+                    rt_val = rt_val.max(s[7]);
                     break;
                 }
             }
-            if connected {
-                if logged_xinput_slot != Some(connected_slot) {
-                    logged_xinput_slot = Some(connected_slot);
-                    tracing::info!("custom-radio input: XInput controller active on slot {connected_slot}");
-                }
-                let btns = u16::from_le_bytes([s[4], s[5]]);
-                let lt_val = s[6];
-                let rt_val = s[7];
-                let dpad_left_held = (btns & 0x0004) != 0;
+            if connected && logged_xinput_slot != Some(connected_slot) {
+                logged_xinput_slot = Some(connected_slot);
+                tracing::info!("custom-radio input: XInput controller active on slot {connected_slot}");
+            }
+        }
+        if let Some((ds_btns, ds_lt, ds_rt)) = game_bridge::read_iopad_buttons_and_triggers() {
+            connected = true;
+            btns |= ds_btns;
+            lt_val = lt_val.max(ds_lt);
+            rt_val = rt_val.max(ds_rt);
+            if !logged_dualsense {
+                logged_dualsense = true;
+                tracing::info!("custom-radio input: DualSense ioPad controller active");
+            }
+        }
+        if connected {
+            let dpad_left_held = (btns & 0x0004) != 0;
 
                 if (btns != 0 || lt_val > 40 || rt_val > 40) && LAST_INPUT_KB.swap(false, Ordering::Relaxed) {
                     push_cmd(Cmd::RefreshWheelLabels);
@@ -1799,7 +1832,6 @@ fn input_thread() {
                     prev_dpad_down = false;
                     prev_dpad_up = false;
                 }
-            }
         }
     }
 }

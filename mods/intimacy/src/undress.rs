@@ -3566,6 +3566,7 @@ pub extern "win64" fn hook_apply_outfit(
 
 /// Called with the native mutex held by the shared frame service.
 pub(crate) extern "C" fn script_frame() {
+    crate::tick_script_holster(crate::now_ms());
     let undress_work = HAS_WORK.load(Ordering::Acquire);
     let bootycall_work = crate::bootycall::has_script_work();
     let fappages_prompt_work = crate::fappages::has_prompt_work();

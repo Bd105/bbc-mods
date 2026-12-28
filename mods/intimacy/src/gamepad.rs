@@ -129,10 +129,10 @@ impl PadState {
     #[inline]
     fn compute_mask(gp: &XInputGamepad) -> u32 {
         let mut m = gp.buttons as u32;
-        if gp.left_trigger > 90 {
+        if gp.left_trigger > 45 {
             m |= BTN_LT;
         }
-        if gp.right_trigger > 90 {
+        if gp.right_trigger > 45 {
             m |= BTN_RT;
         }
         m

@@ -578,6 +578,20 @@ const SET_PED_CONFIG_FLAG_RVA: usize = 0x0126_7370; // fn(CPed*, u32 flag, u8 en
 const GET_PED_FLAGS_COMP_RVA: usize = 0x04ef_6280; // fn(u32 entityId) -> *mut u8
 const GET_VEHICLE_COMP_RVA: usize = 0x04eb_3780; // fn(u32 entityId) -> *mut u8 (+0xf4c = eVehicleLockState)
 const GET_VEHICLE_DOORS_COMP_RVA: usize = 0x04f1_bf10; // fn(u32 entityId) -> *mut u8 (+0x24 count, +0x30 array stride 0xc0, +0x40 lock_state)
+/// `0x144db6340`: ECS slot `0x0d` getter (`fn(u32 veh_id) -> *mut u8`, nullable).
+/// `+0xb9` is the `needs_key_clone` / anti-theft byte set by `0x1409f0bc5` and cleared at `0x1419b7c91`.
+const GET_VEH_THEFT_COMP_RVA: usize = 0x04db_6340;
+const GET_VEH_THEFT_COMP_ENTRY: [u8; 8] = [0x89, 0xc8, 0x25, 0x00, 0x00, 0x3e, 0x00, 0x3d];
+const VEH_THEFT_NEEDS_KEY_OFF: usize = 0xb9;
+/// `0x1450572a0`: ECS slot `0x12` getter (`fn(u32 veh_id) -> *mut u8`, nullable).
+/// `+0x10` bit 13 (`0x2000`) is the immobilizer / missing-key bit armed by `0x140fc5030` on lock states `5`, `7`, and `20`.
+const GET_VEH_SECURITY_COMP_RVA: usize = 0x0505_72a0;
+const GET_VEH_SECURITY_COMP_ENTRY: [u8; 8] = [0x89, 0xc8, 0x25, 0x00, 0x00, 0x3e, 0x00, 0x3d];
+const VEH_IMMOBILIZER_BIT: u32 = 0x2000;
+/// `0x1457f6890`: `ClearVehImmobilizerBit(u32 veh_id)` — clears bit 13 (`0x2000`) on ECS slot `0x12`
+/// and fires the component's state-change listener (`[comp+0x30](comp+0x18, 0xd)`).
+const CLEAR_VEH_IMMOBILIZER_BIT_RVA: usize = 0x057f_6890;
+const CLEAR_VEH_IMMOBILIZER_BIT_ENTRY: [u8; 9] = [0x48, 0x83, 0xec, 0x28, 0xe8, 0x07, 0x0a, 0x86, 0xff];
 const GET_WEAPON_USE_COMP_RVA: usize = 0x0520_f7a0; // fn(u32 entityId) -> *const u8 (comp43: +0x10 flags, +0x60..+0x6c codes, +0x1c8 hold mode)
 const UNPACK_ENTITY_POS_RVA: usize = 0x04dc_3790; // fn(*const [u8; 16], *mut [f32; 4])
 
@@ -588,10 +602,17 @@ const CARLOCK_CANNOT_ENTER: u32 = 10; // Hard-locked (cannot enter)
 const CARLOCK_PER_DOOR: u32 = 11; // Individual door lock states in CDoorsComp
 
 /// Returns `true` for hard-locked vehicle states that prevent even vanilla break-in/stealing.
-/// States `5`, `7`, and `20` (`CARLOCK_NEIGHBORHOOD`) already support vanilla break-in + minigame.
+/// States `5`, `7`, and `20` (`CARLOCK_NEIGHBORHOOD`) already support vanilla break-in.
 #[inline]
 fn is_hard_locked_state(lock_state: u32) -> bool {
     matches!(lock_state, CARLOCK_LOCKED | CARLOCK_LOCKOUT_PLAYER_ONLY | CARLOCK_CANNOT_ENTER)
+}
+
+/// Returns `true` for lock states where `SetVehicleDoorLockState` (`0x140fc5030`, at `+0x42..+0x55`)
+/// arms the immobilizer / missing-key bit (`0x2000`): `5`, `7`, and `20` (`0x14`).
+#[inline]
+fn lock_state_arms_immobilizer(lock_state: u32) -> bool {
+    (lock_state & 0x1d) == 5 || lock_state == 20
 }
 
 /// Subset of `COMBAT_VOLUMELOCK_MASK` covering vehicle theft, break-in, neighborhood cars, and carjacking.
@@ -3036,27 +3057,114 @@ extern "C" fn hook_can_steal_vehicle(ped: usize, veh: usize) -> u8 {
         let get_vc: extern "C" fn(u32) -> usize =
             unsafe { std::mem::transmute(base + GET_VEHICLE_COMP_RVA) };
         let vc = get_vc(veh_id);
-        let lock_state: u32 = if vc != 0 {
-            unsafe { rd(vc + 0xf4c) }
+        let (lock_state, vc14_b22) = if vc != 0 {
+            let ls: u32 = unsafe { rd(vc + 0xf4c) };
+            let f14: u32 = unsafe { rd(vc + 0x14) };
+            (ls, (f14 & (1 << 0x16)) != 0)
         } else {
-            0xffff_ffff
+            (0xffff_ffff, false)
+        };
+        let model_info: usize = unsafe { rd(veh + 0x20) };
+        let m419_b6 = model_info != 0 && (unsafe { rd::<u8>(model_info + 0x419) } & 0x40) != 0;
+        let has_flag: extern "C" fn(usize, u32) -> u8 =
+            unsafe { std::mem::transmute(base + ENTITY_HAS_FLAG_BIT_RVA) };
+        let ent_f16 = has_flag(veh, 0x16) != 0;
+        let get_pi: extern "C" fn(u32) -> usize =
+            unsafe { std::mem::transmute(base + GET_PLAYER_INFO_RVA) };
+        let pi = get_pi(unsafe { rd::<u32>(ped + ENTITY_ID_OFF) });
+        let vl11 = if pi != 0 {
+            let vl: usize = unsafe { rd(pi + 0x1080) };
+            vl != 0 && (unsafe { rd::<u8>(vl + 0x1a) } & 0x02) != 0
+        } else {
+            false
         };
         log_once(
             31,
             lock_state,
             format_args!(
-                "CanPedStealVehicle still returned false for player (veh_id={veh_id:#x}, lock_state={lock_state})"
+                "CanPedStealVehicle still returned false for player (veh_id={veh_id:#x}, lock_state={lock_state}, vc14_b22={vc14_b22}, m419_b6={m419_b6}, ent_f16={ent_f16}, vl11={vl11})"
             ),
         );
     }
     res
 }
 
-/// Converts ONLY hard-locked vehicles (`CARLOCK_LOCKED = 2`, `CARLOCK_LOCKOUT_PLAYER_ONLY = 3`,
+/// Cached entry-byte verification for the vehicle immobilizer clear helpers (0=unchecked, 1=ok, 2=bad).
+static IMMOBILIZER_HELPERS_STATE: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+#[inline]
+unsafe fn immobilizer_helpers_verified(base: usize) -> bool {
+    match IMMOBILIZER_HELPERS_STATE.load(Ordering::Acquire) {
+        1 => return true,
+        2 => return false,
+        _ => {}
+    }
+    let ok = base != 0
+        && unsafe {
+            std::slice::from_raw_parts((base + GET_VEH_THEFT_COMP_RVA) as *const u8, GET_VEH_THEFT_COMP_ENTRY.len())
+                == GET_VEH_THEFT_COMP_ENTRY
+                && std::slice::from_raw_parts(
+                    (base + GET_VEH_SECURITY_COMP_RVA) as *const u8,
+                    GET_VEH_SECURITY_COMP_ENTRY.len(),
+                ) == GET_VEH_SECURITY_COMP_ENTRY
+                && std::slice::from_raw_parts(
+                    (base + CLEAR_VEH_IMMOBILIZER_BIT_RVA) as *const u8,
+                    CLEAR_VEH_IMMOBILIZER_BIT_ENTRY.len(),
+                ) == CLEAR_VEH_IMMOBILIZER_BIT_ENTRY
+        };
+    IMMOBILIZER_HELPERS_STATE.store(if ok { 1 } else { 2 }, Ordering::Release);
+    if !ok {
+        tracing::warn!("mod: freeroam: vehicle immobilizer helper bytes mismatched; leaving key-cloner flag untouched");
+    }
+    ok
+}
+
+/// Clears the engine's missing-key / immobilizer state on a vehicle while keeping its lock state
+/// (`5`/`7`/`20`) intact so vanilla break-in still happens AND the engine can start without a Key Cloner.
+/// Mirrors `0x1419b7c86..0x1419b7c9b` in the game executable (null-safe).
+unsafe fn clear_vehicle_immobilizer(base: usize, veh: usize) {
+    let veh_aligned = veh & !0xf;
+    if veh_aligned == 0 || unsafe { rd::<u8>(veh_aligned + ENTITY_TYPE_OFF) } != ENTITY_TYPE_VEHICLE {
+        return;
+    }
+    if !unsafe { immobilizer_helpers_verified(base) } {
+        return;
+    }
+    let veh_id: u32 = unsafe { rd(veh_aligned + ENTITY_ID_OFF) };
+    let mut cleared_key = false;
+    let mut cleared_bit = false;
+    let get_theft: extern "C" fn(u32) -> usize =
+        unsafe { std::mem::transmute(base + GET_VEH_THEFT_COMP_RVA) };
+    let theft = get_theft(veh_id);
+    if theft != 0 && unsafe { rd::<u8>(theft + VEH_THEFT_NEEDS_KEY_OFF) } != 0 {
+        unsafe { wr::<u8>(theft + VEH_THEFT_NEEDS_KEY_OFF, 0) };
+        cleared_key = true;
+    }
+    let get_sec: extern "C" fn(u32) -> usize =
+        unsafe { std::mem::transmute(base + GET_VEH_SECURITY_COMP_RVA) };
+    let sec = get_sec(veh_id);
+    if sec != 0 && (unsafe { rd::<u32>(sec + 0x10) } & VEH_IMMOBILIZER_BIT) != 0 {
+        let clear_bit: extern "C" fn(u32) =
+            unsafe { std::mem::transmute(base + CLEAR_VEH_IMMOBILIZER_BIT_RVA) };
+        clear_bit(veh_id);
+        cleared_bit = true;
+    }
+    if cleared_key || cleared_bit {
+        log_once(
+            41,
+            veh_id & 0x1ffff,
+            format_args!(
+                "cleared vehicle immobilizer/key-clone flag (veh_id={veh_id:#x}, key_byte={cleared_key}, bit13={cleared_bit})"
+            ),
+        );
+    }
+}
+
+/// Converts hard-locked vehicles (`CARLOCK_LOCKED = 2`, `CARLOCK_LOCKOUT_PLAYER_ONLY = 3`,
 /// `CARLOCK_CANNOT_ENTER = 10`, or per-door `11` with doors in `{2, 3, 10}`) into vanilla
-/// `CARLOCK_CAN_BE_BROKEN_INTO = 7` so the player can steal them using the game's normal vanilla
-/// break-in, missing-key, and steal-vehicle minigame. Never touches `5`, `7`, `20`, unlocked
-/// vehicles, or anti-theft/immobilizer bits.
+/// `CARLOCK_CAN_BE_BROKEN_INTO = 7` so the player can break in using normal vanilla mechanics,
+/// AND clears the anti-theft immobilizer / key-cloner flag (`+0xb9` and bit 13 `0x2000`) so
+/// broken-into vehicles (including `5`, `7`, and `20`) can actually be started without a Key Cloner.
 unsafe fn make_hard_locked_vehicle_stealable(base: usize, veh: usize) {
     let veh_aligned = veh & !0xf;
     if veh_aligned == 0 || unsafe { rd::<u8>(veh_aligned + ENTITY_TYPE_OFF) } != ENTITY_TYPE_VEHICLE {
@@ -3071,8 +3179,8 @@ unsafe fn make_hard_locked_vehicle_stealable(base: usize, veh: usize) {
         if is_hard_locked_state(cur) {
             let set_lock: extern "C" fn(usize, u32, u8, u8) =
                 unsafe { std::mem::transmute(ORIG_SET_VEH_LOCK_STATE.load(Ordering::Acquire)) };
-            // Calling the original setter with `7` updates `[vc+0xf4c]` AND arms the vanilla
-            // anti-theft/immobilizer bit (`0x2000`) so the steal minigame / missing key fires.
+            // Calling the original setter with `7` updates `[vc+0xf4c]` for vanilla break-in;
+            // `clear_vehicle_immobilizer` below immediately clears the armed `0x2000` / `+0xb9` flags.
             set_lock(vc, CARLOCK_CAN_BE_BROKEN_INTO, 1, 0);
             log_once(
                 38,
@@ -3103,6 +3211,7 @@ unsafe fn make_hard_locked_vehicle_stealable(base: usize, veh: usize) {
             }
         }
     }
+    unsafe { clear_vehicle_immobilizer(base, veh_aligned) };
 }
 
 extern "C" fn hook_get_weapon_block_inner(ped: usize, flags_ptr: usize) -> u32 {
@@ -3283,8 +3392,10 @@ extern "C" fn hook_set_vehicle_lock_state(veh_comp: usize, lock_state: u32, flag
         let o: extern "C" fn(usize, u32, u8, u8) = unsafe { std::mem::transmute(ORIG_SET_VEH_LOCK_STATE.load(Ordering::Acquire)) };
         return o(veh_comp, lock_state, flag, skip_door_copy);
     }
-    // Preserve vanilla break-in/minigame lock states (5, 7, 20) and unlocked states untouched.
-    // Only convert hard-locked states (2, 3, 10) into vanilla `7` (`CARLOCK_CAN_BE_BROKEN_INTO`).
+    // Preserve vanilla break-in lock states (5, 7, 20) and unlocked states.
+    // Convert hard-locked states (2, 3, 10) into vanilla `7` (`CARLOCK_CAN_BE_BROKEN_INTO`),
+    // then clear the armed immobilizer / missing-key state (`+0xb9` and bit 13 `0x2000`) so
+    // stolen vehicles can be started without requiring a Key Cloner.
     let effective = if is_hard_locked_state(lock_state) {
         log_once(
             40,
@@ -3298,6 +3409,11 @@ extern "C" fn hook_set_vehicle_lock_state(veh_comp: usize, lock_state: u32, flag
     let orig: extern "C" fn(usize, u32, u8, u8) =
         unsafe { std::mem::transmute(ORIG_SET_VEH_LOCK_STATE.load(Ordering::Acquire)) };
     orig(veh_comp, effective, flag, skip_door_copy);
+    if veh_comp != 0 && lock_state_arms_immobilizer(effective) {
+        let base = BASE.load(Ordering::Acquire);
+        let veh: usize = unsafe { rd(veh_comp + 0x8) };
+        unsafe { clear_vehicle_immobilizer(base, veh) };
+    }
 }
 
 extern "C" fn hook_can_ped_enter_veh(
@@ -5293,7 +5409,7 @@ fn register_switches() {
         group,
         key: "classic_mode.steal_any_car",
         label: "Steal any car",
-        help: "Steal any vehicle using vanilla the Xbox title break-in/minigame mechanics, including neighborhood and locked cars (also active with Free combat).",
+        help: "Break into and start any vehicle using vanilla break-in mechanics, including locked and neighborhood cars without needing a Key Cloner (also active with Free combat).",
         get: || STEAL_ANY_CAR_ON.load(Ordering::Acquire),
         set: |on| STEAL_ANY_CAR_ON.store(on, Ordering::Release),
     });
@@ -5336,4 +5452,25 @@ fn register_switches() {
             }
         },
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn immobilizer_lock_states_match_engine_check() {
+        // Matches 0x140fc5072: (lock_state & 0x1d) == 5 || lock_state == 20.
+        let armed: Vec<u32> = (0..=21).filter(|&s| lock_state_arms_immobilizer(s)).collect();
+        assert_eq!(armed, vec![5, 7, 20]);
+    }
+
+    #[test]
+    fn hard_locked_states_exclude_vanilla_break_in_states() {
+        let hard: Vec<u32> = (0..=21).filter(|&s| is_hard_locked_state(s)).collect();
+        assert_eq!(hard, vec![2, 3, 10]);
+        for s in hard {
+            assert!(!lock_state_arms_immobilizer(s));
+        }
+    }
 }
