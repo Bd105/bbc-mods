@@ -30,6 +30,9 @@ use crate::rva::{
 };
 
 const PROMPT_ID_CAR_WARDROBE: u64 = 0x0000_0000_BEBE_7101;
+/// Continuous hold duration required to open the Car Trunk Wardrobe so quick taps
+/// (e.g. stowing items in the trunk) never accidentally trigger the wardrobe.
+const HOLD_DURATION_MS: u64 = 450;
 const UIPROMPT_SIZE: usize = 0xD00;
 const UIPROMPT_WORLD_POINT_OFF: usize = 0x60;
 const UIPROMPT_DIRTY_OFF: usize = 0x124;
@@ -78,6 +81,58 @@ struct AlignedPromptParams {
 #[repr(C, align(16))]
 struct AlignedVec4([f32; 4]);
 
+struct HoldGate {
+    armed_release: bool,
+    hold_start_ms: u64,
+    fired: bool,
+}
+
+impl HoldGate {
+    const fn new() -> Self {
+        Self {
+            armed_release: false,
+            hold_start_ms: 0,
+            fired: false,
+        }
+    }
+
+    fn reset(&mut self) {
+        self.armed_release = false;
+        self.hold_start_ms = 0;
+        self.fired = false;
+    }
+
+    /// Requires a clean release after the prompt appears, then a continuous hold of
+    /// `HOLD_DURATION_MS` before firing once per hold. Quick taps return `false`.
+    fn poll(&mut self, down: bool, now_ms: u64) -> bool {
+        if !self.armed_release {
+            if !down {
+                self.armed_release = true;
+            }
+            self.hold_start_ms = 0;
+            self.fired = false;
+            return false;
+        }
+        if !down {
+            self.hold_start_ms = 0;
+            self.fired = false;
+            return false;
+        }
+        if self.fired {
+            return false;
+        }
+        if self.hold_start_ms == 0 {
+            self.hold_start_ms = now_ms.max(1);
+            return false;
+        }
+        if now_ms.saturating_sub(self.hold_start_ms) >= HOLD_DURATION_MS {
+            self.fired = true;
+            return true;
+        }
+        false
+    }
+}
+
 struct PromptState {
     init_attempted: bool,
     prologues_ok: bool,
@@ -85,8 +140,7 @@ struct PromptState {
     visible: bool,
     shown_at_ms: u64,
     logged_active_state: bool,
-    prev_pressed: bool,
-    armed_release: bool,
+    hold: HoldGate,
     last_pos: Vec3,
 }
 
@@ -97,8 +151,7 @@ static STATE: Mutex<PromptState> = Mutex::new(PromptState {
     visible: false,
     shown_at_ms: 0,
     logged_active_state: false,
-    prev_pressed: false,
-    armed_release: false,
+    hold: HoldGate::new(),
     last_pos: Vec3::ZERO,
 });
 
@@ -279,7 +332,7 @@ fn ensure_init(st: &mut PromptState, b: usize, initial_pos: Vec3) -> bool {
         set_id(prompt, PROMPT_ID_CAR_WARDROBE);
         set_std_mode(prompt);
         let ctrl_idx = add_ctrl(prompt, input_id, input_flag);
-        set_text_cstr(b, prompt, "Wardrobe");
+        set_text_cstr(b, prompt, "Wardrobe (Hold)");
         set_enabled(b, prompt, false);
         let v = AlignedVec4([initial_pos.x, initial_pos.y, initial_pos.z, 0.0]);
         set_pt(prompt + UIPROMPT_ANCHOR_OFF, 0, &v, 0);
@@ -331,8 +384,7 @@ pub fn update_and_poll(world_pos: Option<Vec3>) -> bool {
                 }
                 st.visible = true;
                 st.shown_at_ms = now_ms();
-                st.prev_pressed = false;
-                st.armed_release = false;
+                st.hold.reset();
             }
             if !st.logged_active_state && now_ms().saturating_sub(st.shown_at_ms) >= 350 {
                 st.logged_active_state = true;
@@ -352,16 +404,7 @@ pub fn update_and_poll(world_pos: Option<Vec3>) -> bool {
                     down = (bits & 1) != 0 || prog >= 0.95;
                 }
             }
-            if !st.armed_release {
-                if !down {
-                    st.armed_release = true;
-                }
-                st.prev_pressed = down;
-                return false;
-            }
-            let edge = down && !st.prev_pressed;
-            st.prev_pressed = down;
-            edge
+            st.hold.poll(down, now_ms())
         }
         None => {
             if st.ptr != 0 && st.visible {
@@ -375,8 +418,7 @@ pub fn update_and_poll(world_pos: Option<Vec3>) -> bool {
                     }
                 }
                 st.visible = false;
-                st.prev_pressed = false;
-                st.armed_release = false;
+                st.hold.reset();
             }
             false
         }
@@ -385,4 +427,33 @@ pub fn update_and_poll(world_pos: Option<Vec3>) -> bool {
 
 pub fn hide() {
     let _ = update_and_poll(None);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{HOLD_DURATION_MS, HoldGate};
+
+    #[test]
+    fn quick_tap_does_not_trigger_and_hold_fires_once() {
+        let mut g = HoldGate::new();
+        // Button already held when prompt appears must not fire until released.
+        assert!(!g.poll(true, 100));
+        assert!(!g.poll(true, 100 + HOLD_DURATION_MS + 500));
+        // Release arms the gate.
+        assert!(!g.poll(false, 1200));
+        // Short tap (e.g. stowing an item) must not trigger.
+        assert!(!g.poll(true, 1300));
+        assert!(!g.poll(true, 1300 + HOLD_DURATION_MS - 1));
+        assert!(!g.poll(false, 1300 + HOLD_DURATION_MS));
+        // Continuous hold >= HOLD_DURATION_MS triggers once.
+        assert!(!g.poll(true, 2000));
+        assert!(!g.poll(true, 2000 + HOLD_DURATION_MS - 1));
+        assert!(g.poll(true, 2000 + HOLD_DURATION_MS));
+        // Continuing to hold does not re-fire.
+        assert!(!g.poll(true, 2000 + HOLD_DURATION_MS + 200));
+        // Releasing and holding again fires again.
+        assert!(!g.poll(false, 3000));
+        assert!(!g.poll(true, 3100));
+        assert!(g.poll(true, 3100 + HOLD_DURATION_MS));
+    }
 }

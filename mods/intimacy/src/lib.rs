@@ -228,6 +228,17 @@ static LAST_REFRESH_MS: AtomicU64 = AtomicU64::new(0);
 static DIAG_FOLLOWUP_AT_MS: AtomicU64 = AtomicU64::new(0);
 static POST_EXIT_DIAG_AT_MS: AtomicU64 = AtomicU64::new(0);
 static POST_EXIT_PEDS: [AtomicUsize; 2] = [AtomicUsize::new(0), AtomicUsize::new(0)];
+/// Post-exit weapon-draw guard: keeps `L1 / LB` (Weapon Wheel / Quick-Equip) suppressed until
+/// the player releases `L1 / R1 / Circle` after exiting a scene plus a 450 ms tail, so exiting
+/// via `L1 + Circle` (or climax exit) never draws a gun.
+static POST_EXIT_LB_WAIT_RELEASE: AtomicBool = AtomicBool::new(false);
+static POST_EXIT_WEAPON_GUARD_UNTIL_MS: AtomicU64 = AtomicU64::new(0);
+/// Script-thread holster shot counter: fires `rva::holster_ped_weapon(ped)` on the script
+/// thread (under `RVA_NATIVES_LOCK`) once on enter (1 shot) and twice on exit (immediate + 180 ms),
+/// keeping scene drop-out snappy while preventing weapon pop-out.
+static HOLSTER_PED_PTR: AtomicUsize = AtomicUsize::new(0);
+static HOLSTER_CALLS_LEFT: AtomicU8 = AtomicU8::new(0);
+static HOLSTER_NEXT_AT_MS: AtomicU64 = AtomicU64::new(0);
 static LAST_PAD_BTN_MS: AtomicU64 = AtomicU64::new(0);
 static LAST_KB_KEY_MS: AtomicU64 = AtomicU64::new(0);
 /// Live last-used input device (`true` = Keyboard & Mouse, `false` = Controller) so the game's native
@@ -341,6 +352,34 @@ pub(crate) fn is_scene_active() -> bool {
     SCENE_ACTIVE.load(Ordering::Acquire)
 }
 
+pub(crate) fn is_post_exit_weapon_guard_active() -> bool {
+    POST_EXIT_LB_WAIT_RELEASE.load(Ordering::Acquire)
+        || now_ms() < POST_EXIT_WEAPON_GUARD_UNTIL_MS.load(Ordering::Acquire)
+}
+
+/// Runs on the script thread (under `RVA_NATIVES_LOCK`) from `undress::script_frame()`.
+pub(crate) fn tick_script_holster(now: u64) {
+    let left = HOLSTER_CALLS_LEFT.load(Ordering::Acquire);
+    if left == 0 {
+        return;
+    }
+    let next_at = HOLSTER_NEXT_AT_MS.load(Ordering::Acquire);
+    if now < next_at {
+        return;
+    }
+    let ped = HOLSTER_PED_PTR.load(Ordering::Acquire);
+    if ped != 0 && is_ped_live(ped) {
+        rva::holster_ped_weapon(ped);
+    }
+    let rem = left.saturating_sub(1);
+    HOLSTER_CALLS_LEFT.store(rem, Ordering::Release);
+    if rem > 0 {
+        HOLSTER_NEXT_AT_MS.store(now.saturating_add(180), Ordering::Release);
+    } else {
+        HOLSTER_PED_PTR.store(0, Ordering::Release);
+    }
+}
+
 pub(crate) fn is_kbm_input_active() -> bool {
     ACTIVE_INPUT_KBM.load(Ordering::Relaxed)
 }
@@ -419,12 +458,20 @@ fn resolve_scene_roles(player: usize, partner: usize) -> SceneRoles {
 struct KeyLatch {
     prev: [bool; 256],
     cur: [bool; 256],
+    stuck: [bool; 256],
+    seeded: bool,
     wheel: i32,
 }
 
 impl KeyLatch {
     const fn new() -> Self {
-        Self { prev: [false; 256], cur: [false; 256], wheel: 0 }
+        Self {
+            prev: [false; 256],
+            cur: [false; 256],
+            stuck: [false; 256],
+            seeded: false,
+            wheel: 0,
+        }
     }
 
     fn clear(&mut self) {
@@ -435,12 +482,40 @@ impl KeyLatch {
 
     /// Snapshots Win32 keyboard + mouse button state once per frame (mirroring `PadState::poll`),
     /// so multiple actions sharing a modifier or key read consistent, idempotent edges.
+    /// Any VK already held on the very first foreground poll (e.g. a stuck overlay/PTT hotkey
+    /// like `0x7B`/F12) is masked until physically released so it never suppresses DualSense
+    /// `ioPad` polling or forces `ACTIVE_INPUT_KBM = true`.
     fn poll_frame(&mut self, wheel_delta: i32) {
         self.prev = self.cur;
         self.wheel = wheel_delta;
         self.cur[0] = false;
+        let first_seed = !self.seeded;
+        let mut newly_stuck: Vec<String> = Vec::new();
         for vk in 1..=254usize {
-            self.cur[vk] = unsafe { (GetAsyncKeyState(vk as i32) as u16 & 0x8000) != 0 };
+            let down = unsafe { (GetAsyncKeyState(vk as i32) as u16 & 0x8000) != 0 };
+            if first_seed {
+                if down {
+                    self.stuck[vk] = true;
+                    newly_stuck.push(format!("{vk:#04x}"));
+                }
+                self.cur[vk] = false;
+            } else if self.stuck[vk] {
+                if !down {
+                    self.stuck[vk] = false;
+                }
+                self.cur[vk] = false;
+            } else {
+                self.cur[vk] = down;
+            }
+        }
+        if first_seed {
+            self.seeded = true;
+            if !newly_stuck.is_empty() {
+                tracing::info!(
+                    "intimacy: masking stuck startup VK(s) [{}] until released so DualSense ioPad is not suppressed",
+                    newly_stuck.join(", ")
+                );
+            }
         }
         self.cur[255] = false;
     }
@@ -536,6 +611,8 @@ impl KeyLatch {
     }
 
     /// True if any physical keyboard key, mouse button (`LMB..Mouse5`), or scroll wheel is active.
+    /// Excludes `F12..F24` (`0x7B..=0x87`) because those are commonly bound to system/overlay/PTT
+    /// tools and are never Vodka gameplay inputs.
     fn any_keyboard_key_held(&self) -> bool {
         if self.wheel != 0 {
             return true;
@@ -551,13 +628,45 @@ impl KeyLatch {
             (0x30, 0x39), // 0..9
             (0x41, 0x5A), // A..Z
             (0x60, 0x6F), // Numpad
-            (0x70, 0x87), // F1..F24
+            (0x70, 0x7A), // F1..F11 (F12..F24 excluded: overlay/screenshot/PTT keys)
             (0xBA, 0xC0), // OEM ; = , - . / `
             (0xDB, 0xDF), // OEM [ \ ] '
         ];
         for &(lo, hi) in RANGES {
             for vk in lo..=hi {
                 if self.held(vk) {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+
+    /// True if any physical keyboard key, mouse button (`LMB..Mouse5`), or scroll wheel had a
+    /// rising edge on this frame. Used to flip `ACTIVE_INPUT_KBM` without letting a continuously
+    /// held key permanently lock out controller mode.
+    fn any_keyboard_key_pressed(&self) -> bool {
+        if self.wheel != 0 {
+            return true;
+        }
+        const RANGES: &[(i32, i32)] = &[
+            (0x01, 0x02),
+            (0x04, 0x06),
+            (0x08, 0x09),
+            (0x0D, 0x0D),
+            (0x10, 0x12),
+            (0x1B, 0x1B),
+            (0x20, 0x2E),
+            (0x30, 0x39),
+            (0x41, 0x5A),
+            (0x60, 0x6F),
+            (0x70, 0x7A),
+            (0xBA, 0xC0),
+            (0xDB, 0xDF),
+        ];
+        for &(lo, hi) in RANGES {
+            for vk in lo..=hi {
+                if self.held(vk) && !self.prev_held(vk) {
                     return true;
                 }
             }
@@ -652,8 +761,65 @@ fn should_allow_native_crib_slot(
     !(pad.any_held(colliding_mods) || pad.prev_any_held(colliding_mods))
 }
 
+/// Continuous hold duration (ms) required on `Triangle / Y` while `L2 / LT` is held to trigger
+/// on-foot Spend Time (`slot[0]`) and Bed/Couch/Chair/Table/Counter/Wall (`slot[3]`) prompts.
+const INTERACT_HOLD_MS: u64 = 450;
+
+/// Live controller `L2 / LT` hold flag used by `bootycall.rs` to keep on-foot intimacy prompts
+/// completely hidden until the player holds Left Trigger (`L2 / LT`), matching native ped talk prompts.
+static LT_INTERACT_HELD: AtomicBool = AtomicBool::new(false);
+
+#[inline]
+pub(crate) fn lt_interact_held() -> bool {
+    LT_INTERACT_HELD.load(Ordering::Acquire)
+}
+
+/// Requires releasing the combo once after appearing, then holding both buttons continuously for
+/// `hold_ms`, firing exactly once per hold.
+struct HoldGate {
+    started_ms: u64,
+    armed_release: bool,
+}
+
+impl HoldGate {
+    const fn new() -> Self {
+        Self { started_ms: 0, armed_release: false }
+    }
+
+    fn reset(&mut self) {
+        self.started_ms = 0;
+        self.armed_release = false;
+    }
+
+    fn step(&mut self, now_ms: u64, both_held: bool, hold_ms: u64) -> bool {
+        if !self.armed_release {
+            if !both_held {
+                self.armed_release = true;
+            }
+            self.started_ms = 0;
+            return false;
+        }
+        if !both_held {
+            self.started_ms = 0;
+            return false;
+        }
+        if self.started_ms == 0 {
+            self.started_ms = now_ms.max(1);
+            return false;
+        }
+        if now_ms.saturating_sub(self.started_ms) >= hold_ms {
+            self.started_ms = 0;
+            self.armed_release = false;
+            return true;
+        }
+        false
+    }
+}
+
 static KEYS: Mutex<KeyLatch> = Mutex::new(KeyLatch::new());
 static PAD: Mutex<gamepad::PadState> = Mutex::new(gamepad::PadState::new());
+static CRIB_HOLD_GATE: Mutex<HoldGate> = Mutex::new(HoldGate::new());
+static FURN_HOLD_GATE: Mutex<HoldGate> = Mutex::new(HoldGate::new());
 
 pub(crate) fn now_ms() -> u64 {
     START_INSTANT.get_or_init(Instant::now).elapsed().as_millis() as u64
@@ -1044,6 +1210,10 @@ fn start_scene(
         imp.reset();
     }
     LAST_THRUST_RUMBLE_MS.store(0, Ordering::Release);
+    // Single script-thread weapon holster on scene entry (under RVA_NATIVES_LOCK).
+    HOLSTER_PED_PTR.store(actor0, Ordering::Release);
+    HOLSTER_NEXT_AT_MS.store(0, Ordering::Release);
+    HOLSTER_CALLS_LEFT.store(1, Ordering::Release);
     SCENE_ACTIVE.store(true, Ordering::Release);
     if let Ok(mut s) = SESSION.lock() {
         *s = SceneSession {
@@ -1550,6 +1720,15 @@ fn stop_scene(reason: &str) {
     undress::request_unlock_all();
     undress::request_restore_hidden_props();
     let now = now_ms();
+    // Holster immediately on exit + one 180 ms follow-up on the script thread, and suppress
+    // L1/R1 until released + 150 ms so exit stays instant without drawing a weapon.
+    if a0 != 0 && is_ped_live(a0) {
+        HOLSTER_PED_PTR.store(a0, Ordering::Release);
+        HOLSTER_NEXT_AT_MS.store(0, Ordering::Release);
+        HOLSTER_CALLS_LEFT.store(2, Ordering::Release);
+    }
+    POST_EXIT_LB_WAIT_RELEASE.store(true, Ordering::Release);
+    POST_EXIT_WEAPON_GUARD_UNTIL_MS.store(now.saturating_add(150), Ordering::Release);
     POST_EXIT_PEDS[0].store(a0, Ordering::Release);
     POST_EXIT_PEDS[1].store(a1, Ordering::Release);
     POST_EXIT_DIAG_AT_MS.store(now.saturating_add(1500), Ordering::Release);
@@ -1663,6 +1842,9 @@ fn tick_frame() {
     let now = now_ms();
     let prev = LAST_TICK_MS.swap(now, Ordering::Relaxed);
     let dt = if prev == 0 { 0.016 } else { ((now.saturating_sub(prev)) as f32 / 1000.0).clamp(0.001, 0.1) };
+
+    climax::tick_adrenaline_rush(now);
+    climax::step_standalone_adrenaline(local_player_ped(), now);
 
     if !ENABLED.load(Ordering::Relaxed) {
         focus::clear();
@@ -1784,10 +1966,24 @@ fn tick_frame() {
         LAST_KB_KEY_MS.load(Ordering::Relaxed),
     );
     pad.poll(suppress_iopad, foreground);
+    if !active && POST_EXIT_LB_WAIT_RELEASE.load(Ordering::Acquire) {
+        if pad.any_held(gamepad::BTN_LB | gamepad::BTN_RB | gamepad::BTN_B) {
+            POST_EXIT_WEAPON_GUARD_UNTIL_MS.store(now.saturating_add(150), Ordering::Release);
+        } else {
+            POST_EXIT_LB_WAIT_RELEASE.store(false, Ordering::Release);
+        }
+    } else if !active
+        && now >= POST_EXIT_WEAPON_GUARD_UNTIL_MS.load(Ordering::Acquire)
+        && pad.pressed(gamepad::BTN_LB)
+    {
+        HOLSTER_CALLS_LEFT.store(0, Ordering::Release);
+    }
+    LT_INTERACT_HELD.store(!active && !game_paused && pad.held(gamepad::BTN_LT), Ordering::Release);
     focus::poll(foreground && !game_paused && !active, &pad, &keys);
 
+    let kb_pressed_any = foreground && keys.any_keyboard_key_pressed();
     let pad_any = pad.any_input_active();
-    if kb_any || mouse_active {
+    if kb_pressed_any || mouse_active {
         ACTIVE_INPUT_KBM.store(true, Ordering::Relaxed);
     } else if pad_any {
         ACTIVE_INPUT_KBM.store(false, Ordering::Relaxed);
@@ -1813,7 +2009,7 @@ fn tick_frame() {
 
     let fappages_book_visible = !active && !game_paused && fappages::wants_book_prompt();
     let pester_match_visible = !active && !game_paused && pester::wants_match_message_prompt();
-    let phone_held = pad.held(gamepad::BTN_A) || pad.held(gamepad::BTN_Y)
+    let phone_held = pad.held(gamepad::BTN_A) || pad.held(gamepad::BTN_Y) || pad.held(gamepad::BTN_X)
         || keys.held(VK_RETURN as i32) || keys.held(VK_SPACE as i32)
         || keys.held(VK_E as i32) || keys.held(VK_F as i32);
     if foreground && !game_paused {
@@ -1824,6 +2020,7 @@ fn tick_frame() {
         let any_held = phone_held || (fappages::siren::open() && keys.held(0x01));
         let any_pressed = pad.pressed(gamepad::BTN_A)
             || pad.pressed(gamepad::BTN_Y)
+            || pad.pressed(gamepad::BTN_X)
             || keys.pressed(VK_RETURN as i32)
             || keys.pressed(VK_SPACE as i32)
             || keys.pressed(VK_E as i32)
@@ -1853,15 +2050,13 @@ fn tick_frame() {
     let crib_vis = !active && !game_paused && bootycall::crib_prompts_visible();
     let spend_k = binds.get(keybinds::Action::SpendTime);
     let spend_kb_custom = !spend_k.is_none();
-    let spend_p = binds.get_pad(keybinds::PadAction::SpendTime);
+    let spend_p = prompt::INTERACT_PAD_BIND;
     let dismiss_k = binds.get(keybinds::Action::SendHome);
     let dismiss_kb_custom = !dismiss_k.is_none();
     let dismiss_kb_is_combo = dismiss_k.0.modifier != 0 || dismiss_k.1.modifier != 0;
     let dismiss_p = binds.get_pad(keybinds::PadAction::SendHome);
 
-    let spend_custom = crib_vis
-        && (kb_act_ex(keybinds::Action::SpendTime, &crib_kb_mods)
-            || pad_act_ex(keybinds::PadAction::SpendTime, crib_mods));
+    let interact_tap_pressed = pad.held(gamepad::BTN_LT) && pad.pressed(gamepad::BTN_Y);
     let dismiss_kb_pressed = !active && !game_paused && kb_act_ex(keybinds::Action::SendHome, &crib_kb_mods);
     let dismiss_pad_pressed =
         !active && !game_paused && pad_act_ex(keybinds::PadAction::SendHome, crib_mods);
@@ -1886,18 +2081,28 @@ fn tick_frame() {
         kb_any,
         LAST_KB_KEY_MS.load(Ordering::Relaxed),
     );
+    let spend_tap_fired = crib_vis && !kb_active && interact_tap_pressed;
+    if spend_tap_fired {
+        let _ = trigger_pad_rumble_fallback(55, 80.0);
+    }
+    let spend_custom = crib_vis && kb_active && kb_act_ex(keybinds::Action::SpendTime, &crib_kb_mods);
     let (prompt_primary, prompt_secondary) = if crib_vis {
         prompt::poll_triggered(kb_active)
     } else {
         prompt::reset_trigger_latches();
         (false, false)
     };
-    let (furn_primary, furn_secondary) = if !active && !game_paused && bootycall::furniture_prompt_visible() && furniture::has_active_target() {
-        prompt::poll_furniture_triggered()
+    let furn_vis = !active && !game_paused && bootycall::furniture_prompt_visible() && furniture::has_active_target();
+    let (mut furn_primary, furn_secondary) = if furn_vis {
+        prompt::poll_furniture_triggered(kb_active)
     } else {
         prompt::reset_furniture_latch();
         (false, false)
     };
+    if furn_vis && !kb_active && !furniture::active_target_is_car() && interact_tap_pressed {
+        let _ = trigger_pad_rumble_fallback(55, 80.0);
+        furn_primary = true;
+    }
     let allow_native_primary = should_allow_native_crib_slot(
         kb_active,
         spend_kb_custom,
@@ -1921,7 +2126,7 @@ fn tick_frame() {
         &keys,
     );
     bootycall::tick_frame(
-        (prompt_primary && allow_native_primary) || spend_custom,
+        (kb_active && prompt_primary && allow_native_primary) || spend_custom || spend_tap_fired,
         (prompt_secondary && allow_native_secondary) || dismiss_crib,
         furn_primary,
         furn_secondary,
@@ -2749,6 +2954,22 @@ fn register_switches() {
     });
     register(Switch {
         group: "Intimacy",
+        key: "intimacy.climax_adrenaline",
+        label: "Post-Climax Adrenaline Rush",
+        help: "After a climax event, fire the warm Adrenaline syringe screen tint at climax hit and apply the Overpowered boosts (health, stamina, and Focus fill and drain slower) on scene exit for about 30 seconds. Does not activate Focus slow-motion. Falls back to a full stamina restore if the syringe boost natives are unavailable. Off by default.",
+        get: climax::adrenaline_enabled,
+        set: climax::set_adrenaline_enabled,
+    });
+    register(Switch {
+        group: "Intimacy",
+        key: "intimacy.adrenaline_rush",
+        label: "Adrenaline Rush",
+        help: "Trigger a 30-second adrenaline syringe rush on demand (warm tint plus Overpowered health, stamina, and Focus boosts, or full stamina restore fallback). Automatically resets Off when it finishes or clears immediately when toggled Off. Off by default.",
+        get: climax::standalone_adrenaline_enabled,
+        set: climax::set_standalone_adrenaline_enabled,
+    });
+    register(Switch {
+        group: "Intimacy",
         key: "intimacy.escort_dance",
         label: "Pole Dance & Street Twerk (Lucia)",
         help: "Let Lucia/Mandy/Vicki dance on real stripper poles ([Y/E]) and twerk anywhere on foot (T / LB+D-Pad Down).",
@@ -3106,7 +3327,7 @@ fn register_switches() {
         group: "Intimacy",
         key: "intimacy.pad_spend_time",
         label: "Pad: Spend Time (Partner)",
-        help: "Optional custom controller combo for 'Spend Time With Mandy / Escort' at a safehouse.",
+        help: "Hardcoded to Hold L2 + Hold Triangle (LT+Y) for on-foot Spend Time and Bed/Couch/Chair/Table/Counter/Wall prompts.",
         values: || keybinds::pad_choice_values(keybinds::PadAction::SpendTime),
         get: || keybinds::pad_choice_get(keybinds::PadAction::SpendTime),
         set: |i| keybinds::pad_choice_set(keybinds::PadAction::SpendTime, i),
@@ -4171,5 +4392,30 @@ mod tests {
         assert!(med > low + 40 && med < 170, "expected balanced medium rumble, got {med}");
         assert_eq!(high, 220);
         assert_eq!(compute_rumble_intensity(3, 300.0), 255);
+    }
+
+    #[test]
+    fn hold_gate_requires_release_then_continuous_hold_and_fires_once() {
+        use super::{HoldGate, INTERACT_HOLD_MS};
+
+        let mut gate = HoldGate::new();
+        // Already held when prompt appears -> must NOT fire until released once.
+        assert!(!gate.step(1000, true, INTERACT_HOLD_MS));
+        assert!(!gate.step(2000, true, INTERACT_HOLD_MS));
+        // Release arms the gate.
+        assert!(!gate.step(2050, false, INTERACT_HOLD_MS));
+        // Quick tap (< INTERACT_HOLD_MS) cancels and does not fire.
+        assert!(!gate.step(2100, true, INTERACT_HOLD_MS));
+        assert!(!gate.step(2100 + INTERACT_HOLD_MS - 10, true, INTERACT_HOLD_MS));
+        assert!(!gate.step(2100 + INTERACT_HOLD_MS, false, INTERACT_HOLD_MS));
+        // Full continuous hold fires exactly once, then waits for release again.
+        assert!(!gate.step(3000, true, INTERACT_HOLD_MS));
+        assert!(!gate.step(3000 + INTERACT_HOLD_MS - 1, true, INTERACT_HOLD_MS));
+        assert!(gate.step(3000 + INTERACT_HOLD_MS, true, INTERACT_HOLD_MS));
+        assert!(!gate.step(3000 + INTERACT_HOLD_MS + 100, true, INTERACT_HOLD_MS));
+        // Reset requires release again before re-arming.
+        gate.reset();
+        assert!(!gate.step(4000, true, INTERACT_HOLD_MS));
+        assert!(!gate.step(4000 + INTERACT_HOLD_MS + 50, true, INTERACT_HOLD_MS));
     }
 }

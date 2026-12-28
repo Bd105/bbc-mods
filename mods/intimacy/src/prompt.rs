@@ -167,13 +167,21 @@ pub fn slots_share_physical_button(primary: PadBind, secondary: PadBind) -> bool
     ((eff0.modifier | eff0.button) & (eff1.modifier | eff1.button)) != 0
 }
 
+/// Hardcoded controller combo for on-foot Spend Time (`slot[0]`) and furniture/wall (`slot[3]`):
+/// player must hold `L2 / LT` and hold `Triangle / Y` continuously.
+pub const INTERACT_PAD_BIND: PadBind = PadBind::combo(gamepad::BTN_LT, gamepad::BTN_Y);
+
 /// Native `CUiPrompt+0xC7A` control slot bitmask (`1` -> `stack_70[0]`, `2` -> `stack_70[1]`, `0` -> exclusive).
+/// `slot[0]` (Spend Time) and `slot[3]` (on-foot Furniture) are mutually exclusive, so both map to `1`.
 #[inline]
 fn control_slot_mask(slot_idx: usize, allow_shared: bool) -> u16 {
-    if allow_shared && slot_idx < 2 {
-        1u16 << slot_idx
-    } else {
-        0
+    if !allow_shared {
+        return 0;
+    }
+    match slot_idx {
+        0 | 3 => 1,
+        1 => 2,
+        _ => 0,
     }
 }
 
@@ -751,7 +759,7 @@ unsafe fn sync_slot_controls(
     if slot.ptr == 0 || (slot.last_pad_bind == Some(pad_bind) && slot.shared_control == allow_shared) {
         return;
     }
-    let default_cands = if slot_idx == 0 { PRIMARY_Y_HASHES } else { SECONDARY_X_HASHES };
+    let default_cands = if slot_idx == 0 || slot_idx == 3 { PRIMARY_Y_HASHES } else { SECONDARY_X_HASHES };
     let mut resolved: Vec<(&'static str, u16, u8)> = Vec::new();
     let mut matched = true;
 
@@ -973,18 +981,26 @@ pub fn reset_trigger_latches() {
 }
 
 /// Polls the game's native `CStandardPromptMode` for the context-specific furniture/wall/car prompts:
-/// - On-foot furniture/wall (`slot[3]`, `[Y / E]`)
+/// - On-foot furniture/wall (`slot[3]`): on keyboard (`kb_active == true`) triggers via native `[F]`;
+///   on controller (`kb_active == false`) tap trigger is suppressed because `lib.rs` enforces the
+///   hardcoded `Hold L2 + Triangle` (`LT + Y`) hold timer.
 /// - Parked car primary (`slot[4]`, `[X / G]`: Front Seat / Car Hood / Car Trunk / Car Side)
 /// - Parked car secondary (`slot[5]`, `[B]`: Backseat)
-pub fn poll_furniture_triggered() -> (bool, bool) {
+pub fn poll_furniture_triggered(kb_active: bool) -> (bool, bool) {
     if !READY.load(Ordering::Acquire) {
         return (false, false);
     }
     let Ok(mut mgr) = PROMPTS.try_lock() else {
         return (false, false);
     };
-    let primary = poll_slot_triggered(&mut mgr.slots[3], "Use Furniture", false)
-        || poll_slot_triggered(&mut mgr.slots[4], "Use Car", false);
+    let furn = if kb_active {
+        poll_slot_triggered(&mut mgr.slots[3], "Use Furniture", true)
+    } else {
+        mgr.slots[3].prev_pressed = false;
+        mgr.slots[3].armed_release = false;
+        false
+    };
+    let primary = furn || poll_slot_triggered(&mut mgr.slots[4], "Use Car", false);
     let secondary = poll_slot_triggered(&mut mgr.slots[5], "Use Backseat", false);
     (primary, secondary)
 }
@@ -1042,11 +1058,19 @@ pub fn set_furniture_prompts(
         apply_slot(base, &mut mgr.slots[4], primary);
         apply_slot(base, &mut mgr.slots[5], secondary);
     } else {
+        // On controller, on-foot prompts only appear while L2/LT is held, so show a clean single
+        // `[Triangle / Y]` glyph (matching GTA VI's native L2 ped-talk prompt style).
+        let furn_pad = PadBind::NONE;
+        let allow_shared = primary.is_some()
+            && dismiss_opt.is_some_and(|(_, d_pad)| slots_share_physical_button(furn_pad, d_pad));
         apply_slot(base, &mut mgr.slots[4], None);
         apply_slot(base, &mut mgr.slots[5], None);
+        if primary.is_some() {
+            unsafe { sync_slot_controls(base, &mut mgr.slots[3], 3, furn_pad, allow_shared) };
+        }
         apply_slot(base, &mut mgr.slots[3], primary);
         if let Some((d_lbl, d_pad)) = dismiss_opt {
-            unsafe { sync_slot_controls(base, &mut mgr.slots[1], 1, d_pad, false) };
+            unsafe { sync_slot_controls(base, &mut mgr.slots[1], 1, d_pad, allow_shared) };
             apply_slot(base, &mut mgr.slots[1], Some(d_lbl));
         } else {
             apply_slot(base, &mut mgr.slots[1], None);
@@ -1078,11 +1102,16 @@ pub fn set_prompts_with_binds(
     apply_slot(base, &mut mgr.slots[3], None);
     apply_slot(base, &mut mgr.slots[4], None);
     apply_slot(base, &mut mgr.slots[5], None);
+    let eff_primary = if crate::is_kbm_input_active() {
+        primary_pad
+    } else {
+        PadBind::NONE
+    };
     let allow_shared = primary.is_some()
         && secondary.is_some()
-        && slots_share_physical_button(primary_pad, secondary_pad);
+        && slots_share_physical_button(eff_primary, secondary_pad);
     if primary.is_some() {
-        unsafe { sync_slot_controls(base, &mut mgr.slots[0], 0, primary_pad, allow_shared) };
+        unsafe { sync_slot_controls(base, &mut mgr.slots[0], 0, eff_primary, allow_shared) };
     }
     if secondary.is_some() {
         unsafe { sync_slot_controls(base, &mut mgr.slots[1], 1, secondary_pad, allow_shared) };
@@ -1331,6 +1360,8 @@ mod tests {
         assert_eq!(control_slot_mask(0, true), 1);
         assert_eq!(control_slot_mask(1, true), 2);
         assert_eq!(control_slot_mask(2, true), 0);
+        assert_eq!(control_slot_mask(3, true), 1);
+        assert_eq!(control_slot_mask(3, false), 0);
     }
 }
 

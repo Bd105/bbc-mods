@@ -81,9 +81,14 @@ const APP_HASH_SETTINGS_MENU: u32 = 0x7241_7E17;
 // use `0xBEBE_xxxx` for native PC Settings tabs.
 const HASH_MODS: u32 = 0xBEBD_0007;
 const APP_MODS: u32 = 0xBEBD_00A2;
+const HASH_ESSENTIALS: u32 = 0xBEBD_000A;
+const APP_ESSENTIALS: u32 = 0xBEBD_00A3;
+/// Focus code for the Essential Settings sidebar button. 1 is Mod Settings, 2 is stock Settings,
+/// 3 is another stock button, and 4+ are BBCVIHook script entries.
+const FOCUS_ESSENTIALS: u32 = 9;
 
 /// The entries, top to bottom, directly below Settings: (label, launch id).
-const ENTRIES: [(u32, u32); 1] = [(HASH_MODS, APP_MODS)];
+const ENTRIES: [(u32, u32); 2] = [(HASH_MODS, APP_MODS), (HASH_ESSENTIALS, APP_ESSENTIALS)];
 
 /// Frames to keep trying per landing entry while the view is still being built.
 const INJECT_MAX_TRIES: u32 = 240;
@@ -97,7 +102,7 @@ static ORIG_LAUNCH_NODE_EXEC: AtomicUsize = AtomicUsize::new(0);
 /// Behaviour objects of our entry's subtree (and of stock Settings, for the log), collected right
 /// after the entry is inserted; only compared, never dereferenced by the press hook.
 const MAX_BEHS: usize = 48;
-static ENTRY_BEHS: [[AtomicUsize; MAX_BEHS]; 1] = [const { [const { AtomicUsize::new(0) }; MAX_BEHS] }; 1];
+static ENTRY_BEHS: [[AtomicUsize; MAX_BEHS]; 2] = [const { [const { AtomicUsize::new(0) }; MAX_BEHS] }; 2];
 static SETTINGS_BEHS: [AtomicUsize; MAX_BEHS] = [const { AtomicUsize::new(0) }; MAX_BEHS];
 /// The button whose focus flag was last seen set while the landing page was up (0 none, 1 Mod
 /// Settings, 2 stock Settings, 3 another button) and when (ms since start).
@@ -105,11 +110,12 @@ static LAST_FOCUS: AtomicU32 = AtomicU32::new(0);
 /// The sidebar's focus group behaviour and the buttons (Mod Settings, then stock Settings), saved
 /// at injection, read once when the landing page leaves (before the title tears it down).
 static FOCUS_GROUP: AtomicUsize = AtomicUsize::new(0);
-static BUTTONS: [AtomicUsize; 2] = [const { AtomicUsize::new(0) }; 2];
+static BUTTONS: [AtomicUsize; 3] = [const { AtomicUsize::new(0) }; 3];
 /// The registry keys (`[w+0x80]`, `[w+0x84]`) of every widget in each button's subtree (Mod
 /// Settings, stock Settings), taken at injection: plain numbers, so the launch-time comparison
 /// never walks widgets that may be gone.
-static KEYS: std::sync::Mutex<[Vec<(u32, u32)>; 2]> = std::sync::Mutex::new([Vec::new(), Vec::new()]);
+static KEYS: std::sync::Mutex<[Vec<(u32, u32)>; 3]> =
+    std::sync::Mutex::new([Vec::new(), Vec::new(), Vec::new()]);
 /// Page-host calls logged (to learn the landing page's lifecycle), a few per run.
 static HOST_LOGS: AtomicU32 = AtomicU32::new(0);
 static LAST_FOCUS_MS: AtomicU64 = AtomicU64::new(0);
@@ -739,7 +745,7 @@ unsafe fn focused_button(base: usize) -> (u32, String) {
     unsafe { path_key(path, count, &mut key) };
     let key = (key[0], key[1]);
     let keys = KEYS.lock().unwrap_or_else(|e| e.into_inner());
-    for (k, code) in [(0usize, 1u32), (1, 2)] {
+    for (k, code) in [(0usize, 1u32), (1, 2), (2, FOCUS_ESSENTIALS)] {
         if keys[k].contains(&key) {
             return (code, format!("path [{}] key {:#x}/{:#x}", ids.join(" "), key.0, key.1));
         }
@@ -816,6 +822,7 @@ unsafe fn inject_entries(base: usize) -> bool {
     unsafe { collect_behaviours(base, settings_btn, 0, &mut settings_behs) };
     store_behaviours(&SETTINGS_BEHS, &settings_behs);
     BUTTONS[0].store(0, Ordering::Release);
+    BUTTONS[2].store(0, Ordering::Release);
     let mut slot = settings_idx + 1;
     // If LarpCity v1.4+ inserted its native "Settings PC" entry directly below stock Settings,
     // place "Mod Settings" cleanly right after "Settings PC" (`Settings` -> `Settings PC` -> `Mod Settings`).
@@ -831,9 +838,12 @@ unsafe fn inject_entries(base: usize) -> bool {
         }
     }
     let mut added = 0u32;
-    let mut counts = [0usize; 1];
+    let mut counts = [0usize; 2];
     for (k, (hash, app)) in ENTRIES.iter().enumerate() {
-        if *app == APP_MODS && switches::tabs().is_empty() {
+        if *app == APP_MODS && switches::mod_tabs().is_empty() {
+            continue;
+        }
+        if *app == APP_ESSENTIALS && switches::essential_tabs().is_empty() {
             continue;
         }
         let button = if !present[k].is_null() {
@@ -849,7 +859,8 @@ unsafe fn inject_entries(base: usize) -> bool {
             added += 1;
             b
         };
-        BUTTONS[k].store(button as usize, Ordering::Release);
+        let button_slot = if k == 0 { 0 } else { 2 };
+        BUTTONS[button_slot].store(button as usize, Ordering::Release);
         let mut behs = Vec::new();
         unsafe { collect_behaviours(base, button, 0, &mut behs) };
         // A behaviour shared with stock Settings would route Settings' presses to us: drop it.
@@ -872,7 +883,7 @@ unsafe fn inject_entries(base: usize) -> bool {
     }
     let key_counts = {
         let keys = KEYS.lock().unwrap_or_else(|e| e.into_inner());
-        (keys[0].len(), keys[1].len())
+        (keys[0].len(), keys[1].len(), keys[2].len())
     };
     {
         let mut classes = Vec::new();
@@ -888,7 +899,7 @@ unsafe fn inject_entries(base: usize) -> bool {
         keys = ?key_counts,
         settings_behaviours = settings_behs.len(),
         mod_entry_behaviours = counts[0],
-        "pause_menu: Mod Settings entry ready below Settings"
+        "pause_menu: Mod Settings and Essential Settings entries ready below Settings"
     );
     true
 }
@@ -982,6 +993,9 @@ unsafe extern "system" fn hook_text_lookup(ctx: *mut c_void, hash: u32, flag: u3
     if hash == HASH_MODS {
         return if crate::lang::is_zh() { c"模组设置".as_ptr() } else { c"Mod Settings".as_ptr() };
     }
+    if hash == HASH_ESSENTIALS {
+        return c"Essential Settings".as_ptr();
+    }
     if let Some(text) = crate::native_screen::text_for(hash) {
         return text;
     }
@@ -995,6 +1009,7 @@ unsafe extern "system" fn hook_page_enter(host: *mut c_void, a1: usize, a2: usiz
     type Orig = unsafe extern "system" fn(*mut c_void, usize, usize, usize) -> usize;
     let orig: Orig = unsafe { std::mem::transmute(ORIG_PAGE_HOST_ENTER.load(Ordering::Acquire)) };
     let ret = unsafe { orig(host, a1, a2, a3) };
+    crate::native_screen::tick_text_input();
     let base = IMAGE_BASE.load(Ordering::Acquire);
     if base == 0 || host.is_null() {
         return ret;
@@ -1120,13 +1135,17 @@ unsafe extern "system" fn hook_launch_node_exec(node: *mut c_void, a1: usize, a2
                 return 1;
             }
             let pick_mods = decided == 1;
+            let pick_essential = decided == FOCUS_ESSENTIALS;
             if LAUNCH_TRACES.load(Ordering::Acquire) <= 10 {
-                tracing::info!(now_focus, detail = %detail, last_focus = last, fresh, pick_mods, "pause_menu: launch decision");
+                tracing::info!(now_focus, detail = %detail, last_focus = last, fresh, pick_mods, pick_essential, "pause_menu: launch decision");
             }
             if pick_mods {
                 // The title opens its own Settings screen; `native_screen` fills it with Mod Settings.
                 tracing::info!("pause_menu: opening the native Mod Settings screen");
                 crate::native_screen::request(crate::native_screen::SCREEN_MODS);
+            } else if pick_essential {
+                tracing::info!("pause_menu: opening the native Essential Settings screen");
+                crate::native_screen::request(crate::native_screen::SCREEN_TRAINER);
             } else {
                 // The stock Settings: the title may reuse the screen Mod Settings filled last.
                 tracing::info!(now_focus, last_focus = last, fresh, "pause_menu: opening the stock Settings screen");

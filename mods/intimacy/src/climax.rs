@@ -7,7 +7,7 @@
 
 use std::f32::consts::{PI, TAU};
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 
 use crate::camera::LiveCamera;
 use crate::math::Vec3;
@@ -152,8 +152,164 @@ static INTENSITY: AtomicU8 = AtomicU8::new(ClimaxIntensity::Standard as u8);
 static AUTO_MODE: AtomicU8 = AtomicU8::new(AutoClimaxMode::Manual as u8);
 /// Optional: end the scene cleanly after climax finishes (default `false` so scenes stay going).
 static END_SCENE_AFTER: AtomicBool = AtomicBool::new(false);
+/// Opt-in post-climax adrenaline rush (default `false` — never fires unless enabled).
+static ADRENALINE_ENABLED: AtomicBool = AtomicBool::new(false);
+/// Standalone on-demand adrenaline rush toggle (default `false`; auto-clears after `ADRENALINE_RUSH_MS`).
+static STANDALONE_ADRENALINE_ON: AtomicBool = AtomicBool::new(false);
+/// One-shot trigger armed when `STANDALONE_ADRENALINE_ON` transitions to `true`.
+static PENDING_STANDALONE_ADRENALINE: AtomicBool = AtomicBool::new(false);
+/// Armed when a climax fires during an active scene; consumed once the scene exits and unlocks the player ped.
+static PENDING_EXIT_ADRENALINE: AtomicBool = AtomicBool::new(false);
+/// Game-time deadline (ms) when the syringe Overpowered boosts / visuals should be cleared (`0` = idle).
+static ADRENALINE_RUSH_UNTIL_MS: AtomicU64 = AtomicU64::new(0);
+/// Player ped that received the post-climax syringe boosts.
+static ADRENALINE_RUSH_PED: AtomicUsize = AtomicUsize::new(0);
+/// Whether the syringe `AnimPostFX` screen-tint stacks were started and need stopping on clear.
+static ADRENALINE_VISUALS_ACTIVE: AtomicBool = AtomicBool::new(false);
+/// Vanilla syringe Overpowered window (~30 s / one firefight).
+const ADRENALINE_RUSH_MS: u64 = 30_000;
 /// Fast zero-cost flag checked by `ocum_d3d12.rs` inside `IDXGISwapChain::Present`.
 static HAS_ACTIVE_VISUALS: AtomicBool = AtomicBool::new(false);
+
+pub fn adrenaline_enabled() -> bool {
+    ADRENALINE_ENABLED.load(Ordering::Relaxed)
+}
+
+pub fn set_adrenaline_enabled(on: bool) {
+    ADRENALINE_ENABLED.store(on, Ordering::Relaxed);
+    if !on {
+        PENDING_EXIT_ADRENALINE.store(false, Ordering::Release);
+        clear_adrenaline_syringe_rush(0, "toggle off");
+    }
+    tracing::info!(
+        "intimacy[adrenaline]: setting = {} (post-climax rush opt-in)",
+        if on { "On" } else { "Off" }
+    );
+}
+
+pub fn standalone_adrenaline_enabled() -> bool {
+    STANDALONE_ADRENALINE_ON.load(Ordering::Relaxed)
+}
+
+pub fn set_standalone_adrenaline_enabled(on: bool) {
+    let was = STANDALONE_ADRENALINE_ON.swap(on, Ordering::AcqRel);
+    if on {
+        if !was {
+            PENDING_STANDALONE_ADRENALINE.store(true, Ordering::Release);
+        }
+    } else {
+        PENDING_STANDALONE_ADRENALINE.store(false, Ordering::Release);
+        clear_adrenaline_syringe_rush(0, "standalone toggle off");
+    }
+    tracing::info!(
+        "intimacy[adrenaline]: standalone rush = {} (30s syringe boost)",
+        if on { "On" } else { "Off" }
+    );
+}
+
+fn clear_adrenaline_syringe_rush(now_ms: u64, reason: &str) {
+    let until = ADRENALINE_RUSH_UNTIL_MS.swap(0, Ordering::AcqRel);
+    let visuals_active = ADRENALINE_VISUALS_ACTIVE.swap(false, Ordering::AcqRel);
+    let ped = ADRENALINE_RUSH_PED.swap(0, Ordering::AcqRel);
+    if until == 0 && !visuals_active && ped == 0 {
+        return;
+    }
+    if ped != 0 {
+        let _ = crate::rva::set_adrenaline_syringe_boosts(ped, false);
+    }
+    let visuals_stopped = crate::rva::stop_adrenaline_syringe_visuals();
+    STANDALONE_ADRENALINE_ON.store(false, Ordering::Release);
+    tracing::info!(
+        "intimacy[adrenaline]: syringe rush cleared @ {now_ms}ms ped={ped:#x} visuals_stopped={visuals_stopped} ({reason})"
+    );
+}
+
+/// Fires the standalone adrenaline rush when armed by `intimacy.adrenaline_rush`.
+pub fn step_standalone_adrenaline(ped: Option<usize>, now_ms: u64) {
+    if !PENDING_STANDALONE_ADRENALINE.swap(false, Ordering::AcqRel) {
+        return;
+    }
+    if !STANDALONE_ADRENALINE_ON.load(Ordering::Relaxed) {
+        return;
+    }
+    let Some(ped) = ped.filter(|&p| p != 0) else {
+        STANDALONE_ADRENALINE_ON.store(false, Ordering::Release);
+        tracing::info!("intimacy[adrenaline]: standalone rush skipped @ {now_ms}ms — no live player ped");
+        return;
+    };
+    let visuals = crate::rva::play_adrenaline_syringe_visuals();
+    if visuals {
+        ADRENALINE_VISUALS_ACTIVE.store(true, Ordering::Release);
+    }
+    if crate::rva::set_adrenaline_syringe_boosts(ped, true) {
+        let _ = crate::rva::restore_ped_stamina(ped, 100.0);
+        ADRENALINE_RUSH_PED.store(ped, Ordering::Release);
+        ADRENALINE_RUSH_UNTIL_MS.store(now_ms.saturating_add(ADRENALINE_RUSH_MS), Ordering::Release);
+        tracing::info!(
+            "intimacy[adrenaline]: standalone rush fired @ {now_ms}ms ped={ped:#x} visuals={visuals} — native path ({ADRENALINE_RUSH_MS}ms)"
+        );
+    } else if crate::rva::restore_ped_stamina(ped, 100.0) {
+        ADRENALINE_RUSH_UNTIL_MS.store(now_ms.saturating_add(ADRENALINE_RUSH_MS), Ordering::Release);
+        tracing::info!(
+            "intimacy[adrenaline]: standalone rush fired @ {now_ms}ms ped={ped:#x} visuals={visuals} — fallback path (stamina restore)"
+        );
+    } else {
+        STANDALONE_ADRENALINE_ON.store(false, Ordering::Release);
+        if visuals {
+            let _ = crate::rva::stop_adrenaline_syringe_visuals();
+            ADRENALINE_VISUALS_ACTIVE.store(false, Ordering::Release);
+        }
+        tracing::info!(
+            "intimacy[adrenaline]: standalone rush skipped @ {now_ms}ms ped={ped:#x} — no verified adrenaline natives on this build"
+        );
+    }
+}
+
+/// Per-frame expiry for the post-climax syringe Overpowered window.
+pub fn tick_adrenaline_rush(now_ms: u64) {
+    let until = ADRENALINE_RUSH_UNTIL_MS.load(Ordering::Acquire);
+    if until != 0 && now_ms >= until {
+        clear_adrenaline_syringe_rush(now_ms, "duration elapsed");
+    }
+}
+
+/// Fires the post-climax adrenaline rush on scene exit once the player ped has been unlocked
+/// (`intimacy.climax_adrenaline`, default Off).
+///
+/// Primary path: the same three inner boosts the Adrenaline syringe item
+/// (`0x11B52F05` / `consumable_pocket_bullshark_001`) turns on — health, stamina, and Focus
+/// Overpowered (`0x0451_0A60`, `0x0451_0230`, `0x0451_03C0`). This fills the bars, golds
+/// them, and slows drain. Focus slow-motion is not activated. The syringe `AnimPostFX`
+/// screen-tint stacks (`Player_HealthAdrenalinShot` + `Player_Adrenaline`) are triggered
+/// earlier at climax hit inside `trigger_climax`; both boosts and visuals clear after
+/// `ADRENALINE_RUSH_MS` (~30 s) or on toggle off. Fallback when those inners fail prologue
+/// verification: a full stamina restore via inner `PED::_RESTORE_PED_STAMINA` (`0x05B7_EF60`).
+/// Every outcome is logged with the game-time timestamp and the path taken. Safe no-op outside
+/// the game (tests).
+pub fn fire_pending_exit_adrenaline(ped: usize, now_ms: u64) {
+    if !PENDING_EXIT_ADRENALINE.swap(false, Ordering::AcqRel) {
+        return;
+    }
+    if !ADRENALINE_ENABLED.load(Ordering::Relaxed) {
+        return;
+    }
+    if crate::rva::set_adrenaline_syringe_boosts(ped, true) {
+        let _ = crate::rva::restore_ped_stamina(ped, 100.0);
+        ADRENALINE_RUSH_PED.store(ped, Ordering::Release);
+        ADRENALINE_RUSH_UNTIL_MS.store(now_ms.saturating_add(ADRENALINE_RUSH_MS), Ordering::Release);
+        tracing::info!(
+            "intimacy[adrenaline]: rush fired on scene exit @ {now_ms}ms ped={ped:#x} — native path (adrenaline syringe boosts: health+stamina+Focus overpower, {ADRENALINE_RUSH_MS}ms; visuals fired on climax)"
+        );
+    } else if crate::rva::restore_ped_stamina(ped, 100.0) {
+        tracing::info!(
+            "intimacy[adrenaline]: rush fired on scene exit @ {now_ms}ms ped={ped:#x} — fallback path (stamina restore; syringe boost natives unavailable on this build)"
+        );
+    } else {
+        tracing::info!(
+            "intimacy[adrenaline]: rush skipped on scene exit @ {now_ms}ms ped={ped:#x} — no verified adrenaline natives on this build"
+        );
+    }
+}
 
 pub fn enabled() -> bool {
     ENABLED.load(Ordering::Relaxed)
@@ -891,6 +1047,7 @@ pub fn on_scene_start(
 ) {
     crate::ocum_d3d12::on_scene_start();
     reset_atomic_outputs();
+    PENDING_EXIT_ADRENALINE.store(false, Ordering::Release);
     let Ok(mut rt) = RUNTIME.lock() else { return };
     rt.clear_visuals();
     rt.scene_active = true;
@@ -985,6 +1142,20 @@ pub fn trigger_climax(now_ms: u64, source: &str) -> Option<&'static str> {
     let pulses = rt.climax_pulse_count;
     let scale = rt.climax_scale_mult;
     drop(rt);
+
+    // Fire the syringe screen-tint AnimPostFX stacks right as climax hits, and arm the three
+    // Overpowered boosts so they fire when the scene exits and unlocks the player ped.
+    if ADRENALINE_ENABLED.load(Ordering::Relaxed) {
+        PENDING_EXIT_ADRENALINE.store(true, Ordering::Release);
+        let visuals = crate::rva::play_adrenaline_syringe_visuals();
+        if visuals {
+            ADRENALINE_VISUALS_ACTIVE.store(true, Ordering::Release);
+            ADRENALINE_RUSH_UNTIL_MS.store(now_ms.saturating_add(ADRENALINE_RUSH_MS), Ordering::Release);
+        }
+        tracing::info!(
+            "intimacy[adrenaline]: syringe visuals fired on climax @ {now_ms}ms visuals={visuals} (Player_HealthAdrenalinShot + Player_Adrenaline)"
+        );
+    }
 
     // This trigger precedes the clip switch. Presentation uses the latest pose.
     let anchors = read_anchors();
