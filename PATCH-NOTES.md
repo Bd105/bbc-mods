@@ -1,3 +1,25 @@
+## BBC Mods v0.7.88 + BBC Mod Manager v0.3.87
+
+### Intimacy
+
+On controller, on-foot **Spend Time**, furniture, and **Send Home** prompts stay hidden until you hold **left trigger (L2 on DualSense / LT on Xbox)**. They then trigger on a **Triangle face button (Y on Xbox)** tap. Parked-car prompts and keyboard/mouse controls stay the same.
+
+DualSense trigger detection is more responsive: the digital threshold is lowered from **90** to **45**, and left trigger is no longer suppressed while aiming. Stuck **F12** keys are masked until released, and **F12–F24** are ignored for keyboard detection so controller input is not locked out. **Square** works on Fappages and Pester alongside the existing confirm buttons.
+
+Weapons holster when an intimacy scene starts and ends. **Left bumper (L1 / LB)** and **right bumper (R1 / RB)** stay suppressed until those buttons are released, plus **150 ms**, so exiting does not draw a gun.
+
+### Car Trunk Wardrobe
+
+The trunk prompt stays visible as **Wardrobe (Hold)**. Opening the wardrobe now needs a **450 ms** hold, so a quick tap while stowing items no longer opens it.
+
+### Custom Radio
+
+Custom Radio now polls DualSense **ioPad 0–4** and merges that input with XInput. The Radio Wheel, bumper chords, and Phone Radio app work on a USB DualSense controller.
+
+Close the game. In BBC Mod Manager, open **Settings → Updates** and choose **Check for updates**, **Update Manager**, then **Update Mods**.
+
+---
+
 ## BBC Mods v0.7.87 + BBC Mod Manager v0.3.87
 
 ### Proton and Wine compatibility
