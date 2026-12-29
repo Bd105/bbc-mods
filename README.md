@@ -626,12 +626,7 @@ and drop the `.dll` into `<launcher folder>\bin\mods\` (LRP) or `<launcher folde
 
 ### Original mod
 
-BBC Mods was originally created by [Hyphen/ELEVEN](https://github.com/fxceless) (`fxceless`). This project is a fork of the original [bbc-mods](https://github.com/fxceless/bbc-mods) repository.
-
-If you would like to support the original author, donations are optional:
-
-- PayPal: [paypal.me/mdemps97](https://paypal.me/mdemps97)
-- Solana: `CxTwYSmhWvukdpx4X1ngaEDWbMqghGHCtB8XfsSkQQpU`
+BBC Mods was originally created by [Hyphen/ELEVEN](https://github.com/fxceless) (`fxceless`).
 
 ### This fork
 
